@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="minimal">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Desk · Setup</title>
+<style>
+  :root{--bg:#0b0d10;--fg:#e8eef5;--dim:#8b98a5;--line:#222a33;--panel:#12171d;--panel2:#171e26;
+    --accent:#6ee7b7;--warn:#fbbf24;--bad:#f87171;--ok:#34d399}
+  [data-theme="paper"]{--bg:#f6f5f1;--fg:#1b1b1b;--dim:#6b6b6b;--line:#ddd9d0;--panel:#fffefb;--panel2:#f0ede5;--accent:#0f766e;--ok:#15803d;--warn:#b45309;--bad:#b91c1c}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
+  .brand{font-weight:600}.brand span{color:var(--accent)}
+  .grow{margin-left:auto;display:flex;gap:10px;align-items:center}
+  main{display:grid;grid-template-columns:230px minmax(0,820px);gap:24px;padding:22px;max-width:1200px;margin:0 auto}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  nav{display:flex;flex-direction:column;gap:4px;position:sticky;top:16px;align-self:start}
+  nav a{display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:9px;color:var(--dim);text-decoration:none;font-size:13px}
+  nav a.on{background:var(--panel2);color:var(--fg)}
+  nav .dot{width:7px;height:7px;border-radius:50%;background:var(--line)}
+  nav .dot.ok{background:var(--ok)} nav .dot.bad{background:var(--bad)}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+  h2{margin:0 0 4px;font-size:16px}
+  p.sub{margin:0 0 12px;color:var(--dim);font-size:12.5px}
+  label{display:block;font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:var(--dim);margin:10px 0 4px}
+  input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:9px;color:var(--fg);padding:8px 10px;font:inherit;font-size:13px}
+  textarea{min-height:90px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  .btn{border:1px solid var(--line);background:var(--panel2);color:var(--fg);border-radius:9px;padding:8px 13px;font-size:12.5px;cursor:pointer}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--panel);border-color:var(--accent)}
+  .btn.danger{color:var(--bad);border-color:var(--bad)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .list{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+  .item{display:flex;gap:10px;align-items:center;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);font-size:13px}
+  .item .name{font-weight:500}
+  .item .meta{color:var(--dim);font-size:11.5px}
+  .item .right{margin-left:auto;display:flex;gap:6px}
+  .pill{font-size:10.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
+  .pill.ok{color:var(--ok);border-color:var(--ok)} .pill.bad{color:var(--bad);border-color:var(--bad)}
+  .hint{color:var(--dim);font-size:11.5px;margin-top:6px}
+  .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:9px 15px;border-radius:10px;font-size:13px;opacity:0;transition:.2s}
+  .toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">desk<span>.</span>agent <span style="color:var(--dim);font-weight:400">setup</span></div>
+  <div class="grow">
+    <button class="btn" id="theme">Skin</button>
+    <a class="btn" href="/">Dashboard</a>
+  </div>
+</header>
+
+<main>
+  <nav id="nav">
+    <a href="#operator" class="on"><span class="dot" data-k="operator"></span>Operator</a>
+    <a href="#claude"><span class="dot" data-k="claude"></span>Claude</a>
+    <a href="#mail"><span class="dot" data-k="mail"></span>Mail (IMAP)</a>
+    <a href="#calendar"><span class="dot" data-k="calendar"></span>Calendar</a>
+    <a href="#ssh"><span class="dot" data-k="ssh"></span>SSH</a>
+    <a href="#search"><span class="dot" data-k="search"></span>Search</a>
+    <a href="#notify"><span class="dot" data-k="notify"></span>Notifications</a>
+    <a href="#voice"><span class="dot" data-k="voice"></span>Voice</a>
+    <a href="#finish"><span class="dot" data-k="finish"></span>Finish</a>
+  </nav>
+
+  <div>
+    <section id="operator">
+      <h2>Operator</h2>
+      <p class="sub">What the agent calls you, and the word that wakes it.</p>
+      <div class="grid2">
+        <div><label>Name</label><input id="opName" placeholder="Ronan" /></div>
+        <div><label>Wake word</label><input id="opWake" placeholder="jarvis" /></div>
+      </div>
+      <div class="row"><button class="btn primary" id="opSave">Save</button></div>
+    </section>
+
+    <section id="claude">
+      <h2>Claude</h2>
+      <p class="sub">The coding worker runs Claude Code locally. Use the subscription login on this box, or an API key.</p>
+      <div id="claudeState" class="hint">checking…</div>
+      <label>Mode</label>
+      <select id="clMode"><option value="subscription">Claude subscription (claude.ai login)</option><option value="api">API key</option></select>
+      <label>API key (optional)</label>
+      <input id="clKey" type="password" placeholder="sk-ant-…" />
+      <div class="row"><button class="btn primary" id="clSave">Save</button></div>
+    </section>
+
+    <section id="mail">
+      <h2>Mail</h2>
+      <p class="sub">IMAP + SMTP. Any number of accounts — Gmail, Fastmail, Proton bridge, self-hosted.</p>
+      <div class="grid2">
+        <div><label>Label</label><input id="mLabel" placeholder="Personal" /></div>
+        <div><label>Email / user</label><input id="mUser" placeholder="me@example.com" /></div>
+        <div><label>IMAP host</label><input id="mImap" placeholder="imap.example.com" /></div>
+        <div><label>IMAP port</label><input id="mImapPort" value="993" /></div>
+        <div><label>SMTP host</label><input id="mSmtp" placeholder="smtp.example.com" /></div>
+        <div><label>SMTP port</label><input id="mSmtpPort" value="587" /></div>
+      </div>
+      <label>Password / app password</label><input id="mPass" type="password" />
+      <div class="row"><button class="btn primary" id="mAdd">Add &amp; test</button></div>
+      <div class="hint">Gmail needs an App Password (2FA) — myaccount.google.com/apppasswords.</div>
+      <div class="list" id="mList"></div>
+    </section>
+
+    <section id="calendar">
+      <h2>Calendar</h2>
+      <p class="sub">Subscribe to an ICS URL (Google/Outlook/Fastmail “secret address”, Nextcloud) — or an authenticated ICS endpoint.</p>
+      <div class="grid2">
+        <div><label>Label</label><input id="cLabel" placeholder="Work" /></div>
+        <div><label>ICS URL</label><input id="cUrl" placeholder="https://calendar.google.com/…/basic.ics" /></div>
+        <div><label>Username (optional)</label><input id="cUser" /></div>
+        <div><label>Password (optional)</label><input id="cPass" type="password" /></div>
+      </div>
+      <div class="row"><button class="btn primary" id="cAdd">Add &amp; test</button></div>
+      <div class="list" id="cList"></div>
+    </section>
+
+    <section id="ssh">
+      <h2>SSH</h2>
+      <p class="sub">Targets the coding worker may operate on. Paste a private key (stored 0600, vault-encrypted).</p>
+      <div class="grid2">
+        <div><label>Label</label><input id="sLabel" placeholder="homelab" /></div>
+        <div><label>User</label><input id="sUser" placeholder="root" /></div>
+        <div><label>Host</label><input id="sHost" placeholder="192.168.1.10" /></div>
+        <div><label>Port</label><input id="sPort" value="22" /></div>
+      </div>
+      <label>Private key (optional if agent-only)</label><textarea id="sKey" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+      <div class="row"><button class="btn primary" id="sAdd">Add &amp; test</button></div>
+      <div class="list" id="sList"></div>
+    </section>
+
+    <section id="search">
+      <h2>Search</h2>
+      <p class="sub">The bundle ships its own SearXNG. Point this at it (default in the compose stack).</p>
+      <label>Search URL</label><input id="seUrl" placeholder="http://127.0.0.1:8888" />
+      <div class="row"><button class="btn primary" id="seSave">Save &amp; test</button></div>
+      <div class="hint" id="seHint"></div>
+    </section>
+
+    <section id="notify">
+      <h2>Notifications</h2>
+      <p class="sub">Browser pop-ups when a task needs attention, plus optional ntfy push to your phone.</p>
+      <div class="grid2">
+        <div><label>ntfy server</label><input id="nUrl" placeholder="https://ntfy.sh" /></div>
+        <div><label>Topic</label><input id="nTopic" placeholder="desk-ronan" /></div>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="nSave">Save</button>
+        <button class="btn" id="nTest">Send test</button>
+        <button class="btn" id="nEnable">Enable browser pop-ups</button>
+      </div>
+    </section>
+
+    <section id="voice">
+      <h2>Voice</h2>
+      <p class="sub">Cloned voice (Pocket TTS, CPU) or a stock Kokoro voice.</p>
+      <div class="grid2">
+        <div><label>Mode</label><select id="vMode"><option value="clone">Cloned (Pocket TTS)</option><option value="kokoro">Kokoro (stock)</option></select></div>
+        <div><label>Clone service URL</label><input id="vClone" placeholder="http://127.0.0.1:8882" /></div>
+      </div>
+      <label>Kokoro voice</label>
+      <select id="vKokoro"><option>bm_george</option><option>bm_daniel</option><option>bm_fable</option><option>bm_lewis</option><option>af_heart</option></select>
+      <div class="row"><button class="btn primary" id="vSave">Save</button></div>
+    </section>
+
+    <section id="finish">
+      <h2>Finish</h2>
+      <p class="sub">Run the checks, then open the dashboard. Settings live in <code>data/config.json</code>; secrets in the encrypted vault.</p>
+      <div class="row">
+        <button class="btn" id="runChecks">Run all checks</button>
+        <button class="btn primary" id="finishBtn">Finish setup</button>
+      </div>
+      <div class="list" id="checkList"></div>
+    </section>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const THEMES=["minimal","paper"]; let ti=+(localStorage.getItem("desk-theme-i")||0);
+document.documentElement.dataset.theme=THEMES[ti%2];
+$("theme").onclick=()=>{ ti++; localStorage.setItem("desk-theme-i",ti); document.documentElement.dataset.theme=THEMES[ti%2]; };
+function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"),2400); }
+const esc=s=>(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const api=async(path,opts={})=>{ const r=await fetch("/api/setup"+path,{headers:{"Content-Type":"application/json"},...opts}); return r.json(); };
+
+let cfg={};
+function mark(k,ok){ const d=document.querySelector(`.dot[data-k="${k}"]`); if(d){ d.className="dot "+(ok===true?"ok":ok===false?"bad":""); } }
+
+async function load(){
+  cfg = await api("");
+  $("opName").value = cfg.operator?.name||""; $("opWake").value = cfg.operator?.wake_word||"jarvis";
+  $("clMode").value = cfg.claude?.mode||"subscription";
+  $("seUrl").value = cfg.search?.url||""; $("seHint").textContent = cfg.search?.enabled ? "enabled" : "not enabled yet";
+  $("nUrl").value = cfg.notify?.ntfy_url||""; $("nTopic").value = cfg.notify?.ntfy_topic||"";
+  $("vMode").value = cfg.voice?.tts_mode||"clone"; $("vClone").value = cfg.voice?.clone_url||"";
+  if(cfg.voice?.kokoro_voice) $("vKokoro").value = cfg.voice.kokoro_voice;
+  const st = cfg.claude_status||{};
+  $("claudeState").innerHTML = st.logged_in
+    ? `✅ logged in as <b>${esc(st.email||"?")}</b> (${esc(st.plan||"plan")}) · <span class="meta">${esc(st.path||"")}</span>`
+    : `⚠️ not logged in — run <code>claude</code> once in a terminal, or paste an API key`;
+  mark("claude", !!st.logged_in);
+
+  const list=(el,items,render,delPath)=>{ el.innerHTML=""; (items||[]).forEach(i=>{
+    const n=document.createElement("div"); n.className="item";
+    n.innerHTML=`<div><div class="name">${esc(i.label||i.id)}</div><div class="meta">${render(i)}</div></div>
+      <div class="right"><button class="btn" data-t>Test</button><button class="btn danger" data-d>Remove</button></div>`;
+    n.querySelector("[data-t]").onclick=async()=>{ const r=await api(`${delPath}/${i.id}/test`,{method:"POST"}); toast(r.ok?"OK":"Failed: "+(r.error||"")); };
+    n.querySelector("[data-d]").onclick=async()=>{ await api(`${delPath}/${i.id}`,{method:"DELETE"}); load(); };
+    el.append(n); }); };
+  list($("mList"), cfg.mail, i=>esc(i.username)+" · "+esc(i.imap_host), "/mail");
+  list($("cList"), cfg.calendar, i=>esc(i.url).slice(0,60), "/calendar");
+  list($("sList"), cfg.ssh, i=>esc(i.user)+"@"+esc(i.host), "/ssh");
+  mark("mail", (cfg.mail||[]).length? true : undefined);
+  mark("calendar", (cfg.calendar||[]).length? true : undefined);
+  mark("ssh", (cfg.ssh||[]).length? true : undefined);
+  mark("search", cfg.search?.enabled || undefined);
+  mark("operator", !!cfg.operator?.name);
+  mark("finish", !!cfg.setup_complete);
+}
+
+$("opSave").onclick=async()=>{ await api("/operator",{method:"POST",body:JSON.stringify({name:$("opName").value,wake_word:$("opWake").value||"jarvis"})}); toast("Saved"); load(); };
+$("clSave").onclick=async()=>{ const r=await api("/claude",{method:"POST",body:JSON.stringify({mode:$("clMode").value,api_key:$("clKey").value})}); toast(r.ok?"Saved":"Failed"); $("clKey").value=""; load(); };
+$("mAdd").onclick=async()=>{ const body={label:$("mLabel").value,username:$("mUser").value,imap_host:$("mImap").value,imap_port:+$("mImapPort").value||993,smtp_host:$("mSmtp").value,smtp_port:+$("mSmtpPort").value||587,password:$("mPass").value};
+  const r=await api("/mail",{method:"POST",body:JSON.stringify(body)}); toast(r.ok?"Mail OK":("Mail: "+(r.test?.error||"failed"))); $("mPass").value=""; load(); };
+$("cAdd").onclick=async()=>{ const body={label:$("cLabel").value,url:$("cUrl").value,username:$("cUser").value,password:$("cPass").value};
+  const r=await api("/calendar",{method:"POST",body:JSON.stringify(body)}); toast(r.ok?"Calendar OK":("Calendar: "+(r.test?.error||"failed"))); $("cPass").value=""; load(); };
+$("sAdd").onclick=async()=>{ const body={label:$("sLabel").value,user:$("sUser").value,host:$("sHost").value,port:+$("sPort").value||22,private_key:$("sKey").value};
+  const r=await api("/ssh",{method:"POST",body:JSON.stringify(body)}); toast(r.ok?"SSH OK":("SSH: "+(r.test?.error||r.test?.detail||"failed"))); load(); };
+$("seSave").onclick=async()=>{ const r=await api("/search",{method:"POST",body:JSON.stringify({url:$("seUrl").value,enabled:true})}); toast(r.ok?"Search OK":("Search: "+(r.test?.error||"failed"))); load(); };
+$("nSave").onclick=async()=>{ await api("/notify",{method:"POST",body:JSON.stringify({browser:true,ntfy_url:$("nUrl").value,ntfy_topic:$("nTopic").value})}); toast("Saved"); };
+$("nTest").onclick=async()=>{ await fetch("/api/notify/test"); toast("Test sent"); };
+$("nEnable").onclick=async()=>{ if(!("Notification" in window)) return toast("No notifications here"); const p=await Notification.requestPermission(); toast(p); };
+$("vSave").onclick=async()=>{ await api("/voice",{method:"POST",body:JSON.stringify({tts_mode:$("vMode").value,clone_url:$("vClone").value,kokoro_voice:$("vKokoro").value})}); toast("Saved"); };
+$("finishBtn").onclick=async()=>{ await api("/complete",{method:"POST"}); toast("Setup complete"); setTimeout(()=>location.href="/",700); };
+$("runChecks").onclick=async()=>{ const c=await api("/checks"); const box=$("checkList"); box.innerHTML="";
+  const add=(k,v)=>{ const n=document.createElement("div"); n.className="item";
+    n.innerHTML=`<div><div class="name">${esc(k)}</div><div class="meta">${esc(typeof v==="string"?v:JSON.stringify(v).slice(0,160))}</div></div>
+      <span class="pill ${v.ok===true||v.logged_in?"ok":v.ok===false?"bad":""}">${v.ok===true||v.logged_in?"ok":v.ok===false?"fail":"?"}</span>`; box.append(n); };
+  for(const [k,v] of Object.entries(c)){ if(Array.isArray(v)){ if(!v.length) add(k,"none configured"); v.forEach(x=>add(k+" · "+(x.label||x.id),x)); } else add(k,v); } };
+load();
+</script>
+</body>
+</html>

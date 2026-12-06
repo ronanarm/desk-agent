@@ -1,0 +1,21 @@
+# Caddy in front of the desk agent: TLS + basic auth + websockets.
+# Rename to edge/Caddyfile and set your hostname, then:
+#   docker compose --profile edge up -d
+desk.example.com {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=15552000"
+		X-Content-Type-Options "nosniff"
+	}
+	basic_auth {
+		admin $2a$14$REPLACE_WITH_A_REAL_BCRYPT_HASH
+	}
+	reverse_proxy agent:8088 {
+		flush_interval -1
+		transport http {
+			read_timeout 1h
+			write_timeout 1h
+			response_header_timeout 60s
+		}
+	}
+}

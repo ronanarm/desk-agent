@@ -1,0 +1,15 @@
+# runtime state — never commit
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.voice
+data/
+workdirs/
+browser_profile/
+dist/
+voices/*.wav
+voices/*.mp3
+edge/Caddyfile
+*.log
+.DS_Store
