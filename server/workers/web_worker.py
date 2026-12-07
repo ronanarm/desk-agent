@@ -16,6 +16,8 @@ from credentials.broker import broker
 from server import config
 
 SESSIONS: dict[str, "BrowserSession"] = {}
+_browser: dict[str, Any] = {}
+_browser_lock = asyncio.Lock()
 
 MAX_NODES = 110
 MAX_SNAPSHOT_CHARS = 6000
@@ -35,18 +37,49 @@ Reply with exactly one JSON object and nothing else. Actions:
 {"action":"press","key":"Enter"}
 {"action":"credential","service":"example","username_ref":"e3","password_ref":"e5","submit_ref":"e6"}
 {"action":"totp","service":"example","ref":"e9"}
+{"action":"scroll","direction":"down"|"up"}
+{"action":"back"}
+{"action":"read"}   (returns the page's main text instead of the outline)
 {"action":"ask_human","question":"...","kind":"question"|"login"}
-{"action":"done","summary":"what happened, max 60 words"}
+{"action":"done","summary":"the answer / what happened, max 120 words"}
 
 Rules: prefer credential over typing secrets. If you hit a login/2FA wall you cannot
-solve with stored credentials, use ask_human with kind "login". Be economical: one
-action per step, and stop with done as soon as the objective is satisfied or clearly
-impossible.
+solve with stored credentials, use ask_human with kind "login". Never buy, pay, send
+messages or submit irreversible forms unless the objective explicitly says so — ask_human
+first. Be economical: one action per step, and stop with done as soon as the objective is
+satisfied or clearly impossible. Start with goto if the page is blank.
 """
 
 
-def _uid() -> str:
-    return "e"
+async def _context() -> Any:
+    """One persistent Chromium profile shared by all tasks (a profile dir can only be opened once)."""
+    async with _browser_lock:
+        ctx = _browser.get("context")
+        if ctx is not None:
+            return ctx
+        from playwright.async_api import async_playwright
+
+        pw = await async_playwright().start()
+        ctx = await pw.chromium.launch_persistent_context(
+            user_data_dir=str(config.BROWSER_PROFILE),
+            headless=config.WEB_HEADLESS,
+            viewport={"width": config.BROWSER_VIEWPORT[0], "height": config.BROWSER_VIEWPORT[1]},
+            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"],
+        )
+        ctx.on("close", lambda *_: _browser.clear())
+        _browser.update(pw=pw, context=ctx)
+        return ctx
+
+
+async def shutdown() -> None:
+    ctx, pw = _browser.get("context"), _browser.get("pw")
+    _browser.clear()
+    try:
+        if ctx:
+            await ctx.close()
+    finally:
+        if pw:
+            await pw.stop()
 
 
 class BrowserSession:
@@ -54,33 +87,19 @@ class BrowserSession:
 
     def __init__(self, task_id: str):
         self.task_id = task_id
-        self._pw = None
-        self.context = None
         self.page = None
         self._refs: dict[str, tuple[str, str]] = {}
-        self.lock = asyncio.Lock()
 
     async def start(self) -> None:
-        from playwright.async_api import async_playwright
-
-        self._pw = await async_playwright().start()
-        self.context = await self._pw.chromium.launch_persistent_context(
-            user_data_dir=str(config.BROWSER_PROFILE),
-            headless=config.WEB_HEADLESS,
-            viewport={"width": config.BROWSER_VIEWPORT[0], "height": config.BROWSER_VIEWPORT[1]},
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"],
-            ignore_https_errors=True,
-        )
-        self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
+        self.page = await (await _context()).new_page()
         self.page.set_default_timeout(20000)
 
     async def stop(self) -> None:
-        try:
-            if self.context:
-                await self.context.close()
-        finally:
-            if self._pw:
-                await self._pw.stop()
+        if self.page:
+            try:
+                await self.page.close()
+            except Exception:
+                pass
 
     # ---- inspection (the only channel to the LLM) -----------------------
     async def snapshot(self) -> str:
@@ -127,10 +146,7 @@ class BrowserSession:
         if not role:
             raise ValueError(f"unknown ref {ref} (take a new look at the page)")
         if name:
-            try:
-                return self.page.get_by_role(role, name=name, exact=True).first
-            except Exception:
-                return self.page.get_by_text(name, exact=True).first
+            return self.page.get_by_role(role, name=name, exact=True).or_(self.page.get_by_text(name, exact=True)).first
         return self.page.get_by_role(role).first
 
     async def screenshot(self) -> bytes:
@@ -155,6 +171,16 @@ class BrowserSession:
                 await loc.press("Enter")
                 await self.page.wait_for_timeout(900)
             return "typed"
+        if action == "scroll":
+            await self.page.mouse.wheel(0, -700 if step.get("direction") == "up" else 700)
+            await self.page.wait_for_timeout(400)
+            return "scrolled"
+        if action == "back":
+            await self.page.go_back(wait_until="domcontentloaded")
+            return f"back at {self.page.url}"
+        if action == "read":
+            text = await self.page.locator("body").inner_text(timeout=10000)
+            return "page text: " + " ".join(text.split())[:3000]
         if action == "press":
             await self.page.keyboard.press(str(step.get("key", "Enter")))
             await self.page.wait_for_timeout(600)
@@ -228,53 +254,44 @@ def _parse_action(text: str) -> dict[str, Any]:
     return {"action": "_invalid"}
 
 
-async def _decide(objective: str, snap: str, history: list[str], client: Any) -> dict[str, Any]:
-    hist = "\n".join(f"- {h}" for h in history[-6:]) or "- (nothing yet)"
-    messages = [
-        {"role": "system", "content": SYSTEM},
-        {
-            "role": "user",
-            "content": (
-                f"OBJECTIVE: {objective}\n\nPREVIOUS STEPS:\n{hist}\n\nPAGE:\n{snap}\n\n"
-                "If the page already shows what the objective asks for, reply immediately with "
-                '{"action":"done","summary":"<the answer>"}. Reply with ONE JSON object only.'
-            ),
-        },
-    ]
-    resp = await client.chat.completions.create(
-        model=config.WEB_MODEL, messages=messages, temperature=0.1, max_tokens=200
+async def _decide(objective: str, snap: str, history: list[str], tier: str) -> tuple[dict[str, Any], float]:
+    from server import providers
+
+    hist = "\n".join(f"- {h}" for h in history[-8:]) or "- (nothing yet)"
+    prompt = (
+        f"OBJECTIVE: {objective}\n\nPREVIOUS STEPS:\n{hist}\n\nPAGE:\n{snap}\n\n"
+        "If the page already shows what the objective asks for, reply with "
+        '{"action":"done","summary":"<the answer>"}. Reply with ONE JSON object only.'
     )
-    return _parse_action(resp.choices[0].message.content or "")
+    res = await providers.complete(prompt, system=SYSTEM, tier=tier, kind="web", timeout=120)
+    return _parse_action(res.text), res.cost_usd
 
 
 async def run(ctx: Any) -> dict[str, Any]:
-    from openai import AsyncOpenAI
-
-    client = AsyncOpenAI(base_url=config.WEB_BASE_URL, api_key=config.WEB_API_KEY, timeout=120)
-
     session = BrowserSession(ctx.task_id)
     SESSIONS[ctx.task_id] = session
     await ctx.progress("opening browser")
     await session.start()
     history: list[str] = []
-
+    cost = 0.0
+    tier = ctx.task.get("tier") or "fast"
     try:
         for step_no in range(1, config.WEB_MAX_STEPS + 1):
             if ctx.cancelled:
                 raise asyncio.CancelledError()
-            snap = await session.snapshot()
-            step = await _decide(ctx.goal, snap, history, client)
+            async with ctx.slot:
+                snap = await session.snapshot()
+                step, c = await _decide(ctx.goal, snap, history, tier)
+            cost += c
             action = str(step.get("action", "")).lower()
-            await ctx.progress(f"step {step_no}: {action}")
+            await ctx.progress(f"step {step_no}: {action} {step.get('url') or step.get('ref') or ''}".strip())
 
             if action == "done":
-                return {
-                    "summary": str(step.get("summary", "done"))[:400],
-                    "meta": {"url": session.page.url if session.page else "", "steps": step_no},
-                }
+                summary = str(step.get("summary", "done"))[:1200]
+                return {"summary": summary, "report": f"{summary}\n\nFinal page: {session.page.url}",
+                        "cost_usd": cost, "meta": {"url": session.page.url, "steps": step_no}}
             if action == "_invalid":
                 history.append("invalid reply (output exactly one JSON object)")
-                await ctx.progress(f"step {step_no}: model reply was not one valid action")
                 continue
             if action == "ask_human":
                 kind = str(step.get("kind", "question"))
@@ -282,18 +299,15 @@ async def run(ctx: Any) -> dict[str, Any]:
                 history.append(f"asked human, reply: {reply[:160]}")
                 continue
             try:
-                outcome = await session.act(step)
+                async with ctx.slot:
+                    outcome = await session.act(step)
             except Exception as exc:  # noqa: BLE001
                 outcome = f"error: {str(exc)[:160]}"
-            history.append(f"{action} -> {outcome}")
-            await asyncio.sleep(0.2)
+            history.append(f"{json.dumps(step)[:160]} -> {outcome[:1200] if action == 'read' else outcome}")
 
-        snap = await session.snapshot()
-        return {
-            "summary": f"stopped after {config.WEB_MAX_STEPS} steps at {session.page.url if session.page else '?'}",
-            "meta": {"url": session.page.url if session.page else "", "steps": config.WEB_MAX_STEPS},
-        }
+        url = session.page.url if session.page else "?"
+        return {"summary": f"Stopped after {config.WEB_MAX_STEPS} steps at {url} without finishing.",
+                "cost_usd": cost, "meta": {"url": url, "steps": config.WEB_MAX_STEPS}}
     finally:
-        # Keep the profile on disk (cookies persist); close the browser itself.
         await session.stop()
         SESSIONS.pop(ctx.task_id, None)

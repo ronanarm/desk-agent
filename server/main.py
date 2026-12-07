@@ -2,41 +2,102 @@
 from __future__ import annotations
 
 import asyncio
-import os
+import hmac
+import json
+import ipaddress
+import secrets
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Optional
 
-import httpx
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import config
-from .db import Database
-from .events import EventHub
-from .orchestrator import TaskOrchestrator
-from .voice_pipeline import VoiceAgent
+from . import __version__, agents_hub, briefing, config, providers, settings_store, update
 from .claude_sessions import digest as claude_digest
+from .db import Database
+from .director import Director
+from .events import EventHub
+from .orchestrator import TaskOrchestrator, classify, public
+from .providers.openai_api import PRESETS
 from .setup_api import router as setup_router
-from .workers import web_worker
+from .tools import web
+from .voice import Voice, Session as VoiceSession, available as voice_available
 
 UI_DIR = config.BASE_DIR / "ui"
+GOAL_HINTS = ("until ", "overnight", "over the next", "keep ", "every day", "every hour", "every week", "monitor",
+              "long-term", "long term", "ongoing", "make sure", "goal:", "achieve", "by the end of", "track ")
 
 
-# ---- request models -----------------------------------------------------
-class TaskCreate(BaseModel):
+class CommandIn(BaseModel):
+    text: str
+    mode: str = "auto"  # auto | ask | task | goal
+    kind: str = "auto"
+    tier: str = "auto"
+    provider: str = ""
+    cwd: str = ""
+
+
+class TaskIn(BaseModel):
     goal: str
-    worker_type: str = "auto"
+    kind: str = "auto"
+    worker_type: str = ""  # legacy alias of kind
+    tier: str = "auto"
+    provider: str = ""
+    cwd: str = ""
+    title: str = ""
 
 
-class AnswerIn(BaseModel):
-    reply: str
+class GoalIn(BaseModel):
+    objective: str
+    title: str = ""
+    criteria: str = ""
+    workspace: str = ""
+    max_usd: Optional[float] = None
+    max_tasks: Optional[int] = None
 
 
-class ToneIn(BaseModel):
-    name: str = "wake"
+class GoalPatch(BaseModel):
+    title: Optional[str] = None
+    objective: Optional[str] = None
+    criteria: Optional[str] = None
+    workspace: Optional[str] = None
+    max_usd: Optional[float] = None
+    max_tasks: Optional[int] = None
+    notes: Optional[str] = None
+
+
+class TextIn(BaseModel):
+    reply: str = ""
+    text: str = ""
+
+    @property
+    def value(self) -> str:
+        return (self.reply or self.text).strip()
+
+
+class MemoryIn(BaseModel):
+    text: str
+    kind: str = "fact"
+    pinned: bool = False
+
+
+class MemoryPatch(BaseModel):
+    text: Optional[str] = None
+    kind: Optional[str] = None
+    pinned: Optional[bool] = None
+
+
+class ApiIn(BaseModel):
+    preset: str = ""
+    id: str = ""
+    label: str = ""
+    base_url: str = ""
+    api_key: str = ""
+    models: dict[str, str] = {}
 
 
 class BrowserIn(BaseModel):
@@ -51,236 +112,538 @@ class BrowserIn(BaseModel):
 db = Database()
 hub = EventHub()
 orch = TaskOrchestrator(db, hub)
-voice: Optional[VoiceAgent] = None
+director = Director(db, hub, orch)
+voice = Voice(db, orch, director)
+
+
+def _loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host in ("localhost", "")
+
+
+def public_url() -> str:
+    return config.PUBLIC_URL or (settings_store.get().get("remote") or {}).get("public_url", "")
+
+
+def refresh_auth() -> str:
+    global TOKEN
+    TOKEN = auth_token()
+    return TOKEN
+
+
+def auth_token() -> str:
+    """DESK_TOKEN, or a generated one persisted in data/ when exposed beyond loopback."""
+    if config.TOKEN:
+        return config.TOKEN
+    if _loopback(config.HOST) and not public_url():
+        return ""
+    path = config.DATA_DIR / "token"
+    if not path.exists():
+        config.ensure_dirs()
+        path.write_text(secrets.token_urlsafe(24))
+        path.chmod(0o600)
+    return path.read_text().strip()
+
+
+TOKEN = ""
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global voice
     config.ensure_dirs()
+    refresh_auth()
     await db.connect()
-    voice = VoiceAgent(orch, hub)
     orch.on_attention = _attention
     await orch.start()
-    logger.info(f"desk-agent listening on {config.HOST}:{config.PORT}")
+    await director.start()
+    bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(update.loop(db, hub))]
+    logger.info(f"desk-agent {__version__} on http://{config.HOST}:{config.PORT}")
+    if TOKEN:
+        logger.info(f"API token required — {'DESK_TOKEN' if config.TOKEN else config.DATA_DIR / 'token'}")
     yield
-    if voice:
-        await voice.shutdown()
-    await orch.shutdown()
+    for t in bg:
+        t.cancel()
+    await director.shutdown()
+    await orch.shutdown()  # waits for task handles before the DB closes
+    from .workers import web_worker
+
+    await web_worker.shutdown()
     await db.close()
 
 
 async def _attention(spoken: str, task: dict) -> None:
     from .notify import push
 
-    if voice:
-        await voice.speak_alert(spoken)
-    title = "Task needs attention" if (task or {}).get("status") == "waiting_for_human" else "Task update"
-    if task:
-        title = f"[{(task.get('status') or '').replace('_', ' ')}] {task.get('id', '')}".strip()
+    await voice.alert(spoken, task)
+    status = (task or {}).get("status", "")
+    title = {"waiting_for_human": "Needs you", "blocked": "Goal needs you", "done": "Goal complete",
+             "failed": "Task failed", "paused": "Goal paused"}.get(status, "Desk agent")
     await push(hub, title, spoken[:300], task)
 
 
-app = FastAPI(title="Desk Agent", lifespan=lifespan)
+app = FastAPI(title="Desk Agent", version=__version__, lifespan=lifespan)
 app.include_router(setup_router)
+app.add_middleware(GZipMiddleware, minimum_size=1500)
 
 
-# ---- voice --------------------------------------------------------------
-@app.post("/api/offer")
-async def offer(request: dict) -> JSONResponse:
-    if voice is None:
-        raise HTTPException(503, "voice not ready")
-    try:
-        from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 
-        req = SmallWebRTCRequest(**(request or {}))
-        answer = await voice.handle_offer(req)
-        return JSONResponse(answer)
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("offer failed")
-        raise HTTPException(500, str(exc)[:300])
+
+def _same_origin(headers: Any) -> bool:
+    """Block cross-site requests and DNS rebinding: browsers always send Origin on cross-origin calls."""
+    host = headers.get("host", "")
+    origin = headers.get("origin", "")
+    if origin and origin.split("://", 1)[-1] != host:
+        return False
+    if not TOKEN:  # without a token, only loopback Host names are trusted
+        name = host.rsplit(":", 1)[0] if not host.startswith("[") else host.split("]")[0] + "]"
+        return name in LOCAL_HOSTS or not host
+    return True
+
+
+def _authorized(headers: Any, cookies: Any, query: Any) -> bool:
+    if not _same_origin(headers):
+        return False
+    if not TOKEN:
+        return True
+    auth = headers.get("authorization", "")  # a proxy's Basic auth header must not shadow our token
+    supplied = (auth[7:].strip() if auth.startswith("Bearer ") else "") or cookies.get("desk_token", "") or query.get("token", "")
+    return bool(supplied) and hmac.compare_digest(supplied, TOKEN)
+
+
+@app.middleware("http")
+async def auth_mw(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") or path in ("/", "/setup"):
+        if not _same_origin(request.headers):
+            return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
+        if path.startswith("/api/") and path != "/api/auth" and not _authorized(request.headers, request.cookies, request.query_params):
+            return JSONResponse({"detail": "token required"}, status_code=401)
+    return await call_next(request)
+
+
+@app.get("/api/auth")
+async def auth_check(request: Request, response: Response) -> dict:
+    ok = _authorized(request.headers, request.cookies, request.query_params)
+    if TOKEN and ok:  # lets pages that can't send headers (setup, snapshots) stay signed in
+        secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+        response.set_cookie("desk_token", TOKEN, httponly=True, samesite="lax", secure=secure, max_age=90 * 86400)
+    return {"required": bool(TOKEN), "ok": ok}
 
 
 # ---- events -------------------------------------------------------------
 @app.websocket("/ws/events")
 async def ws_events(ws: WebSocket) -> None:
+    if not _authorized(ws.headers, ws.cookies, ws.query_params):
+        await ws.close(code=4401)
+        return
     await ws.accept()
     await hub.register(ws)
     try:
-        tasks = await orch.list(50)
-        await ws.send_json({"type": "snapshot", "tasks": tasks})
+        await ws.send_json({"type": "snapshot", "tasks": [public(t) for t in await orch.list(100)],
+                            "goals": await db.list_goals()})
         while True:
-            msg = await ws.receive_text()
-            if msg.strip() == "ping":
+            if (await ws.receive_text()).strip() == "ping":
                 await ws.send_json({"type": "pong"})
     except WebSocketDisconnect:
         pass
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.debug("events socket closed")
     finally:
         await hub.unregister(ws)
 
 
-@app.post("/api/wake/arm")
-async def arm_mic() -> dict:
-    """Manual 'listen now' — opens the wake window without the wake word."""
-    if voice is None or not voice.task:
-        raise HTTPException(409, "no live voice session")
-    ok = await voice.arm()
-    return {"ok": ok, "listening": voice.listening}
-
-
-@app.post("/api/tone")
-async def play_tone(body: ToneIn) -> dict:
-    """Play wake/sleep/alert pip on the live voice session (debug + UI test button)."""
-    if voice is None or not voice.task:
-        raise HTTPException(409, "no live voice session")
-    ok = await voice.play_named_tone(body.name)
-    return {"ok": ok, "name": body.name}
-
-
-# ---- tasks --------------------------------------------------------------
-@app.get("/api/tasks")
-async def list_tasks(limit: int = 50) -> dict:
-    return {"tasks": await orch.list(limit)}
-
-
-@app.post("/api/tasks")
-async def create_task(body: TaskCreate) -> dict:
+# ---- the one input box --------------------------------------------------
+@app.post("/api/command")
+async def command(body: CommandIn) -> dict:
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(400, "say something")
+    mode = body.mode
+    if mode == "auto":
+        low = f" {text.lower()} "
+        mode = "goal" if any(h in low for h in GOAL_HINTS) else "task"
     try:
-        return await orch.dispatch(body.goal, body.worker_type)
+        if mode == "goal":
+            goal = await director.create(text.removeprefix("goal:").strip(), workspace=body.cwd)
+            return {"type": "goal", "goal": goal}
+        kind = body.kind
+        if mode == "ask" and kind == "auto":
+            kind = "research" if classify(text) == "research" else "ask"
+        task = await orch.submit(text, kind=kind, tier=body.tier, provider=body.provider, cwd=body.cwd)
+        return {"type": "task", "task": public(task)}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
 
+# ---- tasks --------------------------------------------------------------
+@app.get("/api/tasks")
+async def list_tasks(limit: int = 100, goal_id: Optional[str] = None) -> dict:
+    return {"tasks": [public(t) for t in await db.list_tasks(limit, goal_id, light=True)]}
+
+
+@app.post("/api/tasks")
+async def create_task(body: TaskIn) -> dict:
+    try:
+        return public(await orch.submit(body.goal, body.worker_type or body.kind, body.tier, body.provider,
+                                        body.title, cwd=body.cwd))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+async def _task(task_id: str) -> dict:
+    t = await orch.get(task_id)
+    if not t:
+        raise HTTPException(404, "no such task")
+    return t
+
+
 @app.get("/api/tasks/{task_id}")
 async def get_task(task_id: str) -> dict:
-    task = await orch.get(task_id)
-    if not task:
-        raise HTTPException(404, "no such task")
-    return task
+    return await _task(task_id)
 
 
 @app.post("/api/tasks/{task_id}/answer")
-async def answer_task(task_id: str, body: AnswerIn) -> dict:
+async def answer_task(task_id: str, body: TextIn) -> dict:
     try:
-        return await orch.answer(task_id, body.reply)
+        return public(await orch.answer(task_id, body.value))
     except KeyError as exc:
         raise HTTPException(409, str(exc))
 
 
 @app.post("/api/tasks/{task_id}/cancel")
 async def cancel_task(task_id: str) -> dict:
-    return await orch.cancel(task_id)
+    await _task(task_id)
+    return public(await orch.cancel(task_id))
+
+
+@app.post("/api/tasks/{task_id}/retry")
+async def retry_task(task_id: str) -> dict:
+    await _task(task_id)
+    return public(await orch.retry(task_id))
+
+
+@app.post("/api/tasks/{task_id}/followup")
+async def followup_task(task_id: str, body: TextIn) -> dict:
+    await _task(task_id)
+    if not body.value:
+        raise HTTPException(400, "empty message")
+    return public(await orch.followup(task_id, body.value))
 
 
 @app.get("/api/tasks/{task_id}/events")
-async def task_events(task_id: str, limit: int = 100) -> dict:
+async def task_events(task_id: str, limit: int = 200) -> dict:
     return {"events": await db.events_for(task_id, limit)}
 
 
-# ---- manual browser takeover -------------------------------------------
-@app.get("/api/tasks/{task_id}/frame")
-async def browser_frame(task_id: str) -> Response:
-    session = web_worker.get_session(task_id)
-    if not session or not session.page:
-        raise HTTPException(409, "no live browser for this task")
+# ---- goals --------------------------------------------------------------
+@app.get("/api/goals")
+async def list_goals() -> dict:
+    return {"goals": await db.list_goals()}
+
+
+@app.post("/api/goals")
+async def create_goal(body: GoalIn) -> dict:
     try:
-        jpeg = await asyncio.wait_for(session.screenshot(), timeout=8)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(503, f"frame failed: {exc}")
-    return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        return await director.create(body.objective, body.title, body.criteria, body.workspace, body.max_usd, body.max_tasks)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
-@app.get("/api/tasks/{task_id}/browser-info")
-async def browser_info(task_id: str) -> dict:
-    session = web_worker.get_session(task_id)
-    if not session or not session.page:
-        raise HTTPException(409, "no live browser for this task")
-    return {
-        "url": session.page.url,
-        "title": await session.page.title(),
-        "viewport": {"width": config.BROWSER_VIEWPORT[0], "height": config.BROWSER_VIEWPORT[1]},
-    }
+async def _goal(goal_id: str) -> dict:
+    g = await db.get_goal(goal_id)
+    if not g:
+        raise HTTPException(404, "no such goal")
+    return g
 
 
-@app.post("/api/tasks/{task_id}/browser")
-async def browser_input(task_id: str, body: BrowserIn) -> dict:
-    session = web_worker.get_session(task_id)
-    if not session or not session.page:
-        raise HTTPException(409, "no live browser for this task")
-    page = session.page
-    try:
-        if body.action == "goto" and body.url:
-            await page.goto(body.url, wait_until="domcontentloaded", timeout=45000)
-        elif body.action == "click" and body.x is not None and body.y is not None:
-            await page.mouse.click(body.x, body.y)
-            await page.wait_for_timeout(400)
-        elif body.action == "type" and body.text:
-            await page.keyboard.type(body.text, delay=25)
-        elif body.action == "key" and body.key:
-            await page.keyboard.press(body.key)
-        elif body.action == "reload":
-            await page.reload(wait_until="domcontentloaded")
-        elif body.action == "done_login":
-            await orch.answer(task_id, "logged in manually — continue")
-            return {"ok": True, "url": page.url}
-        else:
-            raise HTTPException(400, "unsupported browser action")
-        return {"ok": True, "url": page.url}
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(500, str(exc)[:300])
+@app.get("/api/goals/{goal_id}")
+async def get_goal(goal_id: str) -> dict:
+    g = await _goal(goal_id)
+    return {**g, "tasks": [public(t) for t in await db.list_tasks(200, goal_id, light=True)],
+            "events": await db.events_for(goal_id, 60)}
+
+
+@app.patch("/api/goals/{goal_id}")
+async def patch_goal(goal_id: str, body: GoalPatch) -> dict:
+    await _goal(goal_id)
+    return await director.update(goal_id, **body.model_dump())
+
+
+@app.post("/api/goals/{goal_id}/answer")
+async def answer_goal(goal_id: str, body: TextIn) -> dict:
+    await _goal(goal_id)
+    return await director.answer(goal_id, body.value)
+
+
+@app.post("/api/goals/{goal_id}/{action}")
+async def goal_action(goal_id: str, action: str) -> dict:
+    await _goal(goal_id)
+    status = {"pause": "paused", "resume": "active", "cancel": "cancelled", "complete": "done"}.get(action)
+    if action == "step":
+        director.kick(goal_id)
+        return await _goal(goal_id)
+    if not status:
+        raise HTTPException(400, "unknown action")
+    return await director.set_status(goal_id, status)
+
+
+@app.delete("/api/goals/{goal_id}")
+async def delete_goal(goal_id: str) -> dict:
+    await director.set_status(goal_id, "cancelled")
+    await db.delete_goal(goal_id)
+    return {"ok": True}
+
+
+# ---- memory -------------------------------------------------------------
+@app.get("/api/memory")
+async def list_memory(q: str = "", limit: int = 200, kind: str = "") -> dict:
+    return {"memories": await db.list_memories(q, limit, kind), "kinds": await db.memory_kinds()}
+
+
+@app.get("/api/memory/preview")
+async def preview_memory(q: str) -> dict:
+    """Exactly the memory block a task with this prompt would be sent."""
+    from .orchestrator import recall_block
+
+    block = await recall_block(db, q)
+    return {"block": block, "chars": len(block)}
+
+
+@app.get("/api/memory/export")
+async def export_memory() -> dict:
+    return {"memories": await db.list_memories("", 100000)}
+
+
+@app.delete("/api/memory")
+async def prune_memory(kind: str, older_than_days: float = 30) -> dict:
+    return {"deleted": await db.prune_memories(kind, older_than_days)}
+
+
+@app.post("/api/memory")
+async def add_memory(body: MemoryIn) -> dict:
+    mid = await db.remember(body.text, body.kind, "operator", pinned=body.pinned)
+    if not mid:
+        raise HTTPException(400, "empty memory")
+    return {"id": mid}
+
+
+@app.patch("/api/memory/{mem_id}")
+async def patch_memory(mem_id: int, body: MemoryPatch) -> dict:
+    fields = {k: (int(v) if k == "pinned" else v) for k, v in body.model_dump().items() if v is not None}
+    await db.update_memory(mem_id, **fields)
+    return {"ok": True}
+
+
+@app.delete("/api/memory/{mem_id}")
+async def delete_memory(mem_id: int) -> dict:
+    await db.forget(mem_id)
+    return {"ok": True}
+
+
+# ---- agents on this machine ----------------------------------------------
+@app.get("/api/agents")
+async def list_agents(days: float = 14, limit: int = 40) -> dict:
+    ours = await db.session_ids()  # sessions the desk itself started are already in Tasks
+    agents = await asyncio.to_thread(agents_hub.list_agents, days, limit + len(ours))
+    return {"agents": [a for a in agents if a["id"] not in ours][:limit]}
+
+
+class CloudIn(BaseModel):
+    session: str
+    label: str = ""
+
+
+@app.post("/api/agents/cloud")
+async def add_cloud_session(body: CloudIn) -> dict:
+    sid = body.session.strip().rstrip("/").split("/")[-1].split("?")[0]
+    if not sid:
+        raise HTTPException(400, "paste a session id or claude.ai/code URL")
+    data = settings_store.get()
+    data["cloud_sessions"] = [c for c in data.get("cloud_sessions", []) if c["id"] != sid]
+    data["cloud_sessions"].insert(0, {"id": sid, "label": body.label.strip(), "added_at": time.time()})
+    settings_store.save()
+    agents_hub._cache.clear()
+    return {"ok": True, "id": sid}
+
+
+@app.delete("/api/agents/cloud/{sid}")
+async def remove_cloud_session(sid: str) -> dict:
+    data = settings_store.get()
+    data["cloud_sessions"] = [c for c in data.get("cloud_sessions", []) if c["id"] != sid]
+    settings_store.save()
+    agents_hub._cache.clear()
+    return {"ok": True}
+
+
+@app.post("/api/agents/{source}/{agent_id}/message")
+async def message_agent(source: str, agent_id: str, body: TextIn) -> dict:
+    if not body.value:
+        raise HTTPException(400, "empty message")
+    agent = await asyncio.to_thread(agents_hub.find, source, agent_id)
+    if not agent:
+        raise HTTPException(404, "no such agent session")
+    if source == "antigravity":
+        from .providers.base import stream_lines
+        from .providers.gemini_cli import Antigravity
+
+        ag = Antigravity()
+        ok, why = ag.available()
+        if not ok:
+            raise HTTPException(409, why)
+        out = "\n".join([ln async for ln in stream_lines([ag.binary(), "send-message", agent_id, body.value], "", 60)])
+        return {"ok": True, "output": out[:500]}
+    if source == "claude-cloud":
+        task = await orch.submit(body.value, kind="ask", provider="claude", title=f"☁ {agent['title'][:60]}",
+                                 meta={"cloud_session": agent_id, "agent": f"{source}:{agent_id}"})
+        return {"ok": True, "task": public(task)}
+    cwd = agent["cwd"] if agent.get("cwd") and __import__("os").path.isdir(agent["cwd"]) else ""
+    task = await orch.submit(body.value, kind="code", provider=source, title=f"→ {agent['title'][:60]}",
+                             cwd=cwd, resume=agent_id, meta={"agent": f"{source}:{agent_id}"})
+    return {"ok": True, "task": public(task)}
 
 
 @app.get("/api/claude-sessions")
 async def claude_sessions(days: float = 7, limit: int = 20) -> dict:
-    """Compact roll-up of Claude Code sessions (readable by the operator, not raw logs)."""
     return {"days": days, "digest": await asyncio.to_thread(claude_digest, days, limit, 4000)}
 
 
-# ---- health -------------------------------------------------------------
+# ---- executors, routing, settings ----------------------------------------
+@app.get("/api/executors")
+async def executors() -> dict:
+    providers.invalidate()
+    st = await asyncio.to_thread(providers.status)
+    return {"executors": st, "routing": settings_store.get().get("routing"), "presets": PRESETS}
+
+
+@app.get("/api/settings")
+async def get_settings() -> dict:
+    return settings_store.public()
+
+
+@app.put("/api/settings")
+async def put_settings(body: dict) -> dict:
+    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update")}
+    if "routing" in allowed and isinstance(allowed["routing"], dict):
+        # lists replace rather than merge
+        r = settings_store.get()["routing"]
+        for key in ("preference", "disabled"):
+            if key in allowed["routing"]:
+                r[key] = list(allowed["routing"].pop(key))
+    settings_store.update(allowed)
+    providers.invalidate()
+    return settings_store.public()
+
+
+@app.post("/api/apis")
+async def add_api(body: ApiIn) -> dict:
+    preset = PRESETS.get(body.preset, {})
+    entry = {
+        "id": (body.id or body.preset or f"api{secrets.token_hex(2)}").lower().replace(" ", "-"),
+        "label": body.label or preset.get("label") or body.base_url,
+        "base_url": body.base_url or preset.get("base_url", ""),
+        "models": {**preset.get("models", {}), **{k: v for k, v in body.models.items() if v}},
+        "api_key": body.api_key,
+    }
+    if not entry["base_url"]:
+        raise HTTPException(400, "base_url or preset required")
+    data = settings_store.get()
+    data["apis"] = [a for a in data.get("apis", []) if a["id"] != entry["id"]]
+    if entry["api_key"]:
+        settings_store.put_secret("apis", entry["id"], "api_key", entry.pop("api_key"))
+    else:
+        entry.pop("api_key")
+    entry["has_api_key"] = bool(settings_store.get_secret("apis", entry["id"], "api_key"))
+    data["apis"].append(entry)
+    settings_store.save()
+    pref = data["routing"]["preference"]
+    if "api" not in pref:
+        pref.append("api")
+        settings_store.save()
+    providers.invalidate()
+    return entry
+
+
+@app.delete("/api/apis/{api_id}")
+async def delete_api(api_id: str) -> dict:
+    data = settings_store.get()
+    data["apis"] = [a for a in data.get("apis", []) if a["id"] != api_id]
+    settings_store.drop_secrets("apis", api_id)
+    settings_store.save()
+    providers.invalidate()
+    return {"ok": True}
+
+
+@app.post("/api/executors/{name}/test")
+async def test_executor(name: str) -> dict:
+    p = providers.registry().get(name)
+    if not p:
+        raise HTTPException(404, "unknown executor")
+    start = time.time()
+    try:
+        model = providers.models_for(p).get("fast", "")
+        res = await p.run(providers.RunSpec(prompt="Reply with exactly: ready", model=model, tools="none", timeout=90,
+                                            max_turns=1, persist=False))
+        ok = "ready" in res.text.lower()
+        return {"ok": ok, "reply": res.text[:200], "model": res.model, "ms": int((time.time() - start) * 1000),
+                "error": res.error}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:400], "ms": int((time.time() - start) * 1000)}
+
+
+@app.get("/api/search")
+async def search(q: str, limit: int = 6) -> dict:
+    return {"backend": web.backend(), "results": await web.search(q, limit)}
+
+
 @app.get("/api/health")
 async def health() -> dict:
-    async with httpx.AsyncClient(timeout=6) as client:
-        out: dict[str, Any] = {
-            "voice_connected": bool(voice and voice.task),
-            "listening": bool(voice and voice.listening),
-            "wake_word": config.WAKE_WORD,
-            "wake_sleep_secs": config.WAKE_SLEEP_SECS,
-            "tts_mode": config.TTS_MODE,
-            "checks": {},
-        }
-
-        async def probe(name: str, url: str) -> None:
-            try:
-                r = await client.get(url)
-                out["checks"][name] = "ok" if r.status_code < 400 else f"http {r.status_code}"
-            except Exception as exc:  # noqa: BLE001
-                out["checks"][name] = f"down ({type(exc).__name__})"
-
-        await probe("stt", config.STT_BASE_URL.rstrip("/") + "/models")
-        if config.TTS_MODE == "clone":
-            await probe("tts", config.CLONE_TTS_URL.rstrip("/") + "/health")
-        else:
-            await probe("tts", config.TTS_BASE_URL.replace("/v1", "").rstrip("/") + "/health")
-        await probe("router", config.ROUTER_BASE_URL.rstrip("/") + "/models")
-    out["ok"] = all(v == "ok" for v in out["checks"].values())
-    return out
+    st = await asyncio.to_thread(providers.status)
+    return {
+        "ok": any(p["available"] for p in st), "version": __version__,
+        "executors": {p["name"]: p["available"] for p in st},
+        "stats": await db.stats(), "search": web.backend(),
+        "voice": {"status": voice.status, "sessions": len(voice.sessions)},
+        "budget": settings_store.get().get("budget"), "spent": await db.spent_today(),
+        "capped": sorted(providers._capped), "cooling": sorted(providers.cooling()),
+    }
 
 
-# ---- UI -----------------------------------------------------------------
-@app.get("/")
-async def index() -> FileResponse:
-    return FileResponse(UI_DIR / "index.html")
+@app.get("/api/update")
+async def update_status(force: bool = False) -> dict:
+    return await update.check(force)
 
 
-@app.get("/setup")
-async def setup_page() -> FileResponse:
-    return FileResponse(UI_DIR / "setup.html")
+@app.post("/api/update/apply")
+async def update_apply(force: bool = False) -> dict:
+    if not force and await db.tasks_with_status("running", "queued"):
+        raise HTTPException(409, "tasks are running; an update restarts the app and interrupts them")
+    res = await asyncio.to_thread(update.apply)
+    if res["ok"]:
+        asyncio.get_running_loop().call_later(1.0, update.restart)
+    return {**res, "restarting": res["ok"]}
+
+
+@app.get("/api/briefing")
+async def get_briefing(hours: float = 14) -> dict:
+    return await briefing.build(db, hours)
+
+
+@app.post("/api/briefing/send")
+async def send_briefing() -> dict:
+    """Deliver it now the way the scheduled one is: push, plus spoken on open voice sessions."""
+    return await briefing.deliver(db, hub, voice)
+
+
+@app.get("/api/budget")
+async def budget_status() -> dict:
+    spent = await db.spent_today()
+    return {**settings_store.get().get("budget", {}), "spent": {k: round(v, 4) for k, v in spent.items()},
+            "capped": sorted(providers._capped),
+            "cooling": {k: round(v - time.time()) for k, v in providers.cooling().items()},
+            "billing": {p["name"]: providers.billing(p["name"]) for p in providers.status()}}
 
 
 @app.get("/api/notify/test")
@@ -291,6 +654,117 @@ async def notify_test() -> dict:
     return {"ok": True}
 
 
+# ---- voice ------------------------------------------------------------------
+@app.get("/api/voice")
+async def voice_status() -> dict:
+    missing = voice_available()
+    return {"available": not missing, "detail": missing or voice.status, "status": voice.status,
+            "tts": voice.provider() if voice.provider() != "kokoro" or voice.tts else "browser",
+            "sessions": len(voice.sessions), "settings": settings_store.get()["voice"]}
+
+
+@app.websocket("/ws/voice")
+async def ws_voice(ws: WebSocket) -> None:
+    if not _authorized(ws.headers, ws.cookies, ws.query_params):
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    if missing := voice_available():
+        await ws.send_json({"type": "error", "text": missing})
+        await ws.close()
+        return
+    try:
+        if voice.status != "ready":
+            await ws.send_json({"type": "state", "state": "loading"})
+        await voice.load()
+        session = VoiceSession(voice, ws)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("voice failed to start")
+        await ws.send_json({"type": "error", "text": f"voice failed to start: {str(exc)[:200]}"})
+        await ws.close()
+        return
+    voice.sessions.add(session)
+    await session.set_state("sleeping")
+    try:
+        while True:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                break
+            if msg.get("bytes"):
+                await session.feed(msg["bytes"])
+            elif msg.get("text"):
+                await session.handle(json.loads(msg["text"]))
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        voice.sessions.discard(session)
+        await session.barge_in()
+
+
+# ---- live browser takeover -------------------------------------------------
+def _browser_session(task_id: str) -> Any:
+    from .workers import web_worker
+
+    s = web_worker.get_session(task_id)
+    if not s or not s.page:
+        raise HTTPException(409, "no live browser for this task")
+    return s
+
+
+@app.get("/api/tasks/{task_id}/frame")
+async def browser_frame(task_id: str) -> Response:
+    s = _browser_session(task_id)
+    try:
+        jpeg = await asyncio.wait_for(s.screenshot(), timeout=8)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"frame failed: {exc}")
+    return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/tasks/{task_id}/browser-info")
+async def browser_info(task_id: str) -> dict:
+    page = _browser_session(task_id).page
+    return {"url": page.url, "title": await page.title(),
+            "viewport": {"width": config.BROWSER_VIEWPORT[0], "height": config.BROWSER_VIEWPORT[1]}}
+
+
+@app.post("/api/tasks/{task_id}/browser")
+async def browser_input(task_id: str, body: BrowserIn) -> dict:
+    page = _browser_session(task_id).page
+    try:
+        if body.action == "goto" and body.url:
+            await page.goto(body.url, wait_until="domcontentloaded", timeout=45000)
+        elif body.action == "click" and body.x is not None and body.y is not None:
+            await page.mouse.click(body.x, body.y)
+        elif body.action == "type" and body.text:
+            await page.keyboard.type(body.text, delay=25)
+        elif body.action == "key" and body.key:
+            await page.keyboard.press(body.key)
+        elif body.action == "reload":
+            await page.reload(wait_until="domcontentloaded")
+        elif body.action == "done_login":
+            await orch.answer(task_id, "logged in manually — continue")
+        else:
+            raise HTTPException(400, "unsupported browser action")
+        return {"ok": True, "url": page.url}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(500, str(exc)[:300])
+
+
+# ---- UI -------------------------------------------------------------------
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/setup")
+async def setup_page() -> FileResponse:
+    return FileResponse(UI_DIR / "setup.html", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/favicon.ico")
 async def favicon() -> Response:
-    return Response(status_code=204)
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#111"/><circle cx="16" cy="16" r="7" fill="#7c9cff"/></svg>'
+    return Response(svg, media_type="image/svg+xml")

@@ -6,6 +6,7 @@ can answer "what did I work on yesterday" without blowing up its context.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import time
@@ -13,7 +14,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-SESSIONS_DIR = Path(os.getenv("CLAUDE_PROJECTS_DIR", "/home/claude/.claude/projects"))
+from server import config
+
+SESSIONS_DIR = config.CLAUDE_PROJECTS_DIR
 MAX_PROMPT = 150
 MAX_REPLY = 130
 MAX_LINE_BYTES = 400_000  # skip gigantic tool-result lines
@@ -61,6 +64,18 @@ def _short(text: str, limit: int) -> str:
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
+_parsed: dict[str, tuple[float, Optional[Session]]] = {}
+
+
+def _parse_cached(path: Path, mtime: float) -> Optional[Session]:
+    hit = _parsed.get(str(path))
+    if hit and hit[0] == mtime:
+        return hit[1]
+    s = _parse_session(path)
+    _parsed[str(path)] = (mtime, s)
+    return s
+
+
 def _parse_session(path: Path) -> Optional[Session]:
     s = Session(path=str(path), session_id=path.stem)
     try:
@@ -76,8 +91,7 @@ def _parse_session(path: Path) -> Optional[Session]:
                 ts = rec.get("timestamp")
                 if ts:
                     try:
-                        t = time.mktime(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
-                        t -= time.timezone  # timestamps are UTC
+                        t = calendar.timegm(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
                         s.started = s.started or t
                         s.ended = max(s.ended, t)
                     except Exception:
@@ -85,7 +99,7 @@ def _parse_session(path: Path) -> Optional[Session]:
                 if rec.get("cwd") and not s.cwd:
                     s.cwd = str(rec["cwd"])
                     # the desk agent's own worker sessions are not the operator's work
-                    if s.cwd.startswith("/srv/desk-agent/workdirs"):
+                    if s.cwd.startswith(str(config.WORKDIR_ROOT)) or s.cwd.startswith(str(config.DATA_DIR)):
                         return None
                 msg = rec.get("message") or {}
                 text = _blocks_text(msg.get("content"))
@@ -112,17 +126,19 @@ def scan(days: float = 7, limit: int = 40) -> list[Session]:
         return []
     cutoff = time.time() - days * 86400
     out: list[Session] = []
+    paths = []
     for path in SESSIONS_DIR.glob("*/*.jsonl"):
         try:
-            if path.stat().st_mtime < cutoff:
-                continue
+            mtime = path.stat().st_mtime
         except OSError:
             continue
-        s = _parse_session(path)
+        if mtime >= cutoff:
+            paths.append((mtime, path))
+    # newest first, so the limit keeps the most recent sessions rather than glob order
+    for mtime, path in sorted(paths, reverse=True)[: limit * 2]:
+        s = _parse_cached(path, mtime)
         if s:
             out.append(s)
-        if len(out) >= limit * 3:
-            break
     out.sort(key=lambda s: s.ended or os.path.getmtime(s.path), reverse=True)
     return out[:limit]
 

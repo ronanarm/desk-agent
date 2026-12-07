@@ -1,4 +1,8 @@
-"""Kyutai Pocket TTS (100M, CPU) with zero-shot cloning: POST /tts -> WAV."""
+"""Kyutai Pocket TTS (100M, CPU) with zero-shot cloning of /voices/reference.wav.
+
+POST /tts -> WAV, and the OpenAI-compatible POST /v1/audio/speech -> 24 kHz PCM16 that the desk
+uses when TTS_BASE_URL=http://127.0.0.1:8882/v1.
+"""
 import io
 import os
 import threading
@@ -59,3 +63,32 @@ def tts(req: Req) -> Response:
     buf = io.BytesIO()
     sf.write(buf, audio.numpy(), model.sample_rate, format="WAV")
     return Response(content=buf.getvalue(), media_type="audio/wav")
+
+
+class SpeechReq(BaseModel):
+    input: str
+    model: str | None = None
+    voice: str | None = None
+    response_format: str | None = "pcm"
+    speed: float | None = None
+
+
+@app.post("/v1/audio/speech")
+def speech(req: SpeechReq) -> Response:
+    import numpy as np
+    from scipy.signal import resample_poly
+
+    model = state["model"]
+    if model is None:
+        raise HTTPException(503, state["error"] or "model loading")
+    text = (req.input or "").strip()[:600]
+    if not text:
+        raise HTTPException(400, "empty text")
+    audio = model.generate_audio(state["voice"], text).numpy()
+    if model.sample_rate != 24000:
+        audio = resample_poly(audio, 24000, model.sample_rate)
+    if req.response_format == "wav":
+        buf = io.BytesIO()
+        sf.write(buf, audio, 24000, format="WAV")
+        return Response(content=buf.getvalue(), media_type="audio/wav")
+    return Response(content=(np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes(), media_type="audio/pcm")

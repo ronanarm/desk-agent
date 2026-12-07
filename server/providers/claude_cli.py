@@ -1,0 +1,104 @@
+"""Claude Code CLI (`claude -p`). Uses the operator's subscription login or ANTHROPIC_API_KEY.
+
+Plain completions replace Claude Code's system prompt and disable tools, so a planning call
+costs ~1k tokens instead of ~15k. Agent runs keep the default prompt (it is what makes
+Claude Code good at code) and deny destructive shell patterns outright.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from server import config, settings_store
+
+from .base import Provider, ProgressCb, RunResult, RunSpec, find_binary, parse_json_line, short_tool, stream_lines
+
+DENY = [
+    "Bash(sudo:*)", "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)", "Bash(git push --force:*)", "Bash(git push -f:*)",
+    "Bash(git reset --hard:*)", "Bash(mkfs:*)", "Bash(dd:*)", "Bash(shutdown:*)", "Bash(reboot:*)",
+    "Bash(docker system prune:*)", "Bash(curl * | sh:*)", "Bash(curl * | bash:*)",
+]
+RESEARCH_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
+AGENT_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "TodoWrite", "WebSearch", "WebFetch", "Task"]
+
+
+class ClaudeCLI(Provider):
+    name = "claude"
+    label = "Claude Code"
+    modes = ("none", "research", "agent")
+    resumable = True
+
+    def binary(self) -> str:
+        return find_binary(config.CLAUDE_CLI, ["claude"], ["~/.local/bin/claude", "~/.claude/local/claude"])
+
+    def available(self) -> tuple[bool, str]:
+        b = self.binary()
+        return (True, b) if b else (False, "install Claude Code: npm i -g @anthropic-ai/claude-code")
+
+    def command(self, spec: RunSpec) -> list[str]:
+        if spec.cloud:
+            return [self.binary(), "-p", "--output-format", "stream-json", "--verbose", "--cloud", spec.cloud, "--", spec.prompt]
+        cmd = [self.binary(), "-p", "--output-format", "stream-json", "--verbose",
+               "--max-turns", str(spec.max_turns), "--strict-mcp-config"]
+        if spec.model:
+            cmd += ["--model", spec.model]
+        if spec.tools == "none":
+            cmd += ["--tools", "", "--setting-sources", ""]
+            if not spec.persist:
+                cmd.append("--no-session-persistence")
+            if spec.system:
+                cmd += ["--system-prompt", spec.system]
+        elif spec.tools == "research":
+            cmd += ["--tools", ",".join(RESEARCH_TOOLS), "--allowedTools", *RESEARCH_TOOLS,
+                    "--setting-sources", "", "--permission-mode", "default"]
+            if spec.system:
+                cmd += ["--system-prompt", spec.system]
+        else:
+            cmd += ["--allowedTools", *AGENT_TOOLS, "--disallowedTools", *DENY,
+                    "--permission-mode", "acceptEdits", "--setting-sources", "project,local"]
+            if spec.system:
+                cmd += ["--append-system-prompt", spec.system]
+        if spec.resume:
+            cmd += ["--resume", spec.resume]
+        # "--" so a prompt starting with "-" is never parsed as a flag.
+        return cmd + ["--", spec.prompt]
+
+    async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:
+        key = config.ANTHROPIC_API_KEY
+        if not key and (settings_store.get().get("claude") or {}).get("mode") == "api":
+            key = settings_store.get_secret("claude", "primary", "api_key") or ""
+        env = {"ANTHROPIC_API_KEY": key} if key else {}
+        res = RunResult(model=spec.model)
+        texts: list[str] = []
+        async for line in stream_lines(self.command(spec), spec.cwd, spec.timeout, env):
+            ev = parse_json_line(line)
+            if not ev:
+                if line.strip():
+                    texts.append(line)
+                continue
+            t = ev.get("type")
+            if t == "system" and ev.get("session_id"):
+                res.session_id = ev["session_id"]
+                res.model = ev.get("model") or res.model
+            elif t == "assistant":
+                for block in (ev.get("message") or {}).get("content") or []:
+                    if block.get("type") == "text" and block.get("text"):
+                        texts.append(block["text"])
+                    elif block.get("type") == "tool_use" and progress:
+                        await progress(short_tool(block.get("name", "tool"), block.get("input")))
+            elif t == "result":
+                res.session_id = ev.get("session_id") or res.session_id
+                res.cost_usd = float(ev.get("total_cost_usd") or 0)
+                u = ev.get("usage") or {}
+                res.tokens_in = int(u.get("input_tokens", 0)) + int(u.get("cache_creation_input_tokens", 0)) + int(u.get("cache_read_input_tokens", 0))
+                res.tokens_out = int(u.get("output_tokens", 0))
+                res.meta["turns"] = ev.get("num_turns")
+                usage = ev.get("modelUsage") or {}
+                if usage:  # Claude Code also uses a small model internally (web fetch); report the main one
+                    named = [m for m in usage if spec.model and spec.model.lower() in m.lower()]
+                    res.model = named[0] if named else max(usage, key=lambda m: usage[m].get("costUSD", 0))
+                if ev.get("is_error") or ev.get("subtype", "success") != "success":
+                    res.error = str(ev.get("result") or ev.get("subtype") or "error")[:400]
+                res.text = ev.get("result") or ""
+        if not res.text:
+            res.text = texts[-1] if texts else ""
+        return res

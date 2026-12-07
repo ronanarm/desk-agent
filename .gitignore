@@ -8,8 +8,11 @@ data/
 workdirs/
 browser_profile/
 dist/
+home/
+data-demo/
+.pytest_cache/
+*.egg-info/
 voices/*.wav
 voices/*.mp3
-edge/Caddyfile
 *.log
 .DS_Store

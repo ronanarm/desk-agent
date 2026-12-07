@@ -1,128 +1,76 @@
-# Desk Agent — one bundle, three profiles.
+# Desk Agent — `docker compose up -d` gives you the app + a private SearXNG search engine.
 #
-#   core    agent + cloned voice (CPU)          docker compose up -d
-#   search  private SearXNG for the agent        docker compose --profile search up -d
-#   gpu     Speaches STT + Ollama router         docker compose --profile gpu up -d
-#   edge    Caddy TLS in front of :8088          docker compose --profile edge up -d
+#   optional profiles:
+#     voice   cloned-voice TTS from ./voices/reference.wav (CPU); then set
+#             TTS_BASE_URL=http://voice:8882/v1 in .env  docker compose --profile voice up -d
+#     edge    Caddy HTTPS in front of the app; set DESK_DOMAIN=desk.example.com in .env
+#             docker compose --profile edge up -d
 #
-# GPU profiles need the NVIDIA container toolkit and a free GPU; on a CPU-only box point
-# STT_BASE_URL / ROUTER_BASE_URL at a remote GPU node instead (see .env).
+# Executors log in once inside the container (state persists in ./home):
+#   docker compose exec agent claude          # Claude Code (subscription) — or set ANTHROPIC_API_KEY
+#   docker compose exec agent codex login     # Codex (ChatGPT subscription) — or set OPENAI_API_KEY
 
 name: desk-agent
 
 services:
   agent:
-    build:
-      context: .
-      dockerfile: Dockerfile.agent
+    build: .
     image: desk-agent:latest
     container_name: desk-agent
     restart: unless-stopped
     ports:
-      - "${DESK_PORT:-8088}:8088"
-    env_file: .env
+      - "${DESK_BIND:-127.0.0.1}:${DESK_PORT:-8088}:8088"
+    env_file:
+      - path: .env
+        required: false
     environment:
-      DESK_DATA_DIR: /data
-      DESK_WORKDIR_ROOT: /workdirs
-      DESK_BROWSER_PROFILE: /browser_profile
-      DESK_VAULT_PATH: /data/vault.enc
-      DESK_VAULT_KEY: /data/vault.key
+      DESK_SEARXNG_URL: http://searxng:8080
     volumes:
       - ./data:/data
       - ./workdirs:/workdirs
       - ./browser_profile:/browser_profile
-      - ./voices:/voices:ro
+      - ./home/claude:/home/agent/.claude
+      - ./home/codex:/home/agent/.codex
     depends_on:
-      - voice
-
-  voice:
-    build: ./audio/pocket
-    image: desk-agent-voice:latest
-    container_name: desk-voice
-    restart: unless-stopped
-    env_file: .env.voice
-    ports:
-      - "8882:8882"
-    environment:
-      REFERENCE_WAV: /voices/reference.wav
-    volumes:
-      - ./voices:/voices:ro
-      - voice-cache:/root/.cache
-    cpus: "4.0"
-    mem_limit: 3g
+      - searxng
 
   searxng:
     image: searxng/searxng:latest
     container_name: desk-searxng
     restart: unless-stopped
-    profiles: ["search"]
-    ports:
-      - "8888:8080"
     environment:
-      SEARXNG_BASE_URL: http://localhost:8888/
       SEARXNG_SECRET: "${SEARXNG_SECRET:-change-me-please-0123456789}"
     volumes:
-      - searx-data:/etc/searxng
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
-  speaches:
-    image: ghcr.io/speaches-ai/speaches:latest-cuda
-    container_name: desk-stt
+  voice:
+    build: ./audio/pocket
+    image: desk-agent-voice:latest
+    profiles: ["voice"]
     restart: unless-stopped
-    profiles: ["gpu"]
-    ports:
-      - "8001:8000"
+    env_file:
+      - path: .env.voice
+        required: false
+    ports: ["8882:8882"]
     environment:
-      HF_HOME: /data/hf
-      HF_HUB_CACHE: /data/hf/hub
-      WHISPER__MODEL: ${STT_MODEL:-Systran/faster-whisper-base.en}
-      WHISPER__COMPUTE_TYPE: float16
-      WHISPER__INFERENCE_DEVICE: cuda
-      ENABLE_UI: "false"
+      REFERENCE_WAV: /voices/reference.wav
     volumes:
-      - stt-data:/data
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
-
-  ollama:
-    image: ollama/ollama:latest
-    container_name: desk-ollama
-    restart: unless-stopped
-    profiles: ["gpu"]
-    ports:
-      - "11434:11434"
-    environment:
-      OLLAMA_HOST: 0.0.0.0:11434
-      OLLAMA_KEEP_ALIVE: 30m
-    volumes:
-      - ollama-data:/root/.ollama
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+      - ./voices:/voices:ro
+      - voice-cache:/root/.cache
 
   caddy:
     image: caddy:2
-    container_name: desk-caddy
-    restart: unless-stopped
     profiles: ["edge"]
+    restart: unless-stopped
     ports: ["80:80", "443:443"]
+    environment:
+      DESK_DOMAIN: "${DESK_DOMAIN:-localhost}"
+    depends_on:
+      - agent
     volumes:
       - ./edge/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
-      - caddy-config:/config
 
 volumes:
   voice-cache:
-  searx-data:
-  stt-data:
-  ollama-data:
   caddy-data:
-  caddy-config:

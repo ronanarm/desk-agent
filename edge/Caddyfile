@@ -1,0 +1,14 @@
+# Caddy in front of the desk agent: automatic HTTPS and websockets. Access control is the app's own token
+# (data/token, shown in /setup → Remote access). Set DESK_DOMAIN in .env, point its DNS here, then:
+#   docker compose --profile edge up -d
+# On a host without Docker, use the same block with `reverse_proxy 127.0.0.1:8088`.
+{$DESK_DOMAIN:localhost} {
+	encode zstd gzip
+	reverse_proxy agent:8088 {
+		flush_interval -1
+		transport http {
+			read_timeout 1h
+			write_timeout 1h
+		}
+	}
+}

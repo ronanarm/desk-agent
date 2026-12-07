@@ -1,296 +1,714 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="minimal">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Desk</title>
+<title>Desk Agent</title>
+<link rel="icon" href="/favicon.ico" />
 <style>
-  :root{--bg:#0b0d10;--fg:#e8eef5;--dim:#8b98a5;--line:#222a33;--panel:#12171d;--panel2:#171e26;
-    --accent:#6ee7b7;--accent2:#7dd3fc;--warn:#fbbf24;--bad:#f87171;--ok:#34d399;--radius:14px}
-  [data-theme="slate"]{--bg:#0f1218;--fg:#dfe7ef;--dim:#8795a6;--line:#243044;--panel:#151c26;
-    --panel2:#1b2430;--accent:#93c5fd;--accent2:#a5b4fc;--ok:#60a5fa}
-  [data-theme="hermes"]{--bg:#100e0c;--fg:#f3e9dc;--dim:#a8947c;--line:#31251c;--panel:#191410;
-    --panel2:#211a14;--accent:#e8b47a;--accent2:#f6d365;--ok:#c2a878}
-  [data-theme="paper"]{--bg:#f6f5f1;--fg:#1b1b1b;--dim:#6b6b6b;--line:#ddd9d0;--panel:#fffefb;
-    --panel2:#f0ede5;--accent:#0f766e;--accent2:#0369a1;--ok:#15803d;--warn:#b45309;--bad:#b91c1c}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
-  header{display:flex;align-items:center;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:20}
-  .brand{font-weight:600;letter-spacing:.5px}
-  .brand span{color:var(--accent)}
-  .chips{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap;align-items:center}
-  .chip{font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
-  .chip.ok{color:var(--ok);border-color:var(--ok)} .chip.bad{color:var(--bad);border-color:var(--bad)}
-  .icon{width:30px;height:30px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--fg);cursor:pointer;display:grid;place-items:center;font-size:14px}
-  .icon:hover{border-color:var(--accent)}
-  .bell{position:relative} .bell .badge{position:absolute;top:-4px;right:-4px;background:var(--bad);color:#fff;border-radius:999px;font-size:10px;padding:1px 5px;display:none}
-  .bell.has .badge{display:block}
-  main{display:grid;grid-template-columns:290px minmax(0,1fr) 250px;gap:16px;padding:16px 20px;max-width:1500px;margin:0 auto}
-  @media(max-width:1100px){main{grid-template-columns:1fr}.side{order:2}}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
-  .card h3{margin:0 0 10px;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:var(--dim);font-weight:600}
-  #talk{width:100%;height:112px;border-radius:18px;border:1px solid var(--line);background:var(--panel2);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;touch-action:none;transition:.15s}
-  #talk.hot{transform:scale(.985);box-shadow:0 0 26px var(--accent)}
-  #talk small{display:block;font-weight:400;color:var(--dim);font-size:11px;margin-top:6px}
-  .row{display:flex;gap:8px;margin-top:10px}
-  .btn{flex:1;border:1px solid var(--line);background:var(--panel2);color:var(--fg);border-radius:10px;padding:8px 10px;font-size:12px;cursor:pointer}
-  .btn:hover{border-color:var(--accent)}
-  .btn.primary{background:var(--panel);border-color:var(--accent)}
-  .btn.danger{color:var(--bad);border-color:var(--bad)}
-  .said{margin-top:12px;font-size:14px;line-height:1.45;min-height:52px}
-  .said b{display:block;font-size:10px;letter-spacing:1.2px;color:var(--dim);margin-bottom:4px;font-weight:600}
-  .agents{display:flex;flex-direction:column;gap:8px}
-  .agent{display:grid;grid-template-columns:10px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
-  .dot{width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--dim)}
-  .dot.running{background:var(--accent)} .dot.waiting_for_human{background:var(--warn)}
-  .dot.completed{background:var(--ok)} .dot.failed,.dot.cancelled{background:var(--bad)}
-  .agent .goal{font-size:13px} .agent .meta{font-size:11px;color:var(--dim);margin-top:2px}
-  .agent .sum{font-size:12px;color:var(--dim);margin-top:4px;white-space:pre-wrap;max-height:3.2em;overflow:hidden}
-  .agent .right{text-align:right;font-size:11px;color:var(--dim);white-space:nowrap}
-  .agent.waiting_for_human{border-color:var(--warn)}
-  .mini{padding:5px 9px;border-radius:8px;font-size:11px;border:1px solid var(--line);background:transparent;color:var(--fg);cursor:pointer;margin-top:6px}
-  .att{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
-  .att .item{border:1px solid var(--warn);border-radius:12px;padding:10px;background:var(--panel2)}
-  .att .item b{display:block;font-size:12px;margin-bottom:4px;color:var(--warn)}
-  .att .item p{margin:0;font-size:12px}
-  .empty{color:var(--dim);font-size:12px;padding:6px 0}
-  .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
-  .stat b{display:block;font-size:18px;font-weight:600}
-  .stat span{font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:var(--dim)}
-  .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;place-items:center;padding:16px;z-index:50}
-  .modal.open{display:grid}
-  .sheet{width:min(760px,96vw);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
-  textarea,input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;color:var(--fg);padding:9px 11px;font:inherit;font-size:13px}
-  textarea{min-height:80px;resize:vertical}
-  #bview{width:100%;border-radius:12px;border:1px solid var(--line);background:#000;display:block;cursor:crosshair}
-  .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:9px 15px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;z-index:60}
-  .toast.on{opacity:1}
-  #insecure{position:fixed;left:0;right:0;top:0;z-index:70;background:var(--warn);color:#111;text-align:center;padding:8px;font-size:13px}
+:root{--bg:#0c0d10;--bg2:#111318;--panel:#15181e;--panel2:#1b1f27;--line:#252a34;--fg:#e9edf3;--dim:#8a93a3;--faint:#5c6575;
+  --accent:#7c9cff;--accent2:#a78bfa;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--run:#60a5fa;--r:12px;
+  --shadow:0 10px 30px rgba(0,0,0,.35);color-scheme:dark}
+[data-theme=light]{--bg:#f6f7f9;--bg2:#eef0f4;--panel:#ffffff;--panel2:#f3f5f8;--line:#e2e5eb;--fg:#151821;--dim:#5d6676;--faint:#98a0ad;
+  --accent:#4f6ef7;--accent2:#7c3aed;--ok:#059669;--warn:#b45309;--bad:#dc2626;--run:#2563eb;--shadow:0 10px 30px rgba(20,30,60,.12);color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+a{color:var(--accent)}
+.app{display:grid;grid-template-columns:220px minmax(0,1fr);height:100vh}
+nav{background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:16px 10px;gap:2px;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 10px 18px;font-weight:650;letter-spacing:.2px}
+.logo{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;color:#fff;font-size:13px}
+.nav-item{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;color:var(--dim);cursor:pointer;border:0;background:none;text-align:left;width:100%}
+.nav-item:hover{background:var(--panel);color:var(--fg)}
+.nav-item.on{background:var(--panel2);color:var(--fg)}
+.nav-item .n{margin-left:auto;font-size:11px;background:var(--warn);color:#111;border-radius:99px;padding:0 7px;font-weight:600}
+.nav-item .n.blue{background:var(--run);color:#fff}
+.nav-foot{margin-top:auto;padding:12px 10px 0;border-top:1px solid var(--line);font-size:12px;color:var(--dim);display:flex;flex-direction:column;gap:6px}
+.execs{display:flex;flex-wrap:wrap;gap:6px}
+.ex{display:flex;align-items:center;gap:5px;font-size:11px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.run{background:var(--run);animation:pulse 1.4s infinite}.dot.warn{background:var(--warn)}
+@keyframes pulse{50%{opacity:.35}}
+main{overflow:auto;position:relative}
+.page{max-width:980px;margin:0 auto;padding:28px 28px 80px}
+h1{font-size:22px;margin:0 0 4px;font-weight:650;letter-spacing:-.2px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:28px 0 10px;font-weight:600;display:flex;align-items:center;gap:8px}
+.sub{color:var(--dim);margin:0 0 20px}
+.composer{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:var(--shadow)}
+.composer:focus-within{border-color:var(--accent)}
+.composer textarea{width:100%;border:0;background:transparent;resize:none;outline:none;font-size:15px;min-height:56px;max-height:300px}
+.crow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.seg{display:inline-flex;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:2px}
+.seg button{border:0;background:none;padding:5px 12px;border-radius:8px;cursor:pointer;color:var(--dim);font-size:13px}
+.seg button.on{background:var(--panel);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:9px;padding:6px 12px;cursor:pointer;font-size:13px;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover{filter:brightness(1.1)}
+.btn.ghost{background:none}
+.btn.danger{color:var(--bad)}
+.btn.sm{padding:3px 9px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:default}
+.spacer{flex:1}
+.hint{font-size:12px;color:var(--faint)}
+.adv{display:none;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.adv.on{display:flex}
+input.f,select.f,textarea.f{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:7px 10px;outline:none;min-width:0}
+input.f:focus,select.f:focus,textarea.f:focus{border-color:var(--accent)}
+textarea.f{width:100%;resize:vertical}
+.cards{display:flex;flex-direction:column;gap:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;cursor:pointer;transition:border-color .12s}
+.card:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.card.attn{border-color:color-mix(in srgb,var(--warn) 60%,var(--line))}
+.ct{display:flex;align-items:flex-start;gap:10px}
+.ct .dot{margin-top:7px}
+.ttl{font-weight:550;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.meta{font-size:12px;color:var(--dim);display:flex;gap:10px;flex-wrap:wrap;margin-top:3px}
+.sum{font-size:13px;color:var(--dim);margin-top:6px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.prog{font-size:12px;color:var(--run);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,Menlo,monospace}
+.pill{font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.pill.completed,.pill.done{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+.pill.running,.pill.active,.pill.queued{color:var(--run);border-color:color-mix(in srgb,var(--run) 45%,transparent)}
+.pill.waiting_for_human,.pill.blocked,.pill.paused{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+.pill.failed,.pill.cancelled{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
+.answer{display:flex;gap:8px;margin-top:10px}
+.answer input{flex:1}
+.empty{color:var(--faint);font-size:13px;padding:14px;border:1px dashed var(--line);border-radius:var(--r);text-align:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:800px){.app{grid-template-columns:1fr;height:calc(100vh - 58px)}.grid2{grid-template-columns:1fr}.page{padding:18px 16px 40px}
+  nav{position:fixed;left:0;right:0;bottom:0;height:58px;flex-direction:row;padding:4px calc(4px + env(safe-area-inset-left));border-right:0;border-top:1px solid var(--line);z-index:25;gap:0}
+  .brand,.nav-foot{display:none}.nav-item{flex-direction:column;justify-content:center;gap:0;font-size:11px;padding:4px 2px;position:relative}
+  .nav-item .n{position:absolute;top:2px;right:18%;margin:0}.crow .hint{display:none}}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.stat b{font-size:20px;display:block;font-weight:650}
+.stat span{font-size:12px;color:var(--dim)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:18px}
+@media(max-width:800px){.stats{grid-template-columns:1fr 1fr}}
+/* drawer */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:.15s;z-index:30}
+.scrim.on{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(760px,100vw);background:var(--bg);border-left:1px solid var(--line);z-index:40;transform:translateX(100%);transition:transform .18s ease;display:flex;flex-direction:column;box-shadow:var(--shadow)}
+.drawer.on{transform:none}
+.dh{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.dh .ttl{font-size:16px}
+.db{overflow:auto;padding:18px;flex:1}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-bottom:14px}
+.kv div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.kv small{display:block;color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+.kv span{font-size:13px;word-break:break-all}
+.section{margin-top:18px}
+.section h3{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:0 0 8px}
+.log{font:12px/1.55 ui-monospace,Menlo,monospace;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:260px;overflow:auto;color:var(--dim)}
+.log div{white-space:pre-wrap;word-break:break-word}
+.log b{color:var(--fg);font-weight:500}
+.md{line-height:1.65;word-wrap:break-word}
+.md h1,.md h2,.md h3,.md h4{text-transform:none;letter-spacing:0;color:var(--fg);margin:18px 0 8px;font-size:16px}
+.md h1{font-size:19px}.md h2{font-size:17px}
+.md pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;overflow:auto;font-size:12.5px}
+.md code{font-family:ui-monospace,Menlo,monospace;font-size:.92em;background:var(--panel2);padding:1px 5px;border-radius:5px}
+.md pre code{background:none;padding:0}
+.md blockquote{border-left:3px solid var(--line);margin:8px 0;padding-left:12px;color:var(--dim)}
+.md table{border-collapse:collapse;margin:8px 0;font-size:13px}.md td,.md th{border:1px solid var(--line);padding:4px 8px}
+.md ul,.md ol{padding-left:22px}
+.bar{height:6px;background:var(--panel2);border-radius:99px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--panel2);border:1px solid var(--line);padding:9px 16px;border-radius:10px;opacity:0;transition:.2s;z-index:60;box-shadow:var(--shadow);font-size:13px}
+.toast.on{opacity:1;transform:translateX(-50%)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tabs{display:flex;gap:4px;margin-bottom:14px;flex-wrap:wrap}
+.lbl{font-size:12px;color:var(--dim);display:block;margin:10px 0 4px}
+.set{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:10px}
+.set h4{margin:0 0 2px;font-size:14px}
+.models{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.models input{width:100%}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.overlay{position:fixed;inset:0;background:var(--bg);z-index:100;display:none;place-items:center}
+.overlay.on{display:grid}
+.kbd{font-size:11px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;color:var(--faint)}
+.browser img{width:100%;border-radius:10px;border:1px solid var(--line);cursor:crosshair;display:block}
+.vorb{position:fixed;right:20px;bottom:20px;z-index:45;display:flex;align-items:flex-end;gap:10px}
+.vorb[hidden]{display:none}
+.vcap{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:9px 12px;box-shadow:var(--shadow);width:min(320px,70vw);font-size:13px}
+.vcap .vs{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);display:flex;gap:6px;align-items:center}
+.vcap .vl{margin-top:4px;max-height:120px;overflow:auto}.vcap .vl div{margin-top:3px}.vcap .vl b{color:var(--dim);font-weight:500}
+.vcap input{width:100%;margin-top:6px}
+.vorb[data-s=sleeping]:not(:hover):not(:focus-within) .vcap{display:none}
+body.voice-on #saveAll{margin-right:76px}
+.orb{width:56px;height:56px;border-radius:50%;border:0;cursor:pointer;flex:none;position:relative;background:radial-gradient(circle at 35% 30%,#b9c8ff,var(--accent) 45%,var(--accent2));box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 50%,transparent),var(--shadow);transition:transform .2s,filter .2s}
+.orb[data-s=sleeping]{filter:saturate(.45) brightness(.8);animation:breathe 4s ease-in-out infinite}
+.orb[data-s=loading]{filter:grayscale(1);animation:breathe 1.2s ease-in-out infinite}
+.orb[data-s=listening]{animation:ring 1.1s ease-out infinite;transform:scale(1.06)}
+.orb[data-s=thinking]::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:3px solid transparent;border-top-color:var(--accent);animation:spin .8s linear infinite}
+.orb[data-s=speaking]{animation:talk .45s ease-in-out infinite alternate}
+@keyframes breathe{50%{transform:scale(.94)}}@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes ring{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 55%,transparent)}100%{box-shadow:0 0 0 18px transparent}}
+@keyframes talk{to{transform:scale(1.1);filter:brightness(1.15)}}
+@media(max-width:800px){.vorb{bottom:72px;right:12px}}
 </style>
 </head>
 <body>
-<header>
-  <div class="brand">desk<span>.</span>agent</div>
-  <div class="chips">
-    <span class="chip" id="cStt">stt —</span>
-    <span class="chip" id="cTts">tts —</span>
-    <span class="chip" id="cRouter">router —</span>
-    <span class="chip" id="cWake">asleep</span>
-    <button class="icon bell" id="bell" title="Enable desktop notifications">🔔<span class="badge" id="bellBadge">0</span></button>
-    <button class="icon" id="theme" title="Skin">◐</button>
-    <a class="icon" href="/setup" title="Setup" style="text-decoration:none">⚙</a>
-  </div>
-</header>
-
-<main>
-  <section class="card">
-    <h3>Voice</h3>
-    <button id="talk">Say “Jarvis”<small>5s quiet → asleep</small></button>
-    <div class="row">
-      <button class="btn" id="connect">Connect mic</button>
-      <button class="btn" id="listen">Listen now</button>
+<div class="app">
+  <nav>
+    <div class="brand"><div class="logo">◉</div>Desk Agent</div>
+    <button class="nav-item on" data-view="home">⌂ Home <span class="n" id="nAttn" hidden></span></button>
+    <button class="nav-item" data-view="goals">◎ Goals <span class="n blue" id="nGoals" hidden></span></button>
+    <button class="nav-item" data-view="tasks">≡ Tasks <span class="n blue" id="nRun" hidden></span></button>
+    <button class="nav-item" data-view="agents">⧉ Agents</button>
+    <button class="nav-item" data-view="memory">✦ Memory</button>
+    <button class="nav-item" data-view="settings">⚙ Settings</button>
+    <div class="nav-foot">
+      <div class="execs" id="execs"></div>
+      <div id="spend">—</div><button class="btn sm primary" id="updPill" hidden>⬆ Update available</button>
+      <div class="row"><button class="btn sm ghost" id="theme">◐ Theme</button><button class="btn sm ghost" id="voiceBtn" title="Hands-free: say “Hey Jarvis”">🎙 Jarvis</button></div>
+      <div class="hint" id="conn">connecting…</div>
     </div>
-    <div class="said" id="said"><b>Agent said</b><span class="empty">nothing yet</span></div>
-  </section>
-
-  <section class="card">
-    <h3>Agents <span style="float:right;font-weight:400;text-transform:none;letter-spacing:0" id="count"></span></h3>
-    <div class="att" id="attention"></div>
-    <div class="agents" id="agents"><div class="empty">No tasks yet.</div></div>
-  </section>
-
-  <aside class="card side">
-    <h3>Today</h3>
-    <div class="stats">
-      <div class="stat"><b id="sRunning">0</b><span>running</span></div>
-      <div class="stat"><b id="sWaiting">0</b><span>waiting</span></div>
-      <div class="stat"><b id="sDone">0</b><span>done</span></div>
-      <div class="stat"><b id="sFailed">0</b><span>failed</span></div>
-    </div>
-    <h3 style="margin-top:14px">Calendar</h3><div id="cal" class="empty">—</div>
-    <h3 style="margin-top:14px">Mail</h3><div id="mail" class="empty">—</div>
-  </aside>
-</main>
-
-<div class="modal" id="ansModal"><div class="sheet">
-  <h3 style="margin:0 0 6px" id="ansTitle">Worker needs you</h3>
-  <p id="ansQ" style="font-size:14px;margin:0 0 10px"></p>
-  <textarea id="ansText" placeholder="Your answer…"></textarea>
-  <div class="row" style="margin-top:10px">
-    <button class="btn primary" id="ansSend">Send</button>
-    <button class="btn danger" id="ansCancel">Cancel task</button>
-    <button class="btn" id="ansClose">Close</button>
-  </div>
-</div></div>
-
-<div class="modal" id="brModal"><div class="sheet">
-  <h3 style="margin:0 0 8px">Manual browser</h3>
-  <div class="row"><input id="burl" placeholder="https://…" /><button class="btn" id="bgo">Go</button></div>
-  <canvas id="bview" width="1280" height="800"></canvas>
-  <div class="row"><button class="btn primary" id="bdone">Done — continue</button><button class="btn" id="bclose">Close</button></div>
-</div></div>
-
+  </nav>
+  <main id="main"><div class="page" id="page"></div></main>
+</div>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer"><div class="dh" id="dh"></div><div class="db" id="db"></div></aside>
 <div class="toast" id="toast"></div>
+<div class="vorb" id="vorb" hidden><div class="vcap"><div class="vs"><span id="vState">off</span><span class="spacer"></span><button class="btn sm ghost" id="vOff" title="Turn voice off">✕</button></div>
+  <div class="vl" id="vLog"></div><input class="f" id="vText" placeholder="…or type to Jarvis" /></div><button class="orb" id="orb" title="Click to talk"></button></div>
+<div class="overlay" id="login"><div class="set" style="width:340px">
+  <h4>Access token</h4><p class="hint">This desk is exposed beyond localhost. Paste the token printed in the server log (or <span class="mono">data/token</span>).</p>
+  <input class="f" id="tok" type="password" style="width:100%" placeholder="token" />
+  <div class="row" style="margin-top:10px"><button class="btn primary" id="tokGo">Unlock</button></div>
+</div></div>
 
 <script>
-const $ = id => document.getElementById(id);
-const S = {tasks:[], pc:null, stream:null, connected:false, actx:null, ansTask:null, brTask:null, brTimer:null};
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const S={view:"home",tasks:{},goals:{},progress:{},execs:[],health:null,mode:"auto",drawer:null,ws:null,settings:null};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ago=t=>{if(!t)return"";const d=Date.now()/1000-t;if(d<60)return"just now";if(d<3600)return`${Math.floor(d/60)}m ago`;if(d<86400)return`${Math.floor(d/3600)}h ago`;return`${Math.floor(d/86400)}d ago`};
+const money=v=>!v?"$0":v<0.01?`$${(+v).toFixed(4)}`:`$${(+v).toFixed(2)}`;
+const dur=s=>!s?"":s<60?`${Math.round(s)}s`:s<3600?`${Math.round(s/60)}m`:`${(s/3600).toFixed(1)}h`;
+const ACTIVE=["queued","running","waiting_for_human"];
+const KIND_ICON={ask:"💬",research:"🔎",code:"⌨",web:"🌐"};
+const EXAMPLES=[["ask","Explain vector clocks like I'm a senior engineer"],["task","Research the 3 best open-source LLM observability tools, with sources"],
+  ["task","Write a Python script that dedupes a CSV by email, with tests"],["goal","Every morning, summarise the top AI research news and keep a running digest"]];
 
-const THEMES = ["minimal","slate","hermes","paper"];
-let themeIdx = Math.max(0, THEMES.indexOf(localStorage.getItem("desk-theme") || "minimal"));
-function applyTheme(){ document.documentElement.dataset.theme = THEMES[themeIdx]; localStorage.setItem("desk-theme", THEMES[themeIdx]); }
-applyTheme();
-$("theme").onclick = () => { themeIdx = (themeIdx+1)%THEMES.length; applyTheme(); toast("Skin: "+THEMES[themeIdx]); };
-
-function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"),2200); }
-const esc = s => (s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const since = ts => { const d=(Date.now()/1000-ts); return d<60?`${d|0}s`:d<3600?`${(d/60)|0}m`:`${(d/3600)|0}h`; };
-
-$("bell").onclick = async () => {
-  if (!("Notification" in window)) return toast("No notifications in this browser");
-  const p = await Notification.requestPermission();
-  toast(p==="granted" ? "Notifications on" : "Notifications blocked");
-  if (p==="granted") new Notification("Desk agent", {body:"You'll be pinged when a task needs you."});
-};
-function ping(title, body){
-  const b=$("bellBadge"); b.textContent=(+b.textContent||0)+1; $("bell").classList.add("has");
-  if (window.Notification && Notification.permission==="granted") new Notification(title,{body,tag:"desk"});
+function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("on");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("on"),2600)}
+function token(){return localStorage.getItem("desk_token")||""}
+async function api(path,opts={}){
+  const headers={"Content-Type":"application/json"};if(token())headers.Authorization="Bearer "+token();
+  const r=await fetch(path,{...opts,headers:{...headers,...(opts.headers||{})},body:opts.body&&typeof opts.body!=="string"?JSON.stringify(opts.body):opts.body});
+  if(r.status===401){$("#login").classList.add("on");throw new Error("token required")}
+  const data=r.headers.get("content-type")?.includes("json")?await r.json():await r.text();
+  if(!r.ok)throw new Error(data?.detail||r.statusText);
+  return data;
 }
+const post=(p,b={})=>api(p,{method:"POST",body:b});
 
-function render(){
-  const waiting = S.tasks.filter(t=>t.status==="waiting_for_human");
-  const running = S.tasks.filter(t=>t.status==="running"||t.status==="queued").length;
-  $("sRunning").textContent=running; $("sWaiting").textContent=waiting.length;
-  $("sDone").textContent=S.tasks.filter(t=>t.status==="completed").length;
-  $("sFailed").textContent=S.tasks.filter(t=>["failed","cancelled"].includes(t.status)).length;
-  $("count").textContent = S.tasks.length ? S.tasks.length+" total" : "";
-
-  const att=$("attention"); att.innerHTML="";
-  for (const t of waiting){
-    const el=document.createElement("div"); el.className="item";
-    el.innerHTML=`<b>${esc(t.id)} needs you</b><p>${esc((t.question||t.summary||"").slice(0,180))}</p>
-      <div class="row"><button class="mini" data-a="answer">Answer</button>
-      ${t.worker_type==="web"?'<button class="mini" data-a="browse">Browser</button>':''}
-      <button class="mini" data-a="cancel">Cancel</button></div>`;
-    el.querySelector('[data-a="answer"]').onclick=()=>openAnswer(t);
-    const br=el.querySelector('[data-a="browse"]'); if(br) br.onclick=()=>openBrowser(t.id);
-    el.querySelector('[data-a="cancel"]').onclick=()=>fetch(`/api/tasks/${t.id}/cancel`,{method:"POST"});
-    att.append(el);
+/* ---------- markdown (escape first, then a safe subset) ---------- */
+function md(src){
+  src=String(src||"");const blocks=[];
+  src=src.replace(/```(\w*)\n?([\s\S]*?)```/g,(_,l,c)=>{blocks.push(`<pre><code>${esc(c.replace(/\n$/,""))}</code></pre>`);return`\u0000${blocks.length-1}\u0000`});
+  let h=esc(src);
+  // Links become placeholders first so generated HTML is never re-scanned by another pattern.
+  const inline=s=>{const links=[];const hold=(href,text)=>{links.push(`<a href="${href}" target="_blank" rel="noopener">${text}</a>`);return`\u0001${links.length-1}\u0001`};
+    s=s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s"'<>]+)\)/g,(_,t,u)=>hold(u,t)).replace(/(^|[\s(])(https?:\/\/[^\s<>"')]+)/g,(_,p,u)=>p+hold(u,u));
+    s=s.replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<i>$2</i>");
+    return s.replace(/\u0001(\d+)\u0001/g,(_,n)=>links[n])};
+  const out=[];let list=null,para=[];
+  const flushP=()=>{if(para.length){out.push(`<p>${inline(para.join("<br>"))}</p>`);para=[]}};
+  const flushL=()=>{if(list){out.push(`<${list.t}>${list.items.map(i=>`<li>${inline(i)}</li>`).join("")}</${list.t}>`);list=null}};
+  const lines=h.split("\n");
+  for(let i=0;i<lines.length;i++){const ln=lines[i];let m;
+    if(/^\u0000\d+\u0000$/.test(ln.trim())){flushP();flushL();out.push(ln.trim());continue}
+    if(m=ln.match(/^(#{1,4})\s+(.*)/)){flushP();flushL();out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`);continue}
+    if(m=ln.match(/^\s*[-*+]\s+(.*)/)){flushP();if(!list||list.t!=="ul"){flushL();list={t:"ul",items:[]}}list.items.push(m[1]);continue}
+    if(m=ln.match(/^\s*\d+[.)]\s+(.*)/)){flushP();if(!list||list.t!=="ol"){flushL();list={t:"ol",items:[]}}list.items.push(m[1]);continue}
+    if(m=ln.match(/^&gt;\s?(.*)/)){flushP();flushL();out.push(`<blockquote>${inline(m[1])}</blockquote>`);continue}
+    if(/^\|.*\|$/.test(ln.trim())){flushP();flushL();const rows=[];while(i<lines.length&&/^\|.*\|$/.test(lines[i].trim())){rows.push(lines[i].trim());i++}i--;
+      out.push("<table>"+rows.filter(r=>!/^\|[\s:|-]+\|$/.test(r)).map((r,ri)=>"<tr>"+r.slice(1,-1).split("|").map(c=>ri?`<td>${inline(c.trim())}</td>`:`<th>${inline(c.trim())}</th>`).join("")+"</tr>").join("")+"</table>");continue}
+    if(/^\s*([-*_])\1{2,}\s*$/.test(ln)){flushP();flushL();out.push("<hr>");continue}
+    if(!ln.trim()){flushP();flushL();continue}
+    flushL();para.push(ln);
   }
-  if(!waiting.length) att.innerHTML='<div class="empty">Nothing needs you.</div>';
-
-  const box=$("agents"); box.innerHTML="";
-  if(!S.tasks.length){ box.innerHTML='<div class="empty">No tasks yet.</div>'; return; }
-  for(const t of S.tasks.slice(0,20)){
-    const el=document.createElement("div"); el.className="agent "+t.status;
-    el.innerHTML=`<div class="dot ${t.status}"></div>
-      <div><div class="goal">${esc(t.goal.slice(0,150))}</div>
-        <div class="meta">${esc(t.id)} · ${esc(t.worker_type)} · ${t.status.replaceAll("_"," ")}</div>
-        <div class="sum">${esc((t.summary||"").split("FILES:")[0].slice(0,240))}</div></div>
-      <div class="right">${since(t.updated_at)}<br><button class="mini">open</button></div>`;
-    el.querySelector(".mini").onclick=()=> t.worker_type==="web" && t.status!=="waiting_for_human" ? openBrowser(t.id) : openAnswer(t);
-    box.append(el);
-  }
+  flushP();flushL();
+  return out.join("\n").replace(/\u0000(\d+)\u0000/g,(_,n)=>blocks[n]);
 }
 
-async function side(){
-  try{
-    const c=await (await fetch("/api/setup/checks")).json();
-    const m=c.mail?.[0], cal=c.calendar?.[0];
-    $("mail").innerHTML = m ? (m.ok?`✅ ${esc(m.label||"mail")} · ${m.messages??"?"} msgs`:`⚠️ ${esc(m.error||"down")}`) : '<span class="empty">not configured</span>';
-    $("cal").innerHTML  = cal ? (cal.ok?`✅ ${esc(cal.label||"calendar")} · ${cal.events??"?"} events`:`⚠️ ${esc(cal.error||"down")}`) : '<span class="empty">not configured</span>';
-  }catch(e){}
-}
-side(); setInterval(side,120000);
-
-function ws(){
-  const p = location.protocol==="https:"?"wss":"ws";
-  const s = new WebSocket(`${p}://${location.host}/ws/events`);
-  s.onmessage = e => {
-    const m=JSON.parse(e.data);
-    if(m.type==="snapshot"){ S.tasks=m.tasks; render(); }
-    else if(m.type==="task"){
-      const i=S.tasks.findIndex(t=>t.id===m.task.id);
-      if(i>=0) S.tasks[i]=m.task; else S.tasks.unshift(m.task);
-      render();
-      if(m.task.status==="waiting_for_human" && S.ansTask?.id!==m.task.id) openAnswer(m.task);
-      if(m.task.status==="completed") ping("Task complete",(m.task.summary||m.task.goal).slice(0,140));
-      if(m.task.status==="failed") ping("Task failed",(m.task.summary||"").slice(0,140));
-    }
-    else if(m.type==="attention") ping(m.title||"Desk agent", m.body||"");
-    else if(m.type==="transcript" && m.role!=="user"){ $("said").innerHTML="<b>Agent said</b>"+esc(m.text); }
-    else if(m.type==="wake"){ const c=$("cWake"); c.textContent=m.armed?"listening":"asleep"; c.className="chip "+(m.armed?"ok":""); }
+/* ---------- live events ---------- */
+function connect(){
+  const proto=location.protocol==="https:"?"wss":"ws";
+  const ws=new WebSocket(`${proto}://${location.host}/ws/events${token()?"?token="+encodeURIComponent(token()):""}`);S.ws=ws;
+  ws.onopen=()=>{$("#conn").textContent="live";ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
+  ws.onclose=e=>{clearInterval(ws._ping);$("#conn").textContent="reconnecting…";if(e.code===4401){$("#login").classList.add("on");return}setTimeout(connect,1500)};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);render()}
+    else if(m.type==="task"){S.tasks[m.task.id]=m.task;if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
+    else if(m.type==="goal"){S.goals[m.goal.id]=m.goal;schedule()}
+    else if(m.type==="progress"){S.progress[m.id]=m.text;const el=document.querySelector(`[data-prog="${m.id}"]`);if(el)el.textContent="› "+m.text;
+      if(S.drawer?.type==="task"&&S.drawer.id===m.id)appendLog(m.text)}
+    else if(m.type==="attention"){toast(m.body);notify(m.title,m.body)}
   };
-  s.onclose=()=>setTimeout(ws,1500);
 }
-ws();
+let _raf=0;function schedule(){if(!_raf)_raf=requestAnimationFrame(()=>{_raf=0;render();refreshDrawer()})}
+function notify(title,body){if(document.hasFocus())return;if("Notification"in window&&Notification.permission==="granted")new Notification(title,{body})}
 
-async function health(){
-  try{ const h=await (await fetch("/api/health")).json();
-    const set=(id,label,v)=>{ const e=$(id); e.textContent=label+" "+v; e.className="chip "+(v==="ok"?"ok":v==="down"?"bad":""); };
-    set("cStt","stt",h.checks?.stt||"—"); set("cTts","tts",h.checks?.tts||"—"); set("cRouter","router",h.checks?.router||"—");
-  }catch(e){ $("cStt").className="chip bad"; }
+/* ---------- shared bits ---------- */
+const sortT=a=>a.sort((x,y)=>y.created_at-x.created_at);
+const tasks=()=>sortT(Object.values(S.tasks));
+const goals=()=>Object.values(S.goals).sort((a,b)=>(b.status==="active")-(a.status==="active")||b.updated_at-a.updated_at);
+function dotFor(s){return{running:"run",queued:"run",active:"run",waiting_for_human:"warn",blocked:"warn",paused:"warn",completed:"ok",done:"ok",failed:"bad",cancelled:"bad"}[s]||""}
+function taskCard(t,{answer=false}={}){
+  const prog=S.progress[t.id];
+  return `<div class="card ${t.status==="waiting_for_human"?"attn":""}" data-open-task="${t.id}">
+    <div class="ct"><span class="dot ${dotFor(t.status)}"></span><div class="ttl">${KIND_ICON[t.kind]||""} ${esc(t.title||t.goal)}</div><span class="pill ${t.status}">${t.status.replace(/_/g," ")}</span></div>
+    <div class="meta"><span>${esc(t.kind)}·${esc(t.tier)}</span>${t.provider?`<span>${esc(t.provider)}${t.model?" · "+esc(t.model):""}</span>`:""}${t.cost_usd?`<span>${money(t.cost_usd)}</span>`:""}<span>${ago(t.updated_at)}</span>${t.goal_id&&S.goals[t.goal_id]?`<span>◎ ${esc(S.goals[t.goal_id].title.slice(0,40))}</span>`:""}</div>
+    ${t.status==="waiting_for_human"?`<div class="sum" style="color:var(--warn)">❓ ${esc(t.question)}</div>`:t.summary&&t.status!=="running"?`<div class="sum">${esc(t.summary)}</div>`:""}
+    ${t.status==="running"?`<div class="prog" data-prog="${t.id}">${prog?"› "+esc(prog):"› working…"}</div>`:""}
+    ${answer&&t.status==="waiting_for_human"?`<div class="answer" data-stop><input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button></div>`:""}
+  </div>`;
 }
-health(); setTimeout(health, 2500); setInterval(health, 20000);
-
-function openAnswer(t){ S.ansTask=t; $("ansTitle").textContent=`${t.id} · ${t.status.replaceAll("_"," ")}`;
-  $("ansQ").textContent=t.question||t.summary||t.goal; $("ansText").value=""; $("ansModal").classList.add("open"); }
-$("ansClose").onclick=()=>{ $("ansModal").classList.remove("open"); S.ansTask=null; };
-$("ansSend").onclick=async()=>{ if(!S.ansTask) return; const reply=$("ansText").value.trim(); if(!reply) return toast("Type a reply");
-  await fetch(`/api/tasks/${S.ansTask.id}/answer`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reply})});
-  $("ansModal").classList.remove("open"); S.ansTask=null; toast("Sent"); };
-$("ansCancel").onclick=async()=>{ if(!S.ansTask) return; await fetch(`/api/tasks/${S.ansTask.id}/cancel`,{method:"POST"});
-  $("ansModal").classList.remove("open"); S.ansTask=null; };
-
-const micBlocked = () => !window.isSecureContext || !navigator.mediaDevices;
-if(micBlocked()){ const d=document.createElement("div"); d.id="insecure";
-  d.innerHTML='Mic needs HTTPS — open <a href="https://desk.ronanarmstrong.com">https://desk.ronanarmstrong.com</a>'; document.body.append(d); }
-
-async function connect(){
-  if(S.connected) return disconnect();
-  if(micBlocked()) return toast("Mic needs HTTPS");
-  try{
-    S.actx=S.actx||new (window.AudioContext||window.webkitAudioContext)(); await S.actx.resume();
-    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-    S.stream=stream;
-    const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]}); S.pc=pc;
-    stream.getTracks().forEach(t=>pc.addTrack(t,stream));
-    pc.ontrack=ev=>{ try{ const src=S.actx.createMediaStreamSource(ev.streams[0]); src.connect(S.actx.destination);}catch(e){} };
-    pc.onconnectionstatechange=()=>{ if(pc.connectionState==="connected"){S.connected=true;$("connect").textContent="Disconnect";}
-      if(["failed","closed","disconnected"].includes(pc.connectionState)){S.connected=false;$("connect").textContent="Connect mic";} };
-    const offer=await pc.createOffer(); await pc.setLocalDescription(offer);
-    await new Promise(r=>{ if(pc.iceGatheringState==="complete") return r(); const t=setTimeout(r,2500);
-      pc.onicegatheringstatechange=()=>{ if(pc.iceGatheringState==="complete"){clearTimeout(t);r();} }; });
-    const res=await fetch("/api/offer",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({sdp:pc.localDescription.sdp,type:pc.localDescription.type})});
-    if(!res.ok) throw new Error(await res.text());
-    const ans=await res.json(); await pc.setRemoteDescription({type:"answer",sdp:ans.sdp});
-    toast("Mic connected");
-  }catch(e){ toast("Mic failed: "+e.message); }
+function goalCard(g,{answer=false}={}){
+  const pct=g.max_usd?Math.min(100,100*g.spent_usd/g.max_usd):0;
+  const gt=tasks().filter(t=>t.goal_id===g.id),act=gt.filter(t=>ACTIVE.includes(t.status)).length;
+  const thought=(g.meta||{}).last_thought;
+  return `<div class="card ${["blocked","paused"].includes(g.status)?"attn":""}" data-open-goal="${g.id}">
+    <div class="ct"><span class="dot ${dotFor(g.status)}"></span><div class="ttl">◎ ${esc(g.title)}</div><span class="pill ${g.status}">${g.status}</span></div>
+    <div class="meta"><span>step ${g.steps}</span><span>${gt.length} tasks${act?` · ${act} active`:""}</span><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><span>${ago(g.updated_at)}</span></div>
+    ${g.question&&["blocked","paused"].includes(g.status)?`<div class="sum" style="color:var(--warn)">❓ ${esc(g.question)}</div>`:thought?`<div class="sum">💭 ${esc(thought)}</div>`:""}
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    ${answer&&g.status==="blocked"?`<div class="answer" data-stop><input class="f" placeholder="Answer the director…" data-answer-goal="${g.id}"><button class="btn primary" data-send-goal="${g.id}">Send</button></div>`:""}
+    ${answer&&g.status==="paused"?`<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${g.question.startsWith("Budget")?" & extend budget":""}</button></div>`:""}
+  </div>`;
 }
-function disconnect(){ try{S.pc?.close();}catch(e){} S.stream?.getTracks().forEach(t=>t.stop()); S.pc=null; S.stream=null; S.connected=false; $("connect").textContent="Connect mic"; }
-$("connect").onclick=connect;
-$("listen").onclick=async()=>{ if(!S.connected) return toast("Connect the mic first");
-  const r=await fetch("/api/wake/arm",{method:"POST"}); toast(r.ok?"Listening":"No live session"); };
-const talk=$("talk");
-talk.addEventListener("pointerdown",e=>{ e.preventDefault(); if(!S.connected) return connect(); talk.classList.add("hot"); });
-talk.addEventListener("pointerup",()=>talk.classList.remove("hot"));
 
-async function openBrowser(id){ S.brTask=id; $("brModal").classList.add("open");
-  try{ const info=await (await fetch(`/api/tasks/${id}/browser-info`)).json();
-    $("burl").value=info.url||""; const cv=$("bview"); cv.width=info.viewport.width; cv.height=info.viewport.height; }catch(e){ toast("No live browser"); }
-  clearInterval(S.brTimer); S.brTimer=setInterval(frame,600); }
-async function frame(){ if(!S.brTask) return; try{ const r=await fetch(`/api/tasks/${S.brTask}/frame`,{cache:"no-store"}); if(!r.ok) return;
-  const b=await r.blob(); const img=await createImageBitmap(b); const cv=$("bview"); cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height); }catch(e){} }
-function closeBr(){ $("brModal").classList.remove("open"); clearInterval(S.brTimer); S.brTask=null; }
-$("bclose").onclick=closeBr; $("bgo").onclick=()=>sendBr({action:"goto",url:$("burl").value.trim()});
-$("bdone").onclick=async()=>{ await sendBr({action:"done_login"}); closeBr(); toast("Worker resumed"); };
-async function sendBr(p){ if(!S.brTask) return; await fetch(`/api/tasks/${S.brTask}/browser`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)}); }
-$("bview").addEventListener("click",e=>{ const cv=$("bview"), r=cv.getBoundingClientRect();
-  sendBr({action:"click",x:(e.clientX-r.left)*(cv.width/r.width),y:(e.clientY-r.top)*(cv.height/r.height)}); });
-document.addEventListener("keydown",e=>{ if(!$("brModal").classList.contains("open")||document.activeElement===$("burl")) return;
-  if(e.key==="Backspace"||e.key==="Enter"){ e.preventDefault(); sendBr({action:"key",key:e.key}); } else if(e.key.length===1) sendBr({action:"type",text:e.key}); });
+/* ---------- views ---------- */
+const VIEWS={home,goals:goalsView,tasks:tasksView,agents:agentsView,memory:memoryView,settings:settingsView};
+function setView(v){S.view=v;$$(".nav-item").forEach(b=>b.classList.toggle("on",b.dataset.view===v));if(location.hash.slice(1)!==v)history.replaceState(null,"","#"+v);$("#main").scrollTop=0;render(true)}
+window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(VIEWS[v]&&v!==S.view)setView(v)});
+function render(full){
+  const attn=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length;
+  const run=tasks().filter(t=>t.status==="running").length, ag=goals().filter(g=>g.status==="active").length;
+  const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);n("#nRun",run);n("#nGoals",ag);
+  document.title=attn?`(${attn}) Desk Agent`:"Desk Agent";
+  const page=$("#page");
+  if(!full&&page.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select"))return softRender();
+  VIEWS[S.view](page,full);
+}
+function softRender(){const live=$("#live");if(live&&S.view==="home")live.innerHTML=homeLive();const tl=$("#taskList");if(tl&&S.view==="tasks")tl.innerHTML=taskListHtml();const gl=$("#goalList");if(gl&&S.view==="goals")gl.innerHTML=goalListHtml()}
+
+function home(page,full){
+  if(!full&&$("#composer")){$("#live").innerHTML=homeLive();return}
+  const name=(S.settings?.operator?.name||"").split(" ")[0];
+  const h=new Date().getHours(),greet=h<5?"Working late":h<12?"Good morning":h<18?"Good afternoon":"Good evening";
+  page.innerHTML=`<h1>${greet}${name?", "+esc(name):""}</h1><p class="sub">Ask a question, hand off a task, or set a goal to work on overnight.</p>
+  <div class="composer" id="composer">
+    <textarea id="cmd" rows="2" placeholder="e.g. “Research the best open-source vector databases and compare them”, “Fix the failing tests in ~/code/api”, or “Goal: get my blog to 10 posts by Friday”"></textarea>
+    <div class="crow">
+      <div class="seg" id="modeSeg">${["auto","ask","task","goal"].map(m=>`<button data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div>
+      <button class="btn ghost sm" id="advBtn">Options</button>
+      <span class="spacer"></span><span class="hint"><span class="kbd">↵</span> send · <span class="kbd">⇧↵</span> newline · <span class="kbd">/</span> focus</span>
+      <button class="btn primary" id="send">Send</button>
+    </div>
+    <div class="adv" id="adv">
+      <select class="f" id="optKind"><option value="auto">Kind: auto</option><option value="ask">💬 Ask</option><option value="research">🔎 Research</option><option value="code">⌨ Code</option><option value="web">🌐 Browser</option></select>
+      <select class="f" id="optTier"><option value="auto">Model tier: auto</option><option value="fast">Fast (Haiku-class)</option><option value="standard">Standard (Sonnet-class)</option><option value="deep">Deep (Opus-class)</option></select>
+      <select class="f" id="optProv"><option value="">Executor: auto</option>${S.execs.filter(e=>e.available).map(e=>`<option value="${esc(e.name)}">${esc(e.label)}</option>`).join("")}</select>
+      <input class="f" id="optCwd" placeholder="Working folder (for code), e.g. ~/code/app" style="flex:1;min-width:220px" list="projList">
+      <datalist id="projList">${(S.settings?.projects||[]).map(p=>`<option value="${esc(p)}">`).join("")}</datalist>
+    </div>
+  </div>
+  <div id="brief"></div><div id="live">${homeLive()}</div>`;
+  loadBrief();
+  const cmd=$("#cmd");cmd.focus();
+  cmd.addEventListener("input",()=>{cmd.style.height="auto";cmd.style.height=Math.min(300,cmd.scrollHeight)+"px"});
+  cmd.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}});
+  $("#send").onclick=send;
+  $("#advBtn").onclick=()=>$("#adv").classList.toggle("on");
+  $$("#modeSeg button").forEach(b=>b.onclick=()=>{S.mode=b.dataset.mode;$$("#modeSeg button").forEach(x=>x.classList.toggle("on",x===b))});
+}
+async function loadBrief(){
+  try{const b=await api("/api/briefing");if(!$("#brief")||!(b.finished||b.failed||b.needs_you))return;
+    $("#brief").innerHTML=`<div class="set" style="margin-top:18px"><div class="row"><h4>☀ Since you were away</h4><span class="spacer"></span><button class="btn sm" id="briefSay">🔊 Read it</button></div>
+      <ul style="margin:8px 0 0 18px;padding:0">${b.parts.slice(1).map(p=>`<li style="margin:3px 0">${esc(p)}</li>`).join("")}</ul></div>`;
+    $("#briefSay").onclick=()=>{if(V.ws){V.out?.resume();vSend({type:"text",text:"good morning"})}else{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(b.spoken))}}}catch{}
+}
+function homeLive(){
+  const T=tasks(),G=goals();
+  const attnT=T.filter(t=>t.status==="waiting_for_human"),attnG=G.filter(g=>["blocked","paused"].includes(g.status));
+  const activeG=G.filter(g=>g.status==="active"),run=T.filter(t=>["running","queued"].includes(t.status)&&!t.goal_id);
+  const recent=T.filter(t=>!ACTIVE.includes(t.status)).slice(0,8);
+  const st=S.health?.stats||{};
+  let h="";
+  if(S.execs.length&&!S.execs.some(e=>e.available&&e.enabled))h+=`<div class="set" style="margin-top:18px;border-color:var(--warn)"><h4>No executor available yet</h4>
+    <p class="hint">Install <a href="https://docs.anthropic.com/en/docs/claude-code" target="_blank">Claude Code</a> or Codex (the ChatGPT desktop app includes it) and log in, or add an API key.</p><button class="btn" data-view="settings">Open Settings → Executors</button></div>`;
+  if(!T.length&&!G.length)h+=`<h2>Try</h2><div class="row">${EXAMPLES.map(([m,x])=>`<button class="btn" data-example="${esc(m)}|${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+  if(attnT.length||attnG.length)h+=`<h2>⚠ Needs you</h2><div class="cards">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`;
+  if(activeG.length)h+=`<h2>◎ Goals in progress</h2><div class="cards">${activeG.map(g=>goalCard(g)).join("")}</div>`;
+  if(run.length)h+=`<h2>▶ Working on</h2><div class="cards">${run.map(t=>taskCard(t)).join("")}</div>`;
+  h+=`<h2>Recent results</h2>${recent.length?`<div class="cards">${recent.map(t=>taskCard(t)).join("")}</div>`:`<div class="empty">Nothing yet. Try asking something above.</div>`}`;
+  const sp=S.health?.spent||{api:0,subscription:0};
+  h+=`<div class="stats"><div class="stat"><b>${st.today_tasks??0}</b><span>tasks today</span></div><div class="stat"><b>${money(sp.api)}</b><span>API spend (24h)</span></div><div class="stat"><b>≈${money(sp.subscription)}</b><span>plan usage, list price</span></div>
+     <div class="stat"><b>${((st.today_tokens||0)/1000).toFixed(1)}k</b><span>tokens today</span></div><div class="stat"><b>${activeG.length}</b><span>active goals</span></div></div>`;
+  return h;
+}
+async function send(){
+  const cmd=$("#cmd"),text=cmd.value.trim();if(!text)return;
+  const body={text,mode:S.mode,kind:$("#optKind").value,tier:$("#optTier").value,provider:$("#optProv").value,cwd:$("#optCwd").value.trim()};
+  $("#send").disabled=true;
+  try{const r=await post("/api/command",body);cmd.value="";cmd.style.height="auto";
+    if(r.type==="goal"){S.goals[r.goal.id]=r.goal;toast("Goal created — the director is planning");openGoal(r.goal.id)}
+    else{S.tasks[r.task.id]=r.task;toast(`Sent to ${r.task.kind} · ${r.task.tier}`);openTask(r.task.id)}
+    render();
+  }catch(e){toast(e.message)}finally{$("#send").disabled=false}
+}
+
+function goalListHtml(){const G=goals();return G.length?G.map(g=>goalCard(g,{answer:true})).join(""):`<div class="empty">No goals yet.</div>`}
+function goalsView(page,full){
+  if(!full&&$("#goalList")){$("#goalList").innerHTML=goalListHtml();return}
+  const b=S.settings?.budget||{};
+  page.innerHTML=`<h1>Goals</h1><p class="sub">Long-running objectives. A cheap director model plans, delegates to the right executor and model, reviews results, and keeps going — overnight if needed — until done, blocked, or out of budget.</p>
+  <div class="set"><h4>New goal</h4>
+    <label class="lbl">Objective</label><textarea class="f" id="gObj" rows="3" placeholder="What should be true when this is done? Include context, links, constraints."></textarea>
+    <label class="lbl">Success criteria (optional)</label><input class="f" id="gCrit" style="width:100%" placeholder="e.g. a PR is open with passing tests; a report with 10 cited sources">
+    <div class="grid2"><div><label class="lbl">Workspace folder for code (optional)</label><input class="f" id="gWs" style="width:100%" placeholder="~/code/project" list="projList2"><datalist id="projList2">${(S.settings?.projects||[]).map(p=>`<option value="${esc(p)}">`).join("")}</datalist></div>
+    <div class="row" style="align-items:flex-end"><div><label class="lbl">Budget $</label><input class="f" id="gUsd" type="number" step="0.5" min="0" value="${b.goal_usd??5}" style="width:90px"></div>
+    <div><label class="lbl">Max tasks</label><input class="f" id="gMax" type="number" min="1" value="${b.goal_max_tasks??40}" style="width:90px"></div>
+    <button class="btn primary" id="gGo" style="margin-left:auto">Start goal</button></div></div>
+  </div>
+  <h2>All goals</h2><div class="cards" id="goalList">${goalListHtml()}</div>`;
+  $("#gGo").onclick=async()=>{const objective=$("#gObj").value.trim();if(!objective)return toast("Describe the goal");
+    try{const g=await post("/api/goals",{objective,criteria:$("#gCrit").value.trim(),workspace:$("#gWs").value.trim(),max_usd:+$("#gUsd").value,max_tasks:+$("#gMax").value});
+      S.goals[g.id]=g;$("#gObj").value="";openGoal(g.id);render(true)}catch(e){toast(e.message)}};
+}
+
+let taskFilter="all";
+function taskListHtml(){let T=tasks();if(taskFilter==="active")T=T.filter(t=>ACTIVE.includes(t.status));else if(taskFilter!=="all")T=T.filter(t=>t.status===taskFilter);
+  return T.length?T.map(t=>taskCard(t,{answer:true})).join(""):`<div class="empty">No tasks.</div>`}
+function tasksView(page,full){
+  if(!full&&$("#taskList")){$("#taskList").innerHTML=taskListHtml();return}
+  page.innerHTML=`<h1>Tasks</h1><p class="sub">Every delegated unit of work, from you or a goal's director.</p>
+  <div class="seg" id="tf">${["all","active","completed","failed"].map(f=>`<button data-f="${f}" class="${taskFilter===f?"on":""}">${f}</button>`).join("")}</div>
+  <div class="cards" id="taskList" style="margin-top:14px">${taskListHtml()}</div>`;
+  $$("#tf button").forEach(b=>b.onclick=()=>{taskFilter=b.dataset.f;tasksView(page,true)});
+}
+
+async function agentsView(page){
+  page.innerHTML=`<h1>Agents</h1><p class="sub">Your Claude Code, Codex and Antigravity sessions on this machine. Send a message to continue any of them headlessly — the reply lands in Tasks.</p>
+  <div class="row"><input class="f" id="agQ" placeholder="Filter…" style="flex:1"><select class="f" id="agSrc"><option value="">All sources</option><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="antigravity">Antigravity</option><option value="claude-cloud">Claude cloud</option></select><select class="f" id="agDays"><option value="3">3 days</option><option value="14" selected>14 days</option><option value="60">60 days</option></select></div>
+  <div class="set" style="margin-top:12px"><div class="row"><span class="pill">☁ cloud</span><input class="f" id="cloudId" placeholder="Claude Code on the web: paste a session ID or claude.ai/code URL" style="flex:1"><input class="f" id="cloudLabel" placeholder="label (optional)"><button class="btn" id="cloudAdd">Add</button></div>
+    <p class="hint">New cloud sessions can only be started from claude.ai/code or <span class="mono">claude --cloud</span>; once added here you can message them from the desk.</p></div>
+  <div class="cards" id="agList" style="margin-top:14px"><div class="empty">Loading…</div></div>`;
+  let all=[];
+  const draw=()=>{const q=$("#agQ").value.toLowerCase(),src=$("#agSrc").value;
+    const L=all.filter(a=>(!src||a.source===src)&&(!q||(a.title+a.project+a.cwd).toLowerCase().includes(q)));
+    $("#agList").innerHTML=L.length?L.map(a=>`<div class="card" style="cursor:default">
+      <div class="ct"><span class="pill">${esc(a.source)}</span><div class="ttl">${esc(a.title)}</div><span class="hint">${ago(a.updated_at)}</span></div>
+      <div class="meta">${a.project?`<span>📁 ${esc(a.project)}</span>`:""}${a.turns?`<span>${a.turns} turns</span>`:""}${a.cwd?`<span class="mono">${esc(a.cwd)}</span>`:""}</div>
+      ${a.last?`<div class="sum">${esc(a.last)}</div>`:""}
+      <div class="answer"><input class="f" placeholder="Continue this session…" data-agent="${esc(a.source)}|${esc(a.id)}"><button class="btn" data-agent-send="${esc(a.source)}|${esc(a.id)}">Send</button></div></div>`).join(""):`<div class="empty">No sessions found.</div>`;
+  };
+  const load=async()=>{try{all=(await api(`/api/agents?days=${$("#agDays").value}&limit=60`)).agents;draw()}catch(e){$("#agList").innerHTML=`<div class="empty">${esc(e.message)}</div>`}};
+  $("#agQ").oninput=draw;$("#agSrc").onchange=draw;$("#agDays").onchange=load;load();
+  $("#cloudAdd").onclick=async()=>{const s=$("#cloudId").value.trim();if(!s)return;try{await post("/api/agents/cloud",{session:s,label:$("#cloudLabel").value.trim()});$("#cloudId").value="";$("#cloudLabel").value="";toast("Cloud session added");load()}catch(e){toast(e.message)}};
+}
+
+async function memoryView(page){
+  page.innerHTML=`<h1>Memory</h1><p class="sub">Durable facts the agent recalls when relevant — your preferences, task outcomes, and lessons learned by goals. Only the few most relevant are sent with each task. 📌 Pinned items always are.</p>
+  <div class="set"><div class="row"><input class="f" id="mNew" placeholder="Add a fact, e.g. “My main repo is ~/code/app and uses pnpm”" style="flex:1"><label class="hint"><input type="checkbox" id="mPin"> pin</label><button class="btn primary" id="mAdd">Remember</button></div></div>
+  <div class="row"><input class="f" id="mQ" placeholder="Search memory…" style="flex:1"><button class="btn" id="mExport">Export</button><button class="btn" id="mPrev">What would a task see?</button></div>
+  <div class="row" id="mKinds" style="margin:10px 0 0"></div><div class="set" id="mPreview" hidden style="margin-top:10px"></div>
+  <div class="cards" id="mList" style="margin-top:12px"></div>`;
+  let kind="";
+  const load=async()=>{const q=$("#mQ").value.trim();const d=await api("/api/memory?q="+encodeURIComponent(q)+"&kind="+encodeURIComponent(kind)),L=d.memories;
+    const ks=Object.entries(d.kinds||{});$("#mKinds").innerHTML=[["","all",ks.reduce((a,[,n])=>a+n,0)],...ks.map(([k,n])=>[k,k,n])].map(([k,l,n])=>`<button class="btn sm ${k===kind?"primary":""}" data-kind="${esc(k)}">${esc(l)} · ${n}</button>`).join("")
+      +(kind&&kind!=="fact"?`<span class="spacer"></span><button class="btn sm ghost danger" id="mPrune" title="Delete unpinned ${esc(kind)} items older than 30 days">Clean up old</button>`:"");
+    $$("[data-kind]").forEach(b=>b.onclick=()=>{kind=b.dataset.kind;load()});
+    if($("#mPrune"))$("#mPrune").onclick=async()=>{if(!confirm(`Delete unpinned "${kind}" memories older than 30 days?`))return;const r=await api("/api/memory?kind="+encodeURIComponent(kind)+"&older_than_days=30",{method:"DELETE"});toast(`Deleted ${r.deleted}`);load()};
+    $("#mList").innerHTML=L.length?L.map(m=>`<div class="card" style="cursor:default"><div class="ct"><span class="pill">${esc(m.kind)}</span><div class="ttl" style="font-weight:400;white-space:pre-wrap" data-mtext="${m.id}">${esc(m.text)}</div>
+      <button class="btn sm ghost" data-medit="${m.id}" title="edit">✎</button><button class="btn sm ghost" data-mpin="${m.id}" data-v="${m.pinned?0:1}" title="pin">${m.pinned?"📌":"📍"}</button><button class="btn sm ghost danger" data-mdel="${m.id}">✕</button></div>
+      <div class="meta"><span>${ago(m.created_at)}</span>${m.source?`<span>${esc(m.source)}</span>`:""}</div></div>`).join(""):`<div class="empty">Nothing remembered yet.</div>`;
+    $$("[data-medit]").forEach(b=>b.onclick=()=>{const el=document.querySelector(`[data-mtext="${b.dataset.medit}"]`);if(el.querySelector("textarea"))return;const old=el.textContent;
+      el.innerHTML=`<textarea class="f" rows="3" style="width:100%">${esc(old)}</textarea><div class="row" style="margin-top:6px"><button class="btn sm primary" data-ok>Save</button><button class="btn sm" data-no>Cancel</button></div>`;
+      el.querySelector("[data-no]").onclick=()=>load();el.querySelector("[data-ok]").onclick=async()=>{const text=el.querySelector("textarea").value.trim();if(!text)return;await api("/api/memory/"+b.dataset.medit,{method:"PATCH",body:{text}});load()}});
+    $$("[data-mdel]").forEach(b=>b.onclick=async()=>{await api("/api/memory/"+b.dataset.mdel,{method:"DELETE"});load()});
+    $$("[data-mpin]").forEach(b=>b.onclick=async()=>{await api("/api/memory/"+b.dataset.mpin,{method:"PATCH",body:{pinned:!!+b.dataset.v}});load()});
+  };
+  $("#mAdd").onclick=async()=>{const text=$("#mNew").value.trim();if(!text)return;await post("/api/memory",{text,pinned:$("#mPin").checked});$("#mNew").value="";load()};
+  $("#mNew").onkeydown=e=>{if(e.key==="Enter")$("#mAdd").click()};
+  $("#mExport").onclick=async()=>{const d=await api("/api/memory/export");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(d.memories,null,2)],{type:"application/json"}));a.download="desk-memory.json";a.click()};
+  $("#mPrev").onclick=async()=>{const q=prompt("Type a task prompt to see which memories it would be sent with:");if(!q)return;const r=await api("/api/memory/preview?q="+encodeURIComponent(q));
+    $("#mPreview").hidden=false;$("#mPreview").innerHTML=`<div class="hint">${r.chars} characters sent with that prompt (limit 1500):</div><div style="white-space:pre-wrap;margin-top:6px">${esc(r.block)||"Nothing relevant."}</div>`};
+  let t;$("#mQ").oninput=()=>{clearTimeout(t);t=setTimeout(load,200)};load();
+}
+
+async function settingsView(page){
+  page.innerHTML=`<h1>Settings</h1><p class="sub">Executors, routing, search, budget and you.</p><div id="setBody"><div class="empty">Loading…</div></div>`;
+  const [ex,st,vs]=await Promise.all([api("/api/executors"),api("/api/settings"),api("/api/voice")]);S.settings=st;S.execs=ex.executors;const vc=st.voice||{};
+  const r=ex.routing,b=st.budget||{},s=st.search||{};
+  const pref=[...r.preference];
+  const exCard=e=>`<div class="set"><div class="row"><span class="dot ${e.available?"ok":"bad"}"></span><h4>${esc(e.label)}</h4><span class="hint mono">${esc(e.name)}</span><span class="spacer"></span>
+      <label class="hint"><input type="checkbox" data-en="${esc(e.name)}" ${e.enabled?"checked":""}> enabled</label>
+      <button class="btn sm" data-test="${esc(e.name)}" ${e.available?"":"disabled"}>Test</button>${e.name.startsWith("api:")?`<button class="btn sm danger" data-delapi="${esc(e.name.slice(4))}">Remove</button>`:""}</div>
+    <div class="hint" style="margin-top:4px">${esc(e.detail)} · modes: ${e.modes.join(", ")}</div>
+    ${e.name!=="mock"?`<div class="models">${["fast","standard","deep"].map(t=>`<label class="hint">${t}<input class="f" data-model="${esc(e.name)}|${t}" value="${esc((e.models||{})[t]||"")}" placeholder="default"></label>`).join("")}</div>`:""}</div>`;
+  $("#setBody").innerHTML=`
+  <h2>Executors</h2><p class="hint" style="margin-top:-6px">Detected on this machine. Each task is routed to the first enabled executor (in preference order) that supports its kind; the tier picks the model.</p>
+  ${ex.executors.map(exCard).join("")}
+  <div class="set"><h4>Add an API endpoint</h4><p class="hint">Any OpenAI-compatible API: used for questions, research (with our web search) and planning.</p>
+    <div class="row"><select class="f" id="apiPreset">${Object.entries(ex.presets).map(([k,v])=>`<option value="${k}">${esc(v.label)}</option>`).join("")}<option value="">Custom…</option></select>
+    <input class="f" id="apiKey" type="password" placeholder="API key (not needed for Ollama)" style="flex:1"><input class="f" id="apiUrl" placeholder="base URL (custom only)" style="flex:1"><button class="btn primary" id="apiAdd">Add</button></div></div>
+  <h2>Routing preference</h2><div class="set"><p class="hint" style="margin-top:0">Top wins. “api” means every API endpoint above.</p><div id="prefList"></div>
+    <div class="grid2" style="margin-top:10px">${["code","research","ask","web","plan"].map(k=>`<label class="hint">Always use for <b>${k}</b>:
+      <select class="f" data-kind="${k}" style="width:100%"><option value="">auto</option>${ex.executors.map(e=>`<option value="${esc(e.name)}" ${(r.kinds||{})[k]===e.name?"selected":""}>${esc(e.label)}</option>`).join("")}</select></label>`).join("")}</div></div>
+  <h2>Web search</h2><div class="set"><div class="row"><select class="f" id="sProv">${["auto","duckduckgo","searxng","brave","tavily"].map(p=>`<option ${s.provider===p?"selected":""}>${p}</option>`).join("")}</select>
+    <input class="f" id="sUrl" placeholder="SearXNG URL" value="${esc(s.url||"")}" style="flex:1"><input class="f" id="sKey" type="password" placeholder="${s.has_api_key?"API key saved":"Brave/Tavily API key"}" style="flex:1"><button class="btn" id="sSave">Save & test</button></div>
+    <p class="hint">Auto uses SearXNG if a URL is set, then a Brave key, else DuckDuckGo (no key). Claude and Codex research tasks also use their own built-in web search.</p></div>
+  <h2>Budget</h2><div class="set"><div class="row">
+    <label class="hint">Daily API cap $ <input class="f" id="bDay" type="number" step="1" min="0" value="${b.daily_usd??25}" style="width:90px"></label>
+    <label class="hint">Daily plan cap $ (list price, 0 = off) <input class="f" id="bSub" type="number" step="5" min="0" value="${b.sub_daily_usd??0}" style="width:90px"></label>
+    <label class="hint">Default per-goal $ <input class="f" id="bGoal" type="number" step="0.5" min="0" value="${b.goal_usd??5}" style="width:90px"></label>
+    <label class="hint">Default max tasks per goal <input class="f" id="bTasks" type="number" min="1" value="${b.goal_max_tasks??40}" style="width:90px"></label></div>
+    <p class="hint">The API cap counts real metered spend (API keys, OpenAI-compatible endpoints) and also bounds each goal's budget. Subscription executors (Claude plan, Codex, Gemini) cost nothing extra, so the plan cap is optional: it measures their list-price value to keep overnight goals from burning through your plan's limits. At a cap, work moves to the other class; if nothing is left it pauses and you get a notification. An executor that hits a plan rate limit is skipped for ~30 min automatically.</p>
+    <p class="hint" id="bLive"></p></div>
+  <h2>About you</h2><div class="set"><label class="lbl">Name</label><input class="f" id="oName" value="${esc(st.operator?.name||"")}" style="width:100%">
+    <label class="lbl">Context every task should know (kept short — it is sent with each task)</label><textarea class="f" id="oAbout" rows="3" placeholder="Role, timezone, tools you use, how you like answers…">${esc(st.operator?.about||"")}</textarea>
+    <label class="lbl">Project folders (one per line) — offered as working folders for code tasks</label><textarea class="f" id="oProj" rows="3" placeholder="~/code/app">${esc((st.projects||[]).join("\n"))}</textarea></div>
+  <h2>Voice</h2><div class="set"><p class="hint" style="margin-top:0">Say <b>“Hey Jarvis”</b>, then your request. Wake word, speech recognition (Whisper) and the voice (Kokoro) all run on this machine; only the request itself goes to your cheapest executor. ${esc(vs.detail)}${vs.available?` · speech: ${esc(vs.tts)}`:""}</p>
+    <div class="row"><label class="hint">Voice <select class="f" id="vVoice">${VOICES.map(v=>`<option ${v===vc.voice?"selected":""}>${v}</option>`).join("")}</select></label>
+      <label class="hint">Speed <input class="f" id="vSpeed" type="number" step="0.05" min="0.6" max="1.6" value="${vc.speed??1}" style="width:70px"></label>
+      <label class="hint">Address me as <input class="f" id="vAddr" value="${esc(vc.address??"sir")}" style="width:90px"></label>
+      <label class="hint">Push-to-talk key <select class="f" id="vPtt">${Object.entries(PTT_KEYS).map(([k,l])=>`<option value="${k}" ${k===(vc.ptt_key||"Space")?"selected":""}>${l}</option>`).join("")}</select></label>
+      <label class="hint">Wake sensitivity <input id="vThr" type="range" min="0.2" max="0.8" step="0.05" value="${1-(vc.threshold??0.5)}"></label></div>
+    <div class="row" style="margin-top:8px">${[["wake","Wake word (off = push-to-talk only; the mic then streams only while you hold the key)"],["followup","Listen for a reply without the wake word"],["announce","Announce finished tasks and questions"],["autostart","Start with the app"]].map(([k,l])=>`<label class="hint"><input type="checkbox" data-vflag="${k}" ${vc[k]?"checked":""}> ${l}</label>`).join("")}</div></div>
+  <h2>Updates</h2><div class="set"><div class="row"><span id="updInfo" class="hint" style="flex:1">checking…</span>
+    <select class="f" id="updMode">${[["notify","Tell me"],["auto","Install automatically when idle"],["off","Never check"]].map(([k,l])=>`<option value="${k}" ${(st.update?.mode||"notify")===k?"selected":""}>${l}</option>`).join("")}</select>
+    <button class="btn" id="updCheck">Check</button><button class="btn primary" id="updGo" hidden>Update &amp; restart</button></div></div>
+  <h2>Morning briefing</h2><div class="set"><div class="row">
+    <label class="hint"><input type="checkbox" id="brOn" ${(st.briefing?.enabled)!==false?"checked":""}> Deliver daily at</label><input class="f" id="brTime" type="time" value="${esc(st.briefing?.time||"07:30")}" style="width:110px">
+    <label class="hint"><input type="checkbox" id="brPush" ${(st.briefing?.push)!==false?"checked":""}> notification</label><label class="hint"><input type="checkbox" id="brSpeak" ${(st.briefing?.speak)!==false?"checked":""}> speak it if Jarvis is on</label>
+    <button class="btn sm" id="brNow">Send now</button></div>
+    <p class="hint">What finished overnight, what needs you and today's calendar. Built from your own data, no model call. You can also say “good morning” to Jarvis any time.</p></div>
+  <h2>Notifications</h2><div class="set"><div class="row"><button class="btn" id="nPerm">Enable desktop notifications</button>
+    <input class="f" id="nUrl" placeholder="ntfy server (https://ntfy.sh)" value="${esc(st.notify?.ntfy_url||"")}" style="flex:1"><input class="f" id="nTopic" placeholder="ntfy topic" value="${esc(st.notify?.ntfy_topic||"")}"><button class="btn" id="nTest">Test</button></div>
+    <p class="hint">ntfy pushes to your phone when a goal finishes or needs you — handy for overnight runs.</p></div>
+  <h2>Connectors</h2><div class="set"><p class="hint" style="margin-top:0">Mail (IMAP/SMTP), calendars (ICS) and SSH targets live in the connector wizard.</p><a class="btn" href="/setup">Open connectors →</a></div>
+  <div class="row" style="margin-top:16px;position:sticky;bottom:12px"><span class="spacer"></span><button class="btn primary" id="saveAll">Save settings</button></div>`;
+  const drawPref=()=>{$("#prefList").innerHTML=pref.map((p,i)=>`<div class="row" style="padding:4px 0"><span class="mono" style="width:24px;color:var(--faint)">${i+1}</span><span style="flex:1">${esc(p)}</span>
+    <button class="btn sm ghost" data-up="${i}" ${i?"":"disabled"}>↑</button><button class="btn sm ghost" data-dn="${i}" ${i<pref.length-1?"":"disabled"}>↓</button></div>`).join("");
+    $$("[data-up]").forEach(b=>b.onclick=()=>{const i=+b.dataset.up;[pref[i-1],pref[i]]=[pref[i],pref[i-1]];drawPref()});
+    $$("[data-dn]").forEach(b=>b.onclick=()=>{const i=+b.dataset.dn;[pref[i+1],pref[i]]=[pref[i],pref[i+1]];drawPref()});};
+  drawPref();
+  api("/api/budget").then(x=>{const c=Object.entries(x.cooling||{});$("#bLive").textContent=`Last 24 h: ${money(x.spent.api)} API, ≈${money(x.spent.subscription)} plan value.`+(x.capped.length?` Cap reached: ${x.capped.join(", ")}.`:"")+(c.length?` Rate-limited: ${c.map(([k,v])=>k+" ("+Math.ceil(v/60)+" min)").join(", ")}.`:"")});
+  $$("[data-test]").forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent="…";try{const r=await post(`/api/executors/${encodeURIComponent(b.dataset.test)}/test`);toast(r.ok?`✓ ${b.dataset.test} ready (${r.model||""}, ${r.ms}ms)`:`✗ ${r.error||r.reply}`)}catch(e){toast(e.message)}b.disabled=false;b.textContent="Test"});
+  $$("[data-delapi]").forEach(b=>b.onclick=async()=>{await api("/api/apis/"+b.dataset.delapi,{method:"DELETE"});settingsView(page)});
+  $("#apiAdd").onclick=async()=>{const preset=$("#apiPreset").value;try{await post("/api/apis",{preset,api_key:$("#apiKey").value.trim(),base_url:preset?"":$("#apiUrl").value.trim()});toast("Endpoint added");settingsView(page)}catch(e){toast(e.message)}};
+  $("#sSave").onclick=async()=>{try{const r=await post("/api/setup/search",{provider:$("#sProv").value,url:$("#sUrl").value.trim(),api_key:$("#sKey").value.trim(),enabled:true});toast(r.ok?`✓ search works (${r.test.backend}, ${r.test.results} results)`:"✗ search returned nothing")}catch(e){toast(e.message)}};
+  const showUpd=u=>{$("#updInfo").textContent=u.error&&!u.available?`${u.current} (${u.kind} install) · couldn't check: ${u.error}`:`${u.current} (${u.kind} install) · `+(u.available?`update available${u.behind?`: ${u.behind} new commit${u.behind>1?"s":""}`:": "+u.latest}${u.dirty?" — local changes block it":""}${u.notes?"\n"+u.notes:""}`:"up to date");
+    $("#updGo").hidden=!u.available||u.kind==="docker";if(u.kind==="docker"&&u.available)$("#updInfo").textContent+=" — run: docker compose pull && docker compose up -d"};
+  api("/api/update").then(showUpd);$("#updCheck").onclick=async()=>showUpd(await api("/api/update?force=true"));
+  $("#updGo").onclick=async()=>{if(!confirm("Update now? The app restarts and running tasks are interrupted."))return;$("#updGo").disabled=true;
+    try{const r=await post("/api/update/apply",{});toast(r.ok?"Updated. Restarting…":r.output);if(r.ok)setTimeout(function w(){fetch("/api/health").then(x=>x.ok?location.reload():setTimeout(w,1500)).catch(()=>setTimeout(w,1500))},2500)}catch(e){toast(e.message)}$("#updGo").disabled=false};
+  $("#brNow").onclick=async()=>{await save(false);await post("/api/briefing/send");toast("Briefing sent")};
+  $("#nPerm").onclick=()=>"Notification"in window&&Notification.requestPermission().then(p=>toast("Notifications: "+p));
+  $("#nTest").onclick=async()=>{await save(false);await api("/api/notify/test");toast("Sent")};
+  const save=async(show=true)=>{
+    const models={};$$("[data-model]").forEach(i=>{const[n,t]=i.dataset.model.split("|");if(n.startsWith("api:"))return;(models[n]=models[n]||{})[t]=i.value.trim()});
+    const kinds={};$$("[data-kind]").forEach(s=>kinds[s.dataset.kind]=s.value);
+    const disabled=$$("[data-en]").filter(c=>!c.checked).map(c=>c.dataset.en);
+    S.settings=await api("/api/settings",{method:"PUT",body:{routing:{preference:pref,disabled,kinds,models},
+      budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value},
+      update:{mode:$("#updMode").value},
+      briefing:{enabled:$("#brOn").checked,time:$("#brTime").value||"07:30",push:$("#brPush").checked,speak:$("#brSpeak").checked},
+      operator:{name:$("#oName").value.trim(),about:$("#oAbout").value.trim()},
+      projects:$("#oProj").value.split("\n").map(x=>x.trim()).filter(Boolean),
+      notify:{ntfy_url:$("#nUrl").value.trim(),ntfy_topic:$("#nTopic").value.trim()},
+      voice:{ptt_key:$("#vPtt").value,voice:$("#vVoice").value,speed:+$("#vSpeed").value||1,address:$("#vAddr").value.trim()||"sir",threshold:+(1-$("#vThr").value).toFixed(2),
+        ...Object.fromEntries($$("[data-vflag]").map(c=>[c.dataset.vflag,c.checked]))}}});
+    if(show)toast("Saved");refreshExecs();
+  };
+  $("#saveAll").onclick=()=>save().catch(e=>toast(e.message));
+}
+
+/* ---------- drawer ---------- */
+function openDrawer(type,id){S.drawer={type,id};$("#drawer").classList.add("on");$("#scrim").classList.add("on");refreshDrawer(true)}
+function closeDrawer(){S.drawer=null;$("#drawer").classList.remove("on");$("#scrim").classList.remove("on")}
+const openTask=id=>openDrawer("task",id),openGoal=id=>openDrawer("goal",id);
+let _drawerKey="";
+async function refreshDrawer(force){
+  const d=S.drawer;if(!d)return;
+  const live=d.type==="task"?S.tasks[d.id]:S.goals[d.id];
+  const key=live?`${live.status}|${live.updated_at}|${live.summary||live.notes||""}`:"";
+  if(!force&&key===_drawerKey)return;_drawerKey=key;
+  if($("#db").contains(document.activeElement)&&document.activeElement.matches("input,textarea")&&!force)return;
+  try{d.type==="task"?await drawTask(d.id):await drawGoal(d.id)}catch(e){$("#db").innerHTML=`<div class="empty">${esc(e.message)}</div>`}
+}
+function appendLog(text){const l=$("#evlog");if(!l)return;const div=document.createElement("div");div.innerHTML=`<b>${new Date().toLocaleTimeString()}</b> ${esc(text)}`;l.appendChild(div);l.scrollTop=l.scrollHeight}
+async function drawTask(id){
+  const [t,ev]=await Promise.all([api("/api/tasks/"+id),api(`/api/tasks/${id}/events`)]);S.tasks[id]={...S.tasks[id],...t,has_report:!!t.result};
+  if(S.drawer?.id!==id)return;
+  const m=t.meta||{};
+  $("#dh").innerHTML=`<span class="dot ${dotFor(t.status)}"></span><div class="ttl">${KIND_ICON[t.kind]||""} ${esc(t.title||t.goal)}</div><span class="pill ${t.status}">${t.status.replace(/_/g," ")}</span><button class="btn sm ghost" id="dx">✕</button>`;
+  const actions=[ACTIVE.includes(t.status)?`<button class="btn danger" data-task-act="cancel">Cancel</button>`:`<button class="btn" data-task-act="retry">Retry</button>`,
+    t.result?`<button class="btn" id="copyRep">Copy report</button>`:"",
+    t.goal_id?`<button class="btn" data-open-goal="${t.goal_id}">Open goal ◎</button>`:"",
+    t.kind==="web"&&t.status!=="completed"?`<button class="btn" id="watch">Watch browser</button>`:""].join("");
+  $("#db").innerHTML=`
+    <div class="kv"><div><small>Kind · tier</small><span>${esc(t.kind)} · ${esc(t.tier)}</span></div><div><small>Executor</small><span>${esc(t.provider||m.ran_on||"—")}</span></div>
+      <div><small>Model</small><span>${esc(t.model||"default")}</span></div><div><small>Cost</small><span>${money(t.cost_usd)}</span></div>
+      <div><small>Tokens in/out</small><span>${(t.tokens_in||0).toLocaleString()} / ${(t.tokens_out||0).toLocaleString()}</span></div><div><small>Duration</small><span>${dur(m.duration_s)||"—"}</span></div>
+      ${t.cwd?`<div style="grid-column:span 2"><small>Working folder</small><span class="mono">${esc(t.cwd)}</span></div>`:""}</div>
+    <div class="row">${actions}</div>
+    ${t.status==="waiting_for_human"?`<div class="set" style="margin-top:14px;border-color:var(--warn)"><b>❓ ${esc(t.question)}</b><div class="answer"><input class="f" id="dAns" placeholder="Your answer…"><button class="btn primary" id="dAnsGo">Send</button></div></div>`:""}
+    <div id="brw"></div>
+    <div class="section"><h3>Request</h3><div class="md" style="color:var(--dim)">${md(t.goal)}</div></div>
+    ${t.result?`<div class="section"><h3>Report</h3><div class="md">${md(t.result)}</div></div>`:t.summary&&!ACTIVE.includes(t.status)?`<div class="section"><h3>Result</h3><div class="md">${md(t.summary)}</div></div>`:""}
+    ${t.status==="completed"&&t.session_id?`<div class="section"><h3>Follow up</h3><div class="answer"><input class="f" id="fu" placeholder="Ask a follow-up in the same session…"><button class="btn primary" id="fuGo">Send</button></div></div>`:""}
+    <div class="section"><h3>Activity</h3><div class="log" id="evlog">${ev.events.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)}${e.payload.text?": "+esc(e.payload.text):e.payload.summary?": "+esc(e.payload.summary):e.payload.provider?`: ${esc(e.payload.provider)} ${esc(e.payload.model||"")}`:e.payload.q?": "+esc(e.payload.q):e.payload.reply?": "+esc(e.payload.reply):""}</div>`).join("")}</div></div>`;
+  const log=$("#evlog");log.scrollTop=log.scrollHeight;
+  $("#dx").onclick=closeDrawer;
+  $$("[data-task-act]").forEach(b=>b.onclick=async()=>{try{const r=await post(`/api/tasks/${id}/${b.dataset.taskAct}`);S.tasks[r.id]=r;if(r.id!==id)openTask(r.id);else refreshDrawer(true)}catch(e){toast(e.message)}});
+  if($("#copyRep"))$("#copyRep").onclick=()=>navigator.clipboard.writeText(t.result).then(()=>toast("Copied"));
+  if($("#dAnsGo")){const go=async()=>{const v=$("#dAns").value.trim();if(!v)return;await post(`/api/tasks/${id}/answer`,{reply:v});toast("Sent")};$("#dAnsGo").onclick=go;$("#dAns").onkeydown=e=>e.key==="Enter"&&go();$("#dAns").focus()}
+  if($("#fuGo")){const go=async()=>{const v=$("#fu").value.trim();if(!v)return;const r=await post(`/api/tasks/${id}/followup`,{text:v});S.tasks[r.id]=r;openTask(r.id)};$("#fuGo").onclick=go;$("#fu").onkeydown=e=>e.key==="Enter"&&go()}
+  if($("#watch"))$("#watch").onclick=()=>watchBrowser(id);
+}
+function watchBrowser(id){
+  const box=$("#brw");box.innerHTML=`<div class="section browser"><h3>Live browser — click to interact</h3><img id="brImg" alt="browser"><div class="answer"><input class="f" id="brTxt" placeholder="Type into the page… (Enter sends keys)"><button class="btn" id="brDone">I've logged in — continue</button></div></div>`;
+  const img=$("#brImg");let on=true;
+  const tick=async()=>{if(!on||S.drawer?.id!==id)return;try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${token()?"&token="+encodeURIComponent(token()):""}`);if(r.ok)img.src=URL.createObjectURL(await r.blob());else{on=false;box.innerHTML='<div class="hint">Browser closed.</div>';return}}catch{}setTimeout(tick,1200)};tick();
+  img.onclick=e=>{const b=img.getBoundingClientRect();post(`/api/tasks/${id}/browser`,{action:"click",x:(e.clientX-b.left)*img.naturalWidth/b.width,y:(e.clientY-b.top)*img.naturalHeight/b.height})};
+  $("#brTxt").onkeydown=e=>{if(e.key==="Enter"){post(`/api/tasks/${id}/browser`,{action:"type",text:e.target.value}).then(()=>post(`/api/tasks/${id}/browser`,{action:"key",key:"Enter"}));e.target.value=""}};
+  $("#brDone").onclick=()=>post(`/api/tasks/${id}/browser`,{action:"done_login"}).then(()=>toast("Continuing"));
+}
+async function drawGoal(id){
+  const g=await api("/api/goals/"+id);S.goals[id]={...g};delete S.goals[id].tasks;delete S.goals[id].events;
+  if(S.drawer?.id!==id)return;
+  const pct=g.max_usd?Math.min(100,100*g.spent_usd/g.max_usd):0;
+  $("#dh").innerHTML=`<span class="dot ${dotFor(g.status)}"></span><div class="ttl">◎ ${esc(g.title)}</div><span class="pill ${g.status}">${g.status}</span><button class="btn sm ghost" id="dx">✕</button>`;
+  const acts={active:["pause","step","cancel"],paused:["resume","cancel"],blocked:["resume","cancel"],done:["resume"],cancelled:["resume"],failed:["resume"]}[g.status]||[];
+  const label={pause:"Pause",resume:"Resume",cancel:"Cancel goal",step:"Plan next step now",complete:"Mark done"};
+  $("#db").innerHTML=`
+    <div class="kv"><div><small>Step</small><span>${g.steps}</span></div><div><small>Tasks</small><span>${g.tasks.length} / ${g.max_tasks}</span></div>
+      <div><small>Spent</small><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><div class="bar"><i style="width:${pct}%"></i></div></div>
+      <div><small>Next check</small><span>${g.status==="active"&&g.next_run_at>Date.now()/1000?new Date(g.next_run_at*1000).toLocaleTimeString():"—"}</span></div>
+      ${g.workspace?`<div style="grid-column:span 2"><small>Workspace</small><span class="mono">${esc(g.workspace)}</span></div>`:""}</div>
+    <div class="row">${acts.map(a=>`<button class="btn ${a==="cancel"?"danger":""}" data-goal-act="${a}" data-id="${id}">${label[a]}</button>`).join("")}<button class="btn ghost danger" id="gDel">Delete</button></div>
+    ${g.question&&["blocked","paused"].includes(g.status)?`<div class="set" style="margin-top:14px;border-color:var(--warn)"><b>❓ ${esc(g.question)}</b>${g.status==="blocked"?`<div class="answer"><input class="f" id="gAns" placeholder="Answer…"><button class="btn primary" id="gAnsGo">Send</button></div>`:""}</div>`:""}
+    ${g.report?`<div class="section"><h3>Final report</h3><div class="md">${md(g.report)}</div></div>`:""}
+    <div class="section"><h3>Objective</h3><div class="md" style="color:var(--dim)">${md(g.objective)}</div>${g.criteria?`<p class="hint">Success: ${esc(g.criteria)}</p>`:""}</div>
+    <div class="section"><h3>Director's notes</h3><div class="md">${g.notes?md(g.notes):'<span class="hint">Planning…</span>'}</div></div>
+    <div class="section"><h3>Tasks</h3><div class="cards">${g.tasks.length?g.tasks.map(t=>taskCard(S.tasks[t.id]||t)).join(""):'<div class="empty">No tasks yet.</div>'}</div></div>
+    <div class="section"><h3>Timeline</h3><div class="log">${g.events.slice().reverse().map(e=>`<div><b>${new Date(e.at*1000).toLocaleString()}</b> ${esc(e.kind)}: ${esc(e.payload.thought||e.payload.error||e.payload.reply||"")}${e.payload.tasks?.length?" → "+esc(e.payload.tasks.join(" · ")):""}</div>`).join("")||"—"}</div></div>`;
+  $("#dx").onclick=closeDrawer;
+  $("#gDel").onclick=async()=>{if(!confirm("Delete this goal? Its tasks stay in history."))return;await api("/api/goals/"+id,{method:"DELETE"});delete S.goals[id];closeDrawer();render(true)};
+  if($("#gAnsGo")){const go=async()=>{const v=$("#gAns").value.trim();if(!v)return;await post(`/api/goals/${id}/answer`,{reply:v});toast("Sent to director")};$("#gAnsGo").onclick=go;$("#gAns").onkeydown=e=>e.key==="Enter"&&go()}
+}
+
+/* ---------- voice ---------- */
+const VOICES=["bm_george","bm_daniel","bm_fable","bm_lewis","bf_emma","bf_isabella","bf_alice","bf_lily","am_michael","am_adam","am_echo","af_heart","af_bella","af_nicole"];
+const V={ptt:false,ws:null,ctx:null,out:null,stream:null,state:"off",srcs:new Set(),next:0,ended:false};
+const CAPTURE=`class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Int16Array(1280);this.i=0;this.r=sampleRate/16000;this.p=0;this.acc=0;this.n=0}
+process(inp){const ch=inp[0]&&inp[0][0];if(!ch)return true;for(let k=0;k<ch.length;k++){this.acc+=ch[k];this.n++;this.p+=1;if(this.p>=this.r){this.p-=this.r;
+const s=Math.max(-1,Math.min(1,this.acc/this.n));this.acc=0;this.n=0;this.b[this.i++]=s*32767;if(this.i===1280){this.port.postMessage(this.b.buffer.slice(0));this.i=0}}}return true}}
+registerProcessor("cap",Cap);`;
+const V_LABEL={loading:"Loading voice models…",sleeping:"Say “Hey Jarvis”",listening:"Listening…",thinking:"Thinking…",speaking:"Speaking…",off:"off"};
+function vSet(state){V.state=state;$("#orb").dataset.s=$("#vorb").dataset.s=state;document.body.classList.toggle("voice-on",state!=="off");$("#orb").title=state==="sleeping"?"Say “Hey Jarvis” or click to talk":"Click to talk";const wake=S.settings?.voice?.wake!==false;$("#vState").textContent=state==="sleeping"?(wake?"Say “Hey Jarvis” or hold ":"Hold ")+pttLabel()+(wake?"":" to talk"):V_LABEL[state]||state}
+function vLog(who,text){const l=$("#vLog");l.insertAdjacentHTML("beforeend",`<div><b>${who}</b> ${esc(text)}</div>`);while(l.children.length>6)l.firstChild.remove();l.scrollTop=1e6}
+function chime(kind){const c=V.out;if(!c)return;const notes={wake:[[660,0],[880,.09]],alert:[[880,0],[660,.12],[880,.24]],off:[[440,0],[330,.1]]}[kind]||[];
+  notes.forEach(([f,t])=>{const o=c.createOscillator(),g=c.createGain();o.frequency.value=f;o.type="sine";g.gain.setValueAtTime(0,c.currentTime+t);g.gain.linearRampToValueAtTime(.12,c.currentTime+t+.01);
+    g.gain.exponentialRampToValueAtTime(.001,c.currentTime+t+.16);o.connect(g).connect(c.destination);o.start(c.currentTime+t);o.stop(c.currentTime+t+.2)})}
+const PTT_KEYS={Space:"Space",Backquote:"` (backtick)",ControlRight:"Right Ctrl",AltRight:"Right Alt",F9:"F9",CapsLock:"Caps Lock"};
+const pttKey=()=>S.settings?.voice?.ptt_key||"Space",pttLabel=()=>PTT_KEYS[pttKey()]||pttKey(),vWake=()=>S.settings?.voice?.wake!==false;
+function pttSet(on){if(!V.ws||V.ptt===on)return;if(on){V.out?.resume();V.ptt=true;vSend({type:"ptt",on:true});chime("wake")}
+  else setTimeout(()=>{V.ptt=false;vSend({type:"ptt",on:false})},300)}  // short tail so the last word isn't clipped
+const typing=t=>t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable);
+addEventListener("keydown",e=>{if(e.code!==pttKey()||e.repeat||!V.ws||e.metaKey||e.ctrlKey&&e.code!=="ControlRight")return;
+  if(typing(e.target)&&["Space","Backquote"].includes(e.code))return;if(e.target.tagName==="BUTTON"&&e.code==="Space")return;e.preventDefault();pttSet(true)});
+addEventListener("keyup",e=>{if(e.code===pttKey()&&V.ptt){e.preventDefault();pttSet(false)}});
+addEventListener("blur",()=>V.ptt&&pttSet(false));
+function vSend(o){V.ws?.readyState===1&&V.ws.send(JSON.stringify(o))}
+function vStopAudio(){V.srcs.forEach(s=>{try{s.stop()}catch{}});V.srcs.clear();V.next=0;V.ended=false;speechSynthesis?.cancel()}
+function vMaybePlayed(){if(V.ended&&!V.srcs.size){V.ended=false;vSend({type:"played"})}}
+function vPlay(buf){const pcm=new Int16Array(buf),f=new Float32Array(pcm.length);for(let i=0;i<pcm.length;i++)f[i]=pcm[i]/32768;
+  const b=V.out.createBuffer(1,f.length,24000);b.copyToChannel(f,0);const s=V.out.createBufferSource();s.buffer=b;s.connect(V.out.destination);
+  const at=Math.max(V.next,V.out.currentTime+.04);s.start(at);V.next=at+b.duration;V.srcs.add(s);s.onended=()=>{V.srcs.delete(s);vMaybePlayed()}}
+function vSpeakBrowser(text){const u=new SpeechSynthesisUtterance(text),vs=speechSynthesis.getVoices();
+  u.voice=vs.find(v=>/Daniel|Arthur|George/.test(v.name)&&/en-GB/.test(v.lang))||vs.find(v=>/en-GB/.test(v.lang))||null;u.rate=S.settings?.voice?.speed||1;
+  u.onend=u.onerror=()=>vSend({type:"played"});speechSynthesis.speak(u)}
+async function voiceStart(){
+  if(V.ws)return;$("#vorb").hidden=false;vSet("loading");
+  try{V.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}})}
+  catch(e){toast("Microphone blocked: "+e.message);return voiceStop()}
+  V.out=V.out||new AudioContext();V.out.resume();
+  try{V.ctx=new AudioContext({sampleRate:16000});V.ctx.createMediaStreamSource(V.stream)}catch{V.ctx?.close();V.ctx=new AudioContext()}
+  await V.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([CAPTURE],{type:"text/javascript"})));
+  const src=V.ctx.createMediaStreamSource(V.stream);V.node=new AudioWorkletNode(V.ctx,"cap");src.connect(V.node);
+  const ws=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}/ws/voice${token()?"?token="+encodeURIComponent(token()):""}`);
+  ws.binaryType="arraybuffer";V.ws=ws;
+  V.node.port.onmessage=e=>ws.readyState===1&&(vWake()||V.ptt)&&ws.send(e.data);
+  ws.onmessage=e=>{if(typeof e.data!=="string")return vPlay(e.data);const m=JSON.parse(e.data);
+    if(m.type==="state"){if(m.state==="listening"&&V.state!=="listening")chime("wake");vSet(m.state)}
+    else if(m.type==="heard")vLog("You",m.text);
+    else if(m.type==="reply"){vStopAudio();if(m.chime)chime(m.chime);vLog("Jarvis",m.text)}
+    else if(m.type==="audio_end"){V.ended=true;vMaybePlayed()}
+    else if(m.type==="speak")vSpeakBrowser(m.text);
+    else if(m.type==="stop")vStopAudio();
+    else if(m.type==="error"){toast(m.text);vLog("⚠",m.text)}};
+  ws.onclose=()=>{if(V.ws===ws){toast("Voice disconnected");voiceStop()}};
+}
+function voiceStop(){const ws=V.ws;V.ws=null;ws?.close();vStopAudio();V.node?.disconnect();V.ctx?.close();V.ctx=null;V.stream?.getTracks().forEach(t=>t.stop());V.stream=null;
+  chime("off");vSet("off");$("#vorb").hidden=true}
+$("#updPill").onclick=()=>{document.querySelector('[data-view="settings"]')?.click()};
+$("#voiceBtn").onclick=()=>V.ws?voiceStop():voiceStart();
+$("#vOff").onclick=voiceStop;
+let orbHold=0,orbHeld=false;
+$("#orb").onpointerdown=()=>{orbHeld=false;orbHold=setTimeout(()=>{orbHeld=true;pttSet(true)},350)};
+$("#orb").onpointerup=$("#orb").onpointerleave=()=>{clearTimeout(orbHold);if(orbHeld&&V.ptt)pttSet(false)};
+$("#orb").onclick=()=>{if(orbHeld){orbHeld=false;return}V.out?.resume();vSend({type:V.state==="listening"?"sleep":"arm"})};
+$("#vText").onkeydown=e=>{if(e.key==="Enter"&&e.target.value.trim()){vSend({type:"text",text:e.target.value.trim()});e.target.value=""}};
+document.addEventListener("pointerdown",()=>{V.out?.resume();V.ctx?.resume()},{capture:true});
+
+/* ---------- global delegation ---------- */
+document.addEventListener("click",async e=>{
+  const t=e.target;
+  if(t.closest("[data-stop]")&&!t.closest("button"))return;
+  const v=t.closest("[data-view]");if(v)return setView(v.dataset.view);
+  const ex=t.closest("[data-example]");if(ex){const[m,x]=ex.dataset.example.split("|");S.mode=m;$$("#modeSeg button").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));$("#cmd").value=x;$("#cmd").focus();return}
+  const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()}).catch(x=>toast(x.message));toast("Sent")}return}
+  const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()}).catch(x=>toast(x.message));toast("Sent")}return}
+  const ga=t.closest("[data-goal-act]");if(ga){e.stopPropagation();try{const g=await post(`/api/goals/${ga.dataset.id}/${ga.dataset.goalAct}`);S.goals[g.id]=g;toast(`Goal ${ga.dataset.goalAct}`);render(true);refreshDrawer(true)}catch(x){toast(x.message)}return}
+  const as=t.closest("[data-agent-send]");if(as){const[src,id]=as.dataset.agentSend.split("|");const inp=document.querySelector(`[data-agent="${CSS.escape(as.dataset.agentSend)}"]`);const text=inp?.value.trim();if(!text)return;
+    try{const r=await post(`/api/agents/${src}/${encodeURIComponent(id)}/message`,{text});inp.value="";if(r.task){S.tasks[r.task.id]=r.task;openTask(r.task.id)}else toast("Sent")}catch(x){toast(x.message)}return}
+  if(t.closest("button,input,a,select,textarea"))return;
+  const ot=t.closest("[data-open-task]");if(ot)return openTask(ot.dataset.openTask);
+  const og=t.closest("[data-open-goal]");if(og)return openGoal(og.dataset.openGoal);
+});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&S.drawer)closeDrawer();
+  if(e.key==="/"&&!e.target.matches("input,textarea,select")){e.preventDefault();if(S.view!=="home")setView("home");setTimeout(()=>$("#cmd")?.focus(),0)}
+  if(e.key==="Enter"&&e.target.matches("[data-answer-task],[data-answer-goal],[data-agent]")){const b=e.target.parentElement.querySelector("button");b?.click()}
+});
+$("#scrim").onclick=closeDrawer;
+$("#theme").onclick=()=>{const n=document.documentElement.dataset.theme==="light"?"dark":"light";document.documentElement.dataset.theme=n;localStorage.setItem("desk_theme",n)};
+$("#tokGo").onclick=()=>{localStorage.setItem("desk_token",$("#tok").value.trim());location.reload()};
+
+async function refreshExecs(){
+  try{const h=await api("/api/health");S.health=h;
+    S.execs=(await api("/api/executors")).executors;
+    $("#execs").innerHTML=S.execs.map(e=>`<span class="ex" title="${esc(e.detail)}"><span class="dot ${e.available&&e.enabled?"ok":""}"></span>${esc(e.name)}</span>`).join("");
+    api("/api/update").then(u=>{S.update=u;$("#updPill").hidden=!u.available;$("#updPill").title=`${u.current} → ${u.latest}`}).catch(()=>{});
+    const sp=h.spent||{};$("#spend").textContent=`${money(sp.api)} API · ≈${money(sp.subscription)} plan · ${h.stats.today_tasks} tasks`;
+    $("#spend").title=(h.capped?.length?`Daily cap reached: ${h.capped.join(", ")}. `:"")+(h.cooling?.length?`Rate-limited, skipped for now: ${h.cooling.join(", ")}`:"");
+  }catch{}
+}
+(async function boot(){
+  document.documentElement.dataset.theme=localStorage.getItem("desk_theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");
+  try{const a=await (await fetch("/api/auth"+(token()?"?token="+encodeURIComponent(token()):""))).json();if(a.required&&!a.ok){$("#login").classList.add("on");return}}catch{}
+  try{S.settings=await api("/api/settings")}catch{}
+  await refreshExecs();setInterval(refreshExecs,30000);
+  const v=location.hash.slice(1);if(VIEWS[v])S.view=v;
+  setView(S.view);connect();
+  if(S.settings?.voice?.autostart)navigator.permissions?.query({name:"microphone"}).then(p=>p.state==="granted"&&voiceStart()).catch(()=>{});
+})();
 </script>
 </body>
 </html>

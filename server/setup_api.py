@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
+import json
 import subprocess
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 from server import config, settings_store
 from server.connectors import calendar as cal
-from server.connectors import mail, search, sshkeys
+from server.connectors import mail, sshkeys
+from server.providers.claude_cli import ClaudeCLI
+from server.tools import web
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 
@@ -52,20 +54,28 @@ class ClaudeIn(BaseModel):
 
 
 class SearchIn(BaseModel):
+    provider: str = "auto"  # auto | searxng | brave | tavily | duckduckgo
     url: str = ""
+    api_key: str = ""
     enabled: bool = True
+
+
+class TtsIn(BaseModel):
+    provider: str = "auto"  # auto | kokoro | clone | edge | openai | custom | browser
+    base_url: str = ""
+    model: str = ""
+    voice: str = ""
+    api_key: str = ""
+
+
+class RemoteIn(BaseModel):
+    public_url: str = ""
 
 
 class NotifyIn(BaseModel):
     browser: bool = True
     ntfy_url: str = ""
     ntfy_topic: str = ""
-
-
-class VoiceIn(BaseModel):
-    tts_mode: str = "clone"
-    clone_url: str = ""
-    kokoro_voice: str = "bm_george"
 
 
 def _find(kind: str, item_id: str) -> Optional[dict]:
@@ -79,19 +89,17 @@ def _find(kind: str, item_id: str) -> Optional[dict]:
 async def state() -> dict:
     data = settings_store.public()
     data["paths"] = {"data": str(config.DATA_DIR), "workdirs": str(config.WORKDIR_ROOT)}
-    data["claude_status"] = _claude_status()
+    data["claude_status"] = await asyncio.to_thread(_claude_status)
     return data
 
 
 def _claude_status() -> dict:
-    cli = config.CLAUDE_CLI_PATH or shutil.which("claude") or ""
+    cli = ClaudeCLI().binary()
     if not cli:
         return {"installed": False, "logged_in": False}
     try:
         out = subprocess.run([cli, "auth", "status"], capture_output=True, text=True, timeout=20).stdout
-        import json as _json
-
-        info = _json.loads(out)
+        info = json.loads(out)
         return {
             "installed": True,
             "logged_in": bool(info.get("loggedIn")),
@@ -103,16 +111,10 @@ def _claude_status() -> dict:
         return {"installed": True, "logged_in": False, "error": str(exc)[:160], "path": cli}
 
 
-# ---- operator / voice ---------------------------------------------------
+# ---- operator ---------------------------------------------------
 @router.post("/operator")
 async def set_operator(body: Operator) -> dict:
     settings_store.update({"operator": {"name": body.name, "wake_word": body.wake_word or "jarvis"}})
-    return {"ok": True}
-
-
-@router.post("/voice")
-async def set_voice(body: VoiceIn) -> dict:
-    settings_store.update({"voice": body.model_dump()})
     return {"ok": True}
 
 
@@ -215,20 +217,103 @@ async def set_claude(body: ClaudeIn) -> dict:
         settings_store.put_secret("claude", "primary", "api_key", body.api_key)
     settings_store.update({"claude": {"mode": body.mode, "has_api_key": bool(body.api_key) or
                                       bool(settings_store.get_secret("claude", "primary", "api_key"))}})
-    return {"ok": True, "status": _claude_status()}
+    return {"ok": True, "status": await asyncio.to_thread(_claude_status)}
+
+
+async def _search_test() -> dict:
+    hits = await web.search("open source software", 3)
+    return {"ok": bool(hits), "backend": web.backend(), "results": len(hits)}
 
 
 @router.post("/search")
 async def set_search(body: SearchIn) -> dict:
-    settings_store.update({"search": {"url": body.url, "enabled": body.enabled, "provider": "searxng"}})
-    result = await asyncio.to_thread(search.test, body.url) if body.enabled else {"ok": True}
-    return {"ok": result.get("ok", False), "test": result}
+    if body.api_key:
+        settings_store.put_secret("search", "main", "api_key", body.api_key)
+    settings_store.update({"search": {"url": body.url.rstrip("/"), "enabled": body.enabled, "provider": body.provider,
+                                      "has_api_key": bool(settings_store.get_secret("search", "main", "api_key"))}})
+    web._cache.clear()
+    result = await _search_test()
+    return {"ok": result["ok"], "test": result}
 
 
 @router.post("/notify")
 async def set_notify(body: NotifyIn) -> dict:
     settings_store.update({"notify": body.model_dump()})
     return {"ok": True}
+
+
+@router.get("/tts")
+async def tts_options() -> dict:
+    from server.voice import TTS_PRESETS
+
+    return {"presets": TTS_PRESETS, "current": settings_store.get()["voice"]["tts"]}
+
+
+@router.post("/tts")
+async def set_tts(body: TtsIn) -> dict:
+    """Save the TTS provider, then synthesize a sentence so the wizard can report and play it."""
+    import base64
+
+    from server import voice as voice_mod
+    from server.main import voice
+
+    if body.provider not in voice_mod.TTS_PRESETS and body.provider != "auto":
+        raise HTTPException(400, "unknown provider")
+    if body.api_key:
+        settings_store.put_secret("tts", "main", "api_key", body.api_key)
+    settings_store.update({"voice": {"tts": {
+        "provider": body.provider, "base_url": body.base_url.strip(), "model": body.model.strip(), "voice": body.voice.strip(),
+        "has_api_key": bool(settings_store.get_secret("tts", "main", "api_key"))}}})
+    voice.tts = None
+    voice._kokoro_failed = False
+    try:
+        pcm = await voice.synth("Systems online. This is how I sound.")
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "provider": voice.provider(), "error": str(exc)[:200] or type(exc).__name__}
+    if pcm is None:
+        return {"ok": voice.provider() == "browser", "provider": voice.provider(), "browser": True,
+                "error": "" if voice.provider() == "browser" else "provider unavailable — the browser will speak instead"}
+    return {"ok": True, "provider": voice.provider(), "audio": base64.b64encode(pcm).decode()}
+
+
+def _caddyfile(host: str, upstream: str) -> str:
+    return (f"{host or 'desk.example.com'} {{\n\tencode zstd gzip\n\treverse_proxy {upstream} {{\n\t\tflush_interval -1\n"
+            "\t\ttransport http {\n\t\t\tread_timeout 1h\n\t\t\twrite_timeout 1h\n\t\t}\n\t}\n}\n")
+
+
+def _remote_state() -> dict:
+    from urllib.parse import urlparse
+
+    from server import main
+
+    url = main.public_url()
+    host = urlparse(url).hostname or ""
+    token = main.refresh_auth()
+    return {"public_url": url, "host": host, "required": bool(token), "token": token, "port": config.PORT, "from_env": bool(config.PUBLIC_URL),
+            "caddy_host": _caddyfile(host, f"127.0.0.1:{config.PORT}"), "caddy_docker": _caddyfile(host, "agent:8088"),
+            "mic_ok": url.startswith("https://") or not url}
+
+
+@router.get("/remote")
+async def remote_state() -> dict:
+    return _remote_state()
+
+
+@router.post("/remote")
+async def set_remote(body: RemoteIn, response: Response) -> dict:
+    """Reaching the desk through a proxy at this URL turns the access token on (generated once, kept in data/token)."""
+    from urllib.parse import urlparse
+
+    url = body.public_url.strip().rstrip("/")
+    if url and "://" not in url:
+        url = "https://" + url
+    if url and not urlparse(url).hostname:
+        raise HTTPException(400, "not a valid URL")
+    settings_store.update({"remote": {"public_url": url}})
+    state = _remote_state()
+    if state["token"]:  # keep this browser signed in
+        response.set_cookie("desk_token", state["token"], httponly=True, samesite="lax", max_age=90 * 86400)
+    return state
 
 
 @router.post("/complete")
@@ -245,7 +330,7 @@ async def checks() -> dict:
         "mail": [{"id": a["id"], "label": a.get("label"), **(await asyncio.to_thread(mail.test, a))} for a in data.get("mail", [])],
         "calendar": [{"id": c["id"], "label": c.get("label"), **(await asyncio.to_thread(cal.test, c))} for c in data.get("calendar", [])],
         "ssh": [{"id": s["id"], "label": s.get("label"), **(await asyncio.to_thread(sshkeys.test, s))} for s in data.get("ssh", [])],
-        "claude": _claude_status(),
-        "search": await asyncio.to_thread(search.test, None) if search.configured() else {"ok": False, "error": "not configured"},
+        "claude": await asyncio.to_thread(_claude_status),
+        "search": await _search_test(),
     }
     return out
