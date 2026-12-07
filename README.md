@@ -165,6 +165,9 @@ vault, never in `config.json` or the task database.
 
 ## Remote access
 
+To have an agent do all of this for you (Proxmox CT, Caddy or another proxy, Cloudflare DDNS, Tailscale or a
+tunnel), point it at [DEPLOY.md](DEPLOY.md).
+
 Open `/setup` → **Remote access**, enter the URL you'll reach it at (e.g. `https://desk.example.com`)
 and it turns the token on and gives you a ready Caddyfile. Caddy handles HTTPS and websockets; the
 app's token is the login, so Caddy needs no extra auth (a `basic_auth` block also works). HTTPS also
