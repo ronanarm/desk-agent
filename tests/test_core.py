@@ -1,0 +1,459 @@
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from server import providers
+from server.director import parse_json
+from server.orchestrator import classify, extract_question, pick_tier, split_summary
+
+
+def wait_for(fn, timeout=8.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.05)
+    raise AssertionError("condition not met in time")
+
+
+@pytest.fixture(scope="module")
+def client():
+    from server.main import app
+
+    with TestClient(app, base_url="http://localhost:8088") as c:
+        yield c
+
+
+def test_classify_and_tier():
+    assert classify("fix the bug in my python script") == "code"
+    assert classify("research the latest news on fusion") == "research"
+    assert classify("log in to the portal and download my invoice") == "web"
+    assert classify("what is 2+2") == "ask"
+    assert pick_tier("what is 2+2", "ask") == "fast"
+    assert pick_tier("design a comprehensive architecture", "code") == "deep"
+
+
+def test_summary_and_question_parsing():
+    s, body = split_summary("Long report here.\n\nSUMMARY: Short version.")
+    assert s == "Short version." and body == "Long report here."
+    assert extract_question("QUESTION: which repo?") == "which repo?"
+    assert extract_question("All good. SUMMARY: done") == ""
+    assert parse_json('sure! ```json\n{"status":"done","tasks":[]}\n```')["status"] == "done"
+
+
+def test_router_prefers_mock_and_respects_modes():
+    p, _ = providers.route("code", "deep")
+    assert p.name == "mock"
+    p, _ = providers.route("code", "deep", prefer="claude")  # unavailable → falls through
+    assert p.name == "mock"
+
+
+def test_task_lifecycle(client):
+    r = client.post("/api/command", json={"text": "what is the capital of France", "mode": "ask"})
+    assert r.status_code == 200, r.text
+    tid = r.json()["task"]["id"]
+    t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "completed" and x)
+    assert t["provider"] == "mock" and t["summary"].startswith("Mock answer")
+    assert t["cost_usd"] > 0
+    f = client.post(f"/api/tasks/{tid}/followup", json={"text": "and Germany?"}).json()
+    wait_for(lambda: client.get(f"/api/tasks/{f['id']}").json()["status"] == "completed")
+
+
+def test_human_in_the_loop(client):
+    tid = client.post("/api/tasks", json={"goal": "ASK_ME something", "kind": "ask"}).json()["id"]
+    wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "waiting_for_human")
+    assert "colour" in client.get(f"/api/tasks/{tid}").json()["question"]
+    assert client.post(f"/api/tasks/{tid}/answer", json={"reply": "blue"}).status_code == 200
+    t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "completed" and x)
+    assert "reply" in t["summary"]
+
+
+def test_failure_and_retry(client):
+    tid = client.post("/api/tasks", json={"goal": "FAIL_ME", "kind": "ask"}).json()["id"]
+    t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "failed" and x)
+    assert "mock failure" in t["summary"]
+    assert client.post(f"/api/tasks/{tid}/retry").json()["id"] != tid
+
+
+def test_goal_runs_to_completion(client):
+    g = client.post("/api/goals", json={"objective": "learn about widgets", "max_usd": 1}).json()
+    done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
+    assert done["report"] == "All done."
+    assert len(done["tasks"]) >= 1 and all(t["status"] == "completed" for t in done["tasks"])
+    mems = client.get("/api/memory", params={"q": "mock learned"}).json()["memories"]
+    assert any("mock learned fact" in m["text"] for m in mems)
+
+
+def test_goal_budget_pauses(client):
+    g = client.post("/api/goals", json={"objective": "expensive thing", "max_usd": 0}).json()
+    p = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "paused" and x)
+    assert "Budget" in p["question"]
+    assert client.post(f"/api/goals/{g['id']}/cancel").json()["status"] == "cancelled"
+
+
+def test_memory_crud_and_recall(client):
+    mid = client.post("/api/memory", json={"text": "Operator prefers TypeScript over JavaScript", "pinned": True}).json()["id"]
+    hits = client.get("/api/memory", params={"q": "typescript preference"}).json()["memories"]
+    assert hits and hits[0]["id"] == mid
+    client.patch(f"/api/memory/{mid}", json={"text": "Operator prefers Rust"})
+    assert client.get("/api/memory", params={"q": "rust"}).json()["memories"][0]["id"] == mid
+    client.delete(f"/api/memory/{mid}")
+    assert not client.get("/api/memory", params={"q": "rust"}).json()["memories"]
+
+
+def test_command_auto_goal_and_settings(client):
+    r = client.post("/api/command", json={"text": "keep an eye on widget prices overnight"}).json()
+    assert r["type"] == "goal"
+    client.post(f"/api/goals/{r['goal']['id']}/cancel")
+    s = client.put("/api/settings", json={"budget": {"daily_usd": 9}, "routing": {"preference": ["mock", "claude"]}}).json()
+    assert s["budget"]["daily_usd"] == 9 and s["routing"]["preference"] == ["mock", "claude"]
+    assert s["routing"]["models"]["claude"]["deep"] == "opus"  # nested defaults survive partial updates
+    ex = client.get("/api/executors").json()
+    assert any(e["name"] == "mock" and e["available"] for e in ex["executors"])
+
+
+def test_api_endpoint_registration(client):
+    e = client.post("/api/apis", json={"preset": "ollama"}).json()
+    assert e["id"] == "ollama" and e["base_url"].startswith("http://127.0.0.1")
+    assert "api:ollama" in providers.registry()
+    client.delete("/api/apis/ollama")
+    assert "api:ollama" not in providers.registry()
+
+
+def test_health_and_ui(client):
+    h = client.get("/api/health").json()
+    assert h["ok"] and h["executors"]["mock"]
+    assert "<html" in client.get("/").text.lower()
+
+
+def test_agents_hub_reads_claude_and_codex(client, tmp_path):
+    import json as _json
+    import os
+    import sqlite3
+
+    from server import agents_hub, config
+
+    proj = config.CLAUDE_PROJECTS_DIR / "-home-me-app"
+    proj.mkdir(parents=True, exist_ok=True)
+    now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+    lines = [{"type": "user", "cwd": "/home/me/app", "timestamp": now, "message": {"content": "refactor the parser"}},
+             {"type": "assistant", "timestamp": now, "message": {"content": [{"type": "text", "text": "Done refactoring."}]}}]
+    (proj / "sess-1.jsonl").write_text("\n".join(_json.dumps(x) for x in lines))
+    config.CODEX_HOME.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(config.CODEX_HOME / "state_5.sqlite")
+    con.execute("CREATE TABLE threads (id TEXT, title TEXT, cwd TEXT, updated_at INTEGER, first_user_message TEXT,"
+                " tokens_used INTEGER, source TEXT, model TEXT, archived INTEGER)")
+    con.execute("INSERT INTO threads VALUES ('th-1','add tests','/home/me/app',?,'add tests',1200,'cli','gpt',0)", (int(time.time()),))
+    con.commit()
+    con.close()
+    agents_hub._cache.clear()
+    agents = client.get("/api/agents").json()["agents"]
+    by = {a["id"]: a for a in agents}
+    assert by["sess-1"]["source"] == "claude" and by["sess-1"]["title"] == "refactor the parser"
+    assert by["th-1"]["source"] == "codex" and by["th-1"]["cwd"] == "/home/me/app"
+    r = client.post("/api/agents/codex/missing/message", json={"text": "hi"})
+    assert r.status_code == 404
+    os.remove(proj / "sess-1.jsonl")
+
+
+def test_token_required_when_set(client, monkeypatch):
+    import server.main as m
+
+    monkeypatch.setattr(m, "TOKEN", "s3cret")
+    assert client.get("/api/tasks").status_code == 401
+    assert client.get("/api/tasks", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    assert client.get("/api/auth").json() == {"required": True, "ok": False}
+
+
+def test_cloud_session_registration_and_message(client):
+    r = client.post("/api/agents/cloud", json={"session": "https://claude.ai/code/session_abc123", "label": "infra"}).json()
+    assert r["id"] == "session_abc123"
+    agents = client.get("/api/agents").json()["agents"]
+    assert any(a["source"] == "claude-cloud" and a["title"] == "infra" for a in agents)
+    t = client.post("/api/agents/claude-cloud/session_abc123/message", json={"text": "status?"}).json()["task"]
+    assert t["meta"]["cloud_session"] == "session_abc123"
+    client.delete("/api/agents/cloud/session_abc123")
+    assert not any(a["source"] == "claude-cloud" for a in client.get("/api/agents").json()["agents"])
+
+
+def test_openai_compatible_provider_research(monkeypatch):
+    import asyncio
+    import json as _json
+
+    import httpx
+
+    from server.providers import openai_api
+    from server.tools import web
+
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = _json.loads(req.content)
+        seen["body"] = body
+        return httpx.Response(200, json={"model": body["model"], "usage": {"prompt_tokens": 50, "completion_tokens": 7},
+                                         "choices": [{"message": {"content": "Answer [1]\n\nSUMMARY: short"}}]})
+
+    async def fake_ctx(q, pages=3, per_page=3500):
+        return "[1] Example — https://example.com\nfacts", [{"url": "https://example.com"}]
+
+    monkeypatch.setattr(openai_api, "_http", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(web, "research_context", fake_ctx)
+    p = openai_api.OpenAIAPI({"id": "local", "base_url": "http://127.0.0.1:1/v1", "models": {"standard": "m1"}})
+    res = asyncio.run(p.run(providers.RunSpec(prompt="what?", tools="research", system="sys")))
+    assert res.text.startswith("Answer") and res.tokens_in == 50 and res.model == "m1"
+    assert "WEB RESULTS" in seen["body"]["messages"][-1]["content"]
+    assert seen["body"]["messages"][0] == {"role": "system", "content": "sys"}
+
+
+def test_cross_origin_and_rebinding_refused(client):
+    assert client.get("/api/tasks", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.get("/api/tasks", headers={"Host": "evil.example"}).status_code == 403
+    assert client.get("/api/tasks", headers={"Origin": "http://localhost:8088"}).status_code == 200
+
+
+def test_markdown_renderer_is_xss_safe():
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    html = (Path(__file__).resolve().parent.parent / "ui" / "index.html").read_text()
+    js = html[html.index("const esc="):html.index("/* ---------- live events")]
+    js = js.split("\n", 1)[0] + "\n" + js[js.index("function md("):]
+    payload = "[x](https://a.com/(https://b/onmouseover=alert;throw-1//) and https://c.com/\"onerror=1"
+    out = subprocess.run([node, "-e", js + f"\nprocess.stdout.write(md({payload!r}))"], capture_output=True, text=True, check=True).stdout
+    from html.parser import HTMLParser
+
+    class Attrs(HTMLParser):
+        names: set = set()
+
+        def handle_starttag(self, tag, attrs):
+            self.names |= {k for k, _ in attrs}
+
+    p = Attrs()
+    p.feed(out)
+    assert p.names <= {"href", "target", "rel"}, (p.names, out)
+    assert md_table_ok(node, js)
+
+
+def md_table_ok(node, js):
+    import subprocess
+    out = subprocess.run([node, "-e", js + "\nprocess.stdout.write(md('| Name | Value |\\n|---|---|\\n| a | b |'))"],
+                         capture_output=True, text=True, check=True).stdout
+    return "<th>Name</th>" in out and "<td>a</td>" in out
+
+
+def test_voice_speakable_strips_markup():
+    from server.voice import sentences, speakable
+
+    out = speakable("**Done.** See [the docs](https://x.io) at https://y.io `code`")
+    assert out == "Done. See the docs at code" and sentences("One. Two? Three!") == ["One.", "Two?", "Three!"]
+    assert len(speakable("word. " * 200, 100)) <= 100
+
+
+def test_voice_turn_answers_and_delegates(client, monkeypatch):
+    pytest.importorskip("numpy")
+    import server.main as m
+    from server import voice as vmod
+
+    replies = iter(['{"say": "Canberra, sir.", "do": "none"}',
+                    '{"say": "On it, sir.", "do": "task", "kind": "research", "text": "look up widget prices"}'])
+
+    async def fake_complete(prompt, system="", **kw):
+        assert "STATE:" in prompt and "J.A.R.V.I.S." in system
+        return providers.RunResult(text=next(replies))
+
+    async def nothing(*a, **k):
+        return None
+
+    monkeypatch.setattr(vmod.providers, "complete", fake_complete)
+    monkeypatch.setattr(m, "voice_available", lambda: "")
+    monkeypatch.setattr(m.voice, "load", nothing)
+    monkeypatch.setattr(m.voice, "synth", nothing)  # browser speech path
+    monkeypatch.setattr(m.voice, "new_detectors", lambda: (None, type("V", (), {"reset_states": lambda s: None})()))
+
+    def turn(ws, text):
+        ws.send_json({"type": "text", "text": text})
+        seen = []
+        while True:
+            msg = ws.receive_json()
+            seen.append(msg)
+            if msg["type"] == "speak":
+                ws.send_json({"type": "played"})
+            if msg.get("state") == "listening":
+                return seen
+
+    with client.websocket_connect("ws://localhost:8088/ws/voice", headers={"Origin": "http://localhost:8088"}) as ws:
+        assert ws.receive_json()["state"] in ("loading", "sleeping")
+        wait_for(lambda: m.voice.sessions)
+        seen = turn(ws, "what is the capital of Australia")
+        assert {"type": "speak", "text": "Canberra, sir."} in seen
+        seen = turn(ws, "find widget prices")
+        assert any(x.get("text") == "On it, sir." for x in seen)
+    task = wait_for(lambda: next((t for t in client.get("/api/tasks").json()["tasks"]
+                                  if t["meta"].get("via") == "voice"), None))
+    assert task["kind"] == "research" and task["goal"] == "look up widget prices"
+    assert client.get("/api/voice").json()["settings"]["voice"] == "bm_george"
+
+
+def test_tts_provider_setup_and_remote_synth(client, monkeypatch):
+    pytest.importorskip("numpy")
+    import asyncio
+
+    import httpx
+
+    from server import main as m
+
+    sent = {}
+
+    class Fake:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): ...
+        async def post(self, url, headers=None, json=None):
+            sent.update(url=url, auth=headers["Authorization"], body=json)
+            return httpx.Response(200, content=b"\x01\x00" * 2400, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("server.voice.httpx.AsyncClient", Fake)
+    assert "custom" in client.get("/api/setup/tts").json()["presets"]
+    r = client.post("/api/setup/tts", json={"provider": "custom", "base_url": "http://tts.test/v1/", "model": "qwen3-tts",
+                                            "voice": "aiden", "api_key": "k"}).json()
+    assert r["ok"] and r["audio"] and sent["url"] == "http://tts.test/v1/audio/speech"
+    assert sent["auth"] == "Bearer k" and sent["body"]["voice"] == "aiden" and sent["body"]["model"] == "qwen3-tts"
+    assert client.get("/api/voice").json()["tts"] == "custom"
+    assert client.post("/api/setup/tts", json={"provider": "bogus"}).status_code == 400
+    r = client.post("/api/setup/tts", json={"provider": "browser"}).json()
+    assert r["ok"] and r["browser"] and asyncio.run(m.voice.synth("hi")) is None
+    client.post("/api/setup/tts", json={"provider": "auto"})
+
+
+def test_billing_classes_caps_and_cooldown():
+    import time as _t
+
+    from server import providers
+
+    assert providers.billing("mock") == "free" and providers.billing("codex") == "subscription"
+    assert providers.LIMIT_RE.search("Claude AI usage limit reached|1900000000")
+    until = providers.cool_down("mock", "Claude AI usage limit reached|1999999999")
+    assert until == 1999999999 and "mock" in providers.cooling()
+    try:
+        assert providers.route("ask", "fast")[0].name != "mock"
+    except providers.NoProvider:
+        pass
+    providers._cooldown.clear()
+    assert providers.route("ask", "fast")[0].name == "mock"
+    providers.set_capped(frozenset({"free"}))
+    try:
+        assert providers.route("ask", "fast")[0].name != "mock"
+    except providers.NoProvider:
+        pass
+    providers.set_capped(frozenset())
+    assert providers.cool_down("codex", "429 too many requests") - _t.time() > 1700
+    providers._cooldown.clear()
+
+
+def test_voice_push_to_talk(client, monkeypatch):
+    np = pytest.importorskip("numpy")
+    import server.main as m
+    from server import voice as vmod
+
+    async def fake_complete(prompt, system="", **kw):
+        assert "Operator: open the pod bay doors" in prompt
+        return providers.RunResult(text='{"say": "I am afraid I can\'t, sir.", "do": "none"}')
+
+    async def nothing(*a, **k):
+        return None
+
+    async def heard(audio):
+        assert len(audio) == 1280 * 8  # exactly what was held, no VAD trimming
+        return "open the pod bay doors"
+
+    monkeypatch.setattr(vmod.providers, "complete", fake_complete)
+    monkeypatch.setattr(m, "voice_available", lambda: "")
+    monkeypatch.setattr(m.voice, "load", nothing)
+    monkeypatch.setattr(m.voice, "synth", nothing)
+    monkeypatch.setattr(m.voice, "transcribe", heard)
+    monkeypatch.setattr(m.voice, "new_detectors", lambda: (None, type("V", (), {"reset_states": lambda s: None})()))
+    with client.websocket_connect("ws://localhost:8088/ws/voice", headers={"Origin": "http://localhost:8088"}) as ws:
+        assert ws.receive_json()["state"] in ("loading", "sleeping")
+        wait_for(lambda: m.voice.sessions)
+        ws.send_json({"type": "ptt", "on": True})
+        while ws.receive_json().get("state") != "listening":
+            pass
+        ws.send_bytes(np.zeros(1280 * 8, np.int16).tobytes())
+        time.sleep(0.2)
+        ws.send_json({"type": "ptt", "on": False})
+        seen = []
+        while True:
+            msg = ws.receive_json()
+            seen.append(msg)
+            if msg["type"] == "speak":
+                ws.send_json({"type": "played"})
+            if msg.get("state") == "listening":
+                break
+        assert {"type": "heard", "text": "open the pod bay doors"} in seen
+        assert any(x.get("text") == "I am afraid I can't, sir." for x in seen)
+
+
+def test_remote_access_requires_token_and_survives_proxy_basic_auth(client):
+    r = client.post("/api/setup/remote", json={"public_url": "desk.example.com/"}).json()
+    assert r["public_url"] == "https://desk.example.com" and r["required"] and r["token"]
+    assert "desk.example.com {" in r["caddy_host"] and "agent:8088" in r["caddy_docker"]
+    tok = {"Authorization": f"Bearer {r['token']}"}
+    try:
+        client.cookies.clear()
+        assert client.get("/api/health").status_code == 401
+        assert client.get("/api/health", headers=tok).status_code == 200
+        # Caddy basic_auth sends its own Authorization header; the token cookie must still work
+        client.get("/api/auth", headers=tok)
+        assert client.get("/api/health", headers={"Authorization": "Basic YTpi"}).status_code == 200
+    finally:
+        client.cookies.clear()
+        assert client.post("/api/setup/remote", json={"public_url": ""}, headers=tok).json()["required"] is False
+
+
+def test_memory_browser_kinds_preview_prune(client):
+    client.post("/api/memory", json={"text": "Zebrafish tank runs at 26 degrees", "kind": "lesson"})
+    client.post("/api/memory", json={"text": "My editor is helix", "pinned": True})
+    d = client.get("/api/memory?kind=lesson").json()
+    assert [m["text"] for m in d["memories"]] == ["Zebrafish tank runs at 26 degrees"] and d["kinds"]["lesson"] >= 1
+    hit = client.get("/api/memory?q=zebrafish").json()["memories"][0]
+    assert "pinned" in hit
+    prev = client.get("/api/memory/preview?q=zebrafish temperature").json()
+    assert "26 degrees" in prev["block"] and "helix" in prev["block"]  # relevant recall + pinned fact
+    assert client.delete("/api/memory?kind=lesson&older_than_days=30").json()["deleted"] == 0  # fresh item survives
+    assert client.delete("/api/memory?kind=lesson&older_than_days=0").json()["deleted"] >= 1
+    assert len(client.get("/api/memory/export").json()["memories"]) >= 1
+
+
+def test_morning_briefing(client):
+    from server import briefing
+
+    assert briefing.ASKED.search("Good morning Jarvis") and briefing.ASKED.search("catch me up") and not briefing.ASKED.search("what is a morning glory")
+    task = client.post("/api/tasks", json={"goal": "briefing test: say hello", "kind": "ask"}).json()
+    wait_for(lambda: client.get(f"/api/tasks/{task['id']}").json()["status"] == "completed")
+    b = client.get("/api/briefing").json()
+    assert b["parts"][0].startswith("Good ") and b["finished"] >= 1 and b["spoken"].count(".") >= 2
+    assert client.put("/api/settings", json={"briefing": {"time": "06:15", "enabled": False}}).json()["briefing"]["time"] == "06:15"
+    client.put("/api/settings", json={"briefing": {"time": "07:30", "enabled": True}})
+    assert client.post("/api/briefing/send").json()["parts"]
+
+
+def test_update_check_and_apply_guards(client, monkeypatch):
+    from server import update
+
+    assert update._ver("v1.10.0") > update._ver("1.9.3") and update._ver("1.0.0-rc1") == (1, 0, 0)
+    monkeypatch.setattr(update, "_check_sync", lambda: {"current": "1.0.0", "latest": "1.1.0", "available": True, "kind": "pip", "notes": ""})
+    update._cache["data"] = None
+    assert client.get("/api/update").json()["latest"] == "1.1.0"
+    monkeypatch.setattr(update, "install_kind", lambda: "docker")
+    res = client.post("/api/update/apply").json()
+    assert not res["ok"] and "docker compose pull" in res["output"] and not res["restarting"]
+    monkeypatch.setattr(update, "install_kind", lambda: "git")
+    monkeypatch.setattr(update, "_git", lambda *a, **k: " M server/main.py")  # dirty tree
+    assert "local changes" in update.apply()["output"]
+    update._cache["data"] = None

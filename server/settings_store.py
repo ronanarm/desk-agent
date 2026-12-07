@@ -22,15 +22,47 @@ SECRET_FIELDS = ("password", "api_key", "private_key", "passphrase", "token", "s
 
 DEFAULTS: dict[str, Any] = {
     "setup_complete": False,
-    "operator": {"name": "", "wake_word": "jarvis"},
+    "operator": {"name": "", "wake_word": "jarvis", "about": ""},
+    # Which executors to use, in preference order, and the model behind each tier.
+    "routing": {
+        "preference": ["claude", "codex", "gemini", "antigravity", "api"],
+        "disabled": [],
+        "kinds": {"code": "", "research": "", "ask": "", "web": "", "plan": ""},
+        "models": {
+            "claude": {"fast": "haiku", "standard": "sonnet", "deep": "opus"},
+            "codex": {"fast": "", "standard": "", "deep": ""},
+            "gemini": {"fast": "gemini-2.5-flash", "standard": "gemini-2.5-pro", "deep": "gemini-2.5-pro"},
+            "antigravity": {"fast": "flash", "standard": "pro", "deep": "pro"},
+        },
+    },
+    # OpenAI-compatible endpoints (OpenAI, Anthropic, Gemini, OpenRouter, Ollama...).
+    "apis": [],
+    # daily_usd caps real metered API spend; sub_daily_usd caps the list-price value of flat-rate
+    # subscription usage (Claude plan, Codex…) per rolling 24 h, 0 = no cap. goal_usd is real money only.
+    "budget": {"daily_usd": 25.0, "sub_daily_usd": 0.0, "goal_usd": 5.0, "goal_max_tasks": 40},
+    "projects": [],
+    "cloud_sessions": [],
     "mail": [],
     "calendar": [],
     "ssh": [],
     "claude": {"mode": "subscription", "has_api_key": False},
-    "search": {"provider": "searxng", "url": "http://127.0.0.1:8888", "enabled": False},
+    "search": {"provider": "auto", "url": "", "enabled": True, "has_api_key": False},
+    "remote": {"public_url": ""},
+    "update": {"mode": "notify"},  # off | notify | auto (apply when idle)
+    "briefing": {"enabled": True, "time": "07:30", "push": True, "speak": True, "last": ""},
     "notify": {"browser": True, "ntfy_url": "", "ntfy_topic": ""},
-    "voice": {"tts_mode": "clone", "clone_url": "", "kokoro_voice": "bm_george"},
+    # Hands-free loop: "hey jarvis" wakes it; after a reply it listens briefly without the wake word.
+    "voice": {"voice": "bm_george", "speed": 1.0, "address": "sir", "wake": True, "threshold": 0.5,
+              "followup": True, "listen_secs": 7, "end_silence": 0.8, "announce": True, "autostart": False, "ptt_key": "Space",
+              "tts": {"provider": "auto", "base_url": "", "model": "", "voice": "", "has_api_key": False}},
 }
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = json.loads(json.dumps(base))
+    for k, v in (over or {}).items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
 
 _cache: Optional[dict] = None
 
@@ -39,13 +71,13 @@ def _read() -> dict:
     global _cache
     if _cache is not None:
         return _cache
+    stored: dict = {}
     if CONFIG_PATH.exists():
         try:
-            _cache = {**DEFAULTS, **json.loads(CONFIG_PATH.read_text())}
-            return _cache
+            stored = json.loads(CONFIG_PATH.read_text())
         except Exception:
             pass
-    _cache = json.loads(json.dumps(DEFAULTS))
+    _cache = _merge(DEFAULTS, stored)
     return _cache
 
 
@@ -72,10 +104,10 @@ def public() -> dict:
 def update(patch: dict[str, Any]) -> dict:
     data = _read()
     for key, value in (patch or {}).items():
-        if key in ("mail", "calendar", "ssh"):
+        if key in ("mail", "calendar", "ssh", "apis"):
             continue  # collections go through the add/update helpers
         if isinstance(value, dict) and isinstance(data.get(key), dict):
-            data[key].update(value)
+            data[key] = _merge(data[key], value)
         else:
             data[key] = value
     save()

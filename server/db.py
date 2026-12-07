@@ -1,7 +1,8 @@
-"""SQLite persistence: tasks + a compact event log. No raw logs, no DOM, no transcripts."""
+"""SQLite persistence: goals, tasks, a compact event log and FTS5 memory. WAL, one connection."""
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from typing import Any, Optional
@@ -11,20 +12,57 @@ import aiosqlite
 from . import config
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS goals (
+    id           TEXT PRIMARY KEY,
+    title        TEXT NOT NULL,
+    objective    TEXT NOT NULL,
+    criteria     TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL,
+    workspace    TEXT NOT NULL DEFAULT '',
+    notes        TEXT NOT NULL DEFAULT '',
+    question     TEXT NOT NULL DEFAULT '',
+    report       TEXT NOT NULL DEFAULT '',
+    max_usd      REAL NOT NULL DEFAULT 5,
+    max_tasks    INTEGER NOT NULL DEFAULT 40,
+    spent_usd    REAL NOT NULL DEFAULT 0,
+    task_count   INTEGER NOT NULL DEFAULT 0,
+    steps        INTEGER NOT NULL DEFAULT 0,
+    next_run_at  REAL NOT NULL DEFAULT 0,
+    meta         TEXT NOT NULL DEFAULT '{}',
+    created_at   REAL NOT NULL,
+    updated_at   REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_goals_status ON goals(status);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id          TEXT PRIMARY KEY,
+    goal_id     TEXT NOT NULL DEFAULT '',
+    title       TEXT NOT NULL DEFAULT '',
     goal        TEXT NOT NULL,
-    worker_type TEXT NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'ask',
+    tier        TEXT NOT NULL DEFAULT 'standard',
+    worker_type TEXT NOT NULL DEFAULT '',
+    provider    TEXT NOT NULL DEFAULT '',
+    model       TEXT NOT NULL DEFAULT '',
     status      TEXT NOT NULL,
     summary     TEXT NOT NULL DEFAULT '',
+    result      TEXT NOT NULL DEFAULT '',
     question    TEXT NOT NULL DEFAULT '',
     answer      TEXT NOT NULL DEFAULT '',
+    session_id  TEXT NOT NULL DEFAULT '',
+    cwd         TEXT NOT NULL DEFAULT '',
+    cost_usd    REAL NOT NULL DEFAULT 0,
+    tokens_in   INTEGER NOT NULL DEFAULT 0,
+    tokens_out  INTEGER NOT NULL DEFAULT 0,
     meta        TEXT NOT NULL DEFAULT '{}',
     created_at  REAL NOT NULL,
-    updated_at  REAL NOT NULL
+    updated_at  REAL NOT NULL,
+    started_at  REAL NOT NULL DEFAULT 0,
+    finished_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id, created_at);
 
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,13 +72,54 @@ CREATE TABLE IF NOT EXISTS events (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_task ON events(task_id, id);
+
+CREATE TABLE IF NOT EXISTS memories (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL DEFAULT 'fact',
+    text       TEXT NOT NULL,
+    source     TEXT NOT NULL DEFAULT '',
+    goal_id    TEXT NOT NULL DEFAULT '',
+    pinned     INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id');
+CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+  INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+  INSERT INTO memories_fts(memories_fts, rowid, text) VALUES('delete', old.id, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
+  INSERT INTO memories_fts(memories_fts, rowid, text) VALUES('delete', old.id, old.text);
+  INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text);
+END;
 """
 
+# Columns added after the first release; ALTERed in on connect so old DBs keep working.
+MIGRATIONS = {
+    "tasks": {
+        "goal_id": "TEXT NOT NULL DEFAULT ''", "title": "TEXT NOT NULL DEFAULT ''",
+        "kind": "TEXT NOT NULL DEFAULT 'ask'", "tier": "TEXT NOT NULL DEFAULT 'standard'",
+        "provider": "TEXT NOT NULL DEFAULT ''", "model": "TEXT NOT NULL DEFAULT ''",
+        "result": "TEXT NOT NULL DEFAULT ''", "session_id": "TEXT NOT NULL DEFAULT ''",
+        "cwd": "TEXT NOT NULL DEFAULT ''", "cost_usd": "REAL NOT NULL DEFAULT 0",
+        "tokens_in": "INTEGER NOT NULL DEFAULT 0", "tokens_out": "INTEGER NOT NULL DEFAULT 0",
+        "started_at": "REAL NOT NULL DEFAULT 0", "finished_at": "REAL NOT NULL DEFAULT 0",
+        "billing": "TEXT NOT NULL DEFAULT ''",  # api | subscription | free: who pays for cost_usd
+    },
+}
+
 TERMINAL = ("completed", "failed", "cancelled")
+STOP_WORDS = set("a an and are as at be by for from has have how i in is it of on or that the this to was what when where which who why will with you your me my".split())
 
 
 def new_id() -> str:
     return uuid.uuid4().hex[:8]
+
+
+def fts_query(text: str) -> str:
+    words = [w for w in re.findall(r"[a-zA-Z0-9_]{2,}", (text or "").lower()) if w not in STOP_WORDS]
+    return " OR ".join(f'"{w}"' for w in dict.fromkeys(words[:24]))
 
 
 class Database:
@@ -55,62 +134,133 @@ class Database:
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA synchronous=NORMAL")
         await self._conn.executescript(SCHEMA)
+        for table, cols in MIGRATIONS.items():
+            have = {r["name"] for r in await (await self._conn.execute(f"PRAGMA table_info({table})")).fetchall()}
+            for col, ddl in cols.items():
+                if col not in have:
+                    await self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+        # rows from before billing was tracked: plan-based CLIs are subscription, API endpoints metered
+        await self._conn.execute("UPDATE tasks SET billing=CASE WHEN provider='mock' THEN 'free' WHEN provider LIKE 'api:%' THEN 'api'"
+                                 " ELSE 'subscription' END WHERE billing='' AND provider!=''")
         await self._conn.commit()
 
     async def close(self) -> None:
         if self._conn:
             await self._conn.close()
+            self._conn = None
 
     @property
     def conn(self) -> aiosqlite.Connection:
         assert self._conn is not None, "database not connected"
         return self._conn
 
-    # ---- tasks ----------------------------------------------------------
-    async def create_task(self, goal: str, worker_type: str, meta: dict[str, Any] | None = None) -> dict:
-        tid = new_id()
-        now = time.time()
-        await self.conn.execute(
-            "INSERT INTO tasks (id, goal, worker_type, status, meta, created_at, updated_at)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (tid, goal, worker_type, "queued", json.dumps(meta or {}), now, now),
-        )
-        await self.conn.commit()
-        return await self.get_task(tid)  # type: ignore[return-value]
+    async def _all(self, sql: str, args: tuple = ()) -> list[dict]:
+        return [_row(r) for r in await (await self.conn.execute(sql, args)).fetchall()]
 
-    async def update_task(self, task_id: str, **fields: Any) -> Optional[dict]:
-        if not fields:
-            return await self.get_task(task_id)
+    async def _one(self, sql: str, args: tuple = ()) -> Optional[dict]:
+        r = await (await self.conn.execute(sql, args)).fetchone()
+        return _row(r) if r else None
+
+    async def _update(self, table: str, row_id: str, fields: dict[str, Any]) -> None:
         if "meta" in fields and isinstance(fields["meta"], dict):
             fields["meta"] = json.dumps(fields["meta"])
         fields["updated_at"] = time.time()
         cols = ", ".join(f"{k}=?" for k in fields)
-        await self.conn.execute(
-            f"UPDATE tasks SET {cols} WHERE id=?", (*fields.values(), task_id)
-        )
+        await self.conn.execute(f"UPDATE {table} SET {cols} WHERE id=?", (*fields.values(), row_id))
         await self.conn.commit()
+
+    # ---- tasks ----------------------------------------------------------
+    async def create_task(self, goal: str, kind: str = "ask", **fields: Any) -> dict:
+        tid = new_id()
+        now = time.time()
+        row = {"id": tid, "goal": goal, "kind": kind, "worker_type": kind, "status": "queued",
+               "created_at": now, "updated_at": now, **fields}
+        if isinstance(row.get("meta"), dict):
+            row["meta"] = json.dumps(row["meta"])
+        cols = ", ".join(row)
+        await self.conn.execute(f"INSERT INTO tasks ({cols}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+        await self.conn.commit()
+        return await self.get_task(tid)  # type: ignore[return-value]
+
+    async def update_task(self, task_id: str, **fields: Any) -> Optional[dict]:
+        if fields:
+            await self._update("tasks", task_id, fields)
         return await self.get_task(task_id)
 
     async def get_task(self, task_id: str) -> Optional[dict]:
-        cur = await self.conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,))
-        row = await cur.fetchone()
-        return _row(row) if row else None
+        return await self._one("SELECT * FROM tasks WHERE id=?", (task_id,))
 
-    async def list_tasks(self, limit: int = 50) -> list[dict]:
-        cur = await self.conn.execute(
-            "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,)
-        )
-        return [_row(r) for r in await cur.fetchall()]
+    async def list_tasks(self, limit: int = 50, goal_id: Optional[str] = None, light: bool = False) -> list[dict]:
+        cols = "*" if not light else ", ".join(c for c in TASK_COLS if c != "result") + ", (result != '') AS has_report"
+        if goal_id is not None:
+            return await self._all(f"SELECT {cols} FROM tasks WHERE goal_id=? ORDER BY created_at DESC LIMIT ?", (goal_id, limit))
+        return await self._all(f"SELECT {cols} FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,))
+
+    async def tasks_with_status(self, *statuses: str) -> list[dict]:
+        q = ",".join("?" * len(statuses))
+        return await self._all(f"SELECT * FROM tasks WHERE status IN ({q}) ORDER BY created_at", statuses)
 
     async def unfinished(self) -> list[dict]:
-        cur = await self.conn.execute(
-            "SELECT * FROM tasks WHERE status NOT IN (?,?,?)", TERMINAL
-        )
-        return [_row(r) for r in await cur.fetchall()]
+        return await self._all("SELECT * FROM tasks WHERE status NOT IN (?,?,?)", TERMINAL)
 
-    async def status_counts(self) -> dict[str, int]:
-        cur = await self.conn.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status")
-        return {r["status"]: r["n"] for r in await cur.fetchall()}
+    async def stats(self) -> dict:
+        since = time.time() - 86400
+        r = await self._one(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(cost_usd),0) AS usd, COALESCE(SUM(tokens_in+tokens_out),0) AS tok"
+            " FROM tasks WHERE created_at>=?", (since,))
+        counts = {x["status"]: x["n"] for x in await self._all("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status")}
+        return {"today_tasks": r["n"], "today_usd": round(r["usd"], 4), "today_tokens": r["tok"], "by_status": counts}
+
+    async def session_ids(self) -> set[str]:
+        rows = await (await self.conn.execute("SELECT DISTINCT session_id FROM tasks WHERE session_id != ''")).fetchall()
+        return {r[0] for r in rows}
+
+    async def goal_totals(self, goal_id: str) -> tuple[float, int]:
+        """Real money (metered API) and task count; subscription runs are capped separately."""
+        r = await self._one("SELECT COALESCE(SUM(CASE WHEN billing IN ('subscription','free') THEN 0 ELSE cost_usd END),0) AS usd,"
+                            " COUNT(*) AS n FROM tasks WHERE goal_id=?", (goal_id,))
+        return float(r["usd"]), int(r["n"])
+
+    async def spent_today(self) -> dict:
+        """Last 24 h: {'api': real $, 'subscription': list-price value of flat-rate usage}. Untagged old rows count as api."""
+        rows = await self._all("SELECT billing, COALESCE(SUM(cost_usd),0) AS usd FROM tasks WHERE created_at>=? GROUP BY billing",
+                               (time.time() - 86400,))
+        out = {"api": 0.0, "subscription": 0.0}
+        for r in rows:
+            if r["billing"] != "free":
+                out["subscription" if r["billing"] == "subscription" else "api"] += float(r["usd"])
+        return out
+
+    # ---- goals ----------------------------------------------------------
+    async def create_goal(self, title: str, objective: str, **fields: Any) -> dict:
+        gid = new_id()
+        now = time.time()
+        row = {"id": gid, "title": title, "objective": objective, "status": "active",
+               "created_at": now, "updated_at": now, **fields}
+        if isinstance(row.get("meta"), dict):
+            row["meta"] = json.dumps(row["meta"])
+        cols = ", ".join(row)
+        await self.conn.execute(f"INSERT INTO goals ({cols}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+        await self.conn.commit()
+        return await self.get_goal(gid)  # type: ignore[return-value]
+
+    async def update_goal(self, goal_id: str, **fields: Any) -> Optional[dict]:
+        if fields:
+            await self._update("goals", goal_id, fields)
+        return await self.get_goal(goal_id)
+
+    async def get_goal(self, goal_id: str) -> Optional[dict]:
+        return await self._one("SELECT * FROM goals WHERE id=?", (goal_id,))
+
+    async def list_goals(self, limit: int = 100) -> list[dict]:
+        return await self._all("SELECT * FROM goals ORDER BY (status='active') DESC, updated_at DESC LIMIT ?", (limit,))
+
+    async def due_goals(self, now: float) -> list[dict]:
+        return await self._all("SELECT * FROM goals WHERE status='active' AND next_run_at<=?", (now,))
+
+    async def delete_goal(self, goal_id: str) -> None:
+        await self.conn.execute("DELETE FROM goals WHERE id=?", (goal_id,))
+        await self.conn.commit()
 
     # ---- events ---------------------------------------------------------
     async def log_event(self, task_id: str, kind: str, payload: dict[str, Any] | None = None) -> None:
@@ -121,19 +271,83 @@ class Database:
         await self.conn.commit()
 
     async def events_for(self, task_id: str, limit: int = 100) -> list[dict]:
+        rows = await (await self.conn.execute(
+            "SELECT kind, payload, created_at FROM events WHERE task_id=? ORDER BY id DESC LIMIT ?", (task_id, limit)
+        )).fetchall()
+        return [{"kind": r["kind"], "payload": json.loads(r["payload"]), "at": r["created_at"]} for r in reversed(rows)]
+
+    # ---- memory ---------------------------------------------------------
+    async def remember(self, text: str, kind: str = "fact", source: str = "", goal_id: str = "", pinned: bool = False) -> int:
+        text = (text or "").strip()
+        if not text:
+            return 0
+        dup = await self._one("SELECT id FROM memories WHERE text=?", (text,))
+        if dup:
+            return int(dup["id"])
         cur = await self.conn.execute(
-            "SELECT kind, payload, created_at FROM events WHERE task_id=? ORDER BY id DESC LIMIT ?",
-            (task_id, limit),
+            "INSERT INTO memories (kind, text, source, goal_id, pinned, created_at) VALUES (?,?,?,?,?,?)",
+            (kind, text[:4000], source, goal_id, int(pinned), time.time()),
         )
-        out = []
-        for r in await cur.fetchall():
-            out.append(
-                {"kind": r["kind"], "payload": json.loads(r["payload"]), "at": r["created_at"]}
-            )
-        return list(reversed(out))
+        await self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    async def recall(self, query: str, limit: int = 5, goal_id: str = "") -> list[dict]:
+        q = fts_query(query)
+        if not q:
+            return []
+        # bm25 relevance, nudged towards this goal's own notes and recent items.
+        return await self._all(
+            "SELECT m.id, m.kind, m.text, m.source, m.goal_id, m.pinned, m.created_at FROM memories_fts f"
+            " JOIN memories m ON m.id=f.rowid WHERE memories_fts MATCH ?"
+            " ORDER BY bm25(memories_fts) - (m.goal_id=? AND m.goal_id!='') * 2 - m.pinned * 3 LIMIT ?",
+            (q, goal_id, limit),
+        )
+
+    async def pinned_memories(self, limit: int = 12) -> list[dict]:
+        return await self._all("SELECT * FROM memories WHERE pinned=1 ORDER BY id DESC LIMIT ?", (limit,))
+
+    async def list_memories(self, query: str = "", limit: int = 200, kind: str = "") -> list[dict]:
+        if query.strip():
+            return [m for m in await self.recall(query, limit * 3) if not kind or m["kind"] == kind][:limit]
+        if kind:
+            return await self._all("SELECT * FROM memories WHERE kind=? ORDER BY pinned DESC, id DESC LIMIT ?", (kind, limit))
+        return await self._all("SELECT * FROM memories ORDER BY pinned DESC, id DESC LIMIT ?", (limit,))
+
+    async def memory_kinds(self) -> dict:
+        return {r["kind"]: r["n"] for r in await self._all("SELECT kind, COUNT(*) AS n FROM memories GROUP BY kind")}
+
+    async def prune_memories(self, kind: str, older_than_days: float) -> int:
+        """Delete unpinned memories of a kind older than N days; returns how many."""
+        cur = await self.conn.execute("DELETE FROM memories WHERE pinned=0 AND kind=? AND created_at<?",
+                                      (kind, time.time() - older_than_days * 86400))
+        await self.conn.commit()
+        return cur.rowcount
+
+    async def update_memory(self, mem_id: int, **fields: Any) -> None:
+        fields = {k: v for k, v in fields.items() if k in ("text", "kind", "pinned")}
+        if not fields:
+            return
+        cols = ", ".join(f"{k}=?" for k in fields)
+        await self.conn.execute(f"UPDATE memories SET {cols} WHERE id=?", (*fields.values(), mem_id))
+        await self.conn.commit()
+
+    async def forget(self, mem_id: int) -> None:
+        await self.conn.execute("DELETE FROM memories WHERE id=?", (mem_id,))
+        await self.conn.commit()
+
+
+TASK_COLS = (
+    "id", "goal_id", "title", "goal", "kind", "tier", "worker_type", "provider", "model", "status", "summary",
+    "result", "question", "answer", "session_id", "cwd", "cost_usd", "billing", "tokens_in", "tokens_out", "meta",
+    "created_at", "updated_at", "started_at", "finished_at",
+)
 
 
 def _row(row: aiosqlite.Row) -> dict:
     d = dict(row)
-    d["meta"] = json.loads(d.get("meta") or "{}")
+    if "meta" in d:
+        try:
+            d["meta"] = json.loads(d.get("meta") or "{}")
+        except Exception:
+            d["meta"] = {}
     return d

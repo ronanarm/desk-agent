@@ -62,8 +62,9 @@
     <a href="#calendar"><span class="dot" data-k="calendar"></span>Calendar</a>
     <a href="#ssh"><span class="dot" data-k="ssh"></span>SSH</a>
     <a href="#search"><span class="dot" data-k="search"></span>Search</a>
-    <a href="#notify"><span class="dot" data-k="notify"></span>Notifications</a>
     <a href="#voice"><span class="dot" data-k="voice"></span>Voice</a>
+    <a href="#remote"><span class="dot" data-k="remote"></span>Remote access</a>
+    <a href="#notify"><span class="dot" data-k="notify"></span>Notifications</a>
     <a href="#finish"><span class="dot" data-k="finish"></span>Finish</a>
   </nav>
 
@@ -141,6 +142,35 @@
       <div class="hint" id="seHint"></div>
     </section>
 
+    <section id="voice">
+      <h2>Voice</h2>
+      <p class="sub">What Jarvis sounds like. Kokoro runs locally with no setup; the others are optional. Pick one and press Save &amp; hear it.</p>
+      <label>Provider</label><select id="vProv"></select>
+      <div class="hint" id="vHint"></div>
+      <div id="vFields">
+        <div class="grid2">
+          <div><label>Server URL</label><input id="vUrl" placeholder="http://127.0.0.1:8000/v1" /></div>
+          <div><label>Model</label><input id="vModel" /></div>
+          <div><label>Voice</label><input id="vVoice" /></div>
+          <div><label>API key (if needed)</label><input id="vKey" type="password" /></div>
+        </div>
+      </div>
+      <div class="row"><button class="btn primary" id="vSave">Save &amp; hear it</button></div>
+    </section>
+
+    <section id="remote">
+      <h2>Remote access</h2>
+      <p class="sub">Reach the desk from your phone or another machine through your own domain (Caddy, Tailscale serve, Cloudflare tunnel…). Setting a URL turns on the access token. HTTPS also lets the browser use the microphone away from this machine.</p>
+      <label>Public URL</label><input id="rUrl" placeholder="https://desk.example.com" />
+      <div class="row"><button class="btn primary" id="rSave">Save</button><button class="btn" id="rCopyTok">Copy access token</button></div>
+      <div class="hint" id="rHint"></div>
+      <div id="rBox" style="display:none">
+        <label>Caddyfile — on the machine running this app</label><textarea id="rHost" readonly rows="9"></textarea>
+        <div class="row"><button class="btn" id="rCopy">Copy</button></div>
+        <p class="hint">Docker: put <code>DESK_DOMAIN=your.domain</code> in <code>.env</code> and run <code>docker compose --profile edge up -d</code> (the bundled Caddyfile reads it). Point the domain's DNS at this machine, open the URL and paste the token once.</p>
+      </div>
+    </section>
+
     <section id="notify">
       <h2>Notifications</h2>
       <p class="sub">Browser pop-ups when a task needs attention, plus optional ntfy push to your phone.</p>
@@ -153,18 +183,6 @@
         <button class="btn" id="nTest">Send test</button>
         <button class="btn" id="nEnable">Enable browser pop-ups</button>
       </div>
-    </section>
-
-    <section id="voice">
-      <h2>Voice</h2>
-      <p class="sub">Cloned voice (Pocket TTS, CPU) or a stock Kokoro voice.</p>
-      <div class="grid2">
-        <div><label>Mode</label><select id="vMode"><option value="clone">Cloned (Pocket TTS)</option><option value="kokoro">Kokoro (stock)</option></select></div>
-        <div><label>Clone service URL</label><input id="vClone" placeholder="http://127.0.0.1:8882" /></div>
-      </div>
-      <label>Kokoro voice</label>
-      <select id="vKokoro"><option>bm_george</option><option>bm_daniel</option><option>bm_fable</option><option>bm_lewis</option><option>af_heart</option></select>
-      <div class="row"><button class="btn primary" id="vSave">Save</button></div>
     </section>
 
     <section id="finish">
@@ -187,9 +205,39 @@ document.documentElement.dataset.theme=THEMES[ti%2];
 $("theme").onclick=()=>{ ti++; localStorage.setItem("desk-theme-i",ti); document.documentElement.dataset.theme=THEMES[ti%2]; };
 function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"),2400); }
 const esc=s=>(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const api=async(path,opts={})=>{ const r=await fetch("/api/setup"+path,{headers:{"Content-Type":"application/json"},...opts}); return r.json(); };
+const api=async(path,opts={})=>{ const t=localStorage.getItem("desk_token"); const r=await fetch("/api/setup"+path,{headers:{"Content-Type":"application/json",...(t?{Authorization:"Bearer "+t}:{})},...opts});
+  if(r.status===401){ location.href="/"; return {}; } return r.json(); };
 
-let cfg={};
+let remote={};
+async function loadRemote(){ remote=await api("/remote"); $("rUrl").value=remote.public_url||""; $("rBox").style.display=remote.host?"":"none"; $("rHost").value=remote.caddy_host||"";
+  $("rHint").textContent=remote.required?(remote.public_url&&!remote.public_url.startsWith("https://")?"Use https:// or the microphone will be blocked. ":"")+"Access token is required and stored in data/token.":"Local only — no token needed.";
+  mark("remote", remote.public_url?true:undefined); }
+$("rSave").onclick=async()=>{ const r=await api("/remote",{method:"POST",body:JSON.stringify({public_url:$("rUrl").value})}); if(r.token) localStorage.setItem("desk_token",r.token); toast(r.detail||"Saved"); loadRemote(); };
+$("rCopyTok").onclick=()=>{ if(!remote.token) return toast("No token yet — save a public URL first"); navigator.clipboard.writeText(remote.token); toast("Token copied"); };
+$("rCopy").onclick=()=>{ navigator.clipboard.writeText(remote.caddy_host); toast("Copied"); };
+let cfg={}, ttsOpts={presets:{},current:{}};
+const TTS_HINT={auto:"Kokoro locally, or the TTS_BASE_URL environment variable if set.",kokoro:"Local, fast, British butler voice by default. Needs the voice extra.",
+  clone:"Your cloned voice: run docker compose --profile voice up -d (Pocket TTS, reference clip in audio/voices/).",
+  edge:"Free neural voices from Microsoft Edge, no key. Needs internet and pip install edge-tts. Voice like en-GB-RyanNeural.",
+  openai:"OpenAI speech API. Voices: alloy, onyx, fable… Needs an API key.",
+  custom:"Any OpenAI-compatible /audio/speech server: a self-hosted Qwen3-TTS, Kokoro-FastAPI, openedai-speech…",browser:"Your browser's built-in voice. Lowest quality, zero install."};
+const vFill=()=>{ const p=$("vProv").value, d=ttsOpts.presets[p]||{}, c=ttsOpts.current.provider===p?ttsOpts.current:{};
+  $("vHint").textContent=TTS_HINT[p]||""; $("vFields").style.display=["auto","kokoro","browser"].includes(p)?"none":"";
+  $("vUrl").value=c.base_url||d.base_url||""; $("vModel").value=c.model||d.model||""; $("vVoice").value=c.voice||d.voice||"";
+  $("vUrl").parentElement.style.display=p==="edge"?"none":""; $("vModel").parentElement.style.display=p==="edge"?"none":""; $("vKey").parentElement.style.display=["openai","custom"].includes(p)?"":"none"; };
+async function loadTts(){ ttsOpts=await api("/tts"); const sel=$("vProv"); sel.innerHTML="";
+  for(const [k,v] of [["auto",{label:"Automatic"}],...Object.entries(ttsOpts.presets)]) sel.add(new Option(v.label,k));
+  sel.value=ttsOpts.current.provider||"auto"; vFill(); mark("voice", ttsOpts.current.provider&&ttsOpts.current.provider!=="auto"?true:undefined); }
+$("vProv").onchange=vFill;
+$("vSave").onclick=async()=>{ $("vSave").disabled=true; toast("Testing voice…");
+  const r=await api("/tts",{method:"POST",body:JSON.stringify({provider:$("vProv").value,base_url:$("vUrl").value,model:$("vModel").value,voice:$("vVoice").value,api_key:$("vKey").value})});
+  $("vSave").disabled=false; $("vKey").value="";
+  if(r.audio){ const b=Uint8Array.from(atob(r.audio),c=>c.charCodeAt(0)), pcm=new Int16Array(b.buffer), ctx=new AudioContext({sampleRate:24000}), buf=ctx.createBuffer(1,pcm.length,24000);
+    buf.copyToChannel(Float32Array.from(pcm,x=>x/32768),0); const src=ctx.createBufferSource(); src.buffer=buf; src.connect(ctx.destination); src.start(); }
+  else if(r.browser){ speechSynthesis.speak(new SpeechSynthesisUtterance("Systems online. This is how I sound.")); }
+  toast(r.ok?"Voice saved":"Voice: "+(r.error||"failed")); loadTts(); };
+
+
 function mark(k,ok){ const d=document.querySelector(`.dot[data-k="${k}"]`); if(d){ d.className="dot "+(ok===true?"ok":ok===false?"bad":""); } }
 
 async function load(){
@@ -198,8 +246,6 @@ async function load(){
   $("clMode").value = cfg.claude?.mode||"subscription";
   $("seUrl").value = cfg.search?.url||""; $("seHint").textContent = cfg.search?.enabled ? "enabled" : "not enabled yet";
   $("nUrl").value = cfg.notify?.ntfy_url||""; $("nTopic").value = cfg.notify?.ntfy_topic||"";
-  $("vMode").value = cfg.voice?.tts_mode||"clone"; $("vClone").value = cfg.voice?.clone_url||"";
-  if(cfg.voice?.kokoro_voice) $("vKokoro").value = cfg.voice.kokoro_voice;
   const st = cfg.claude_status||{};
   $("claudeState").innerHTML = st.logged_in
     ? `✅ logged in as <b>${esc(st.email||"?")}</b> (${esc(st.plan||"plan")}) · <span class="meta">${esc(st.path||"")}</span>`
@@ -236,14 +282,13 @@ $("seSave").onclick=async()=>{ const r=await api("/search",{method:"POST",body:J
 $("nSave").onclick=async()=>{ await api("/notify",{method:"POST",body:JSON.stringify({browser:true,ntfy_url:$("nUrl").value,ntfy_topic:$("nTopic").value})}); toast("Saved"); };
 $("nTest").onclick=async()=>{ await fetch("/api/notify/test"); toast("Test sent"); };
 $("nEnable").onclick=async()=>{ if(!("Notification" in window)) return toast("No notifications here"); const p=await Notification.requestPermission(); toast(p); };
-$("vSave").onclick=async()=>{ await api("/voice",{method:"POST",body:JSON.stringify({tts_mode:$("vMode").value,clone_url:$("vClone").value,kokoro_voice:$("vKokoro").value})}); toast("Saved"); };
 $("finishBtn").onclick=async()=>{ await api("/complete",{method:"POST"}); toast("Setup complete"); setTimeout(()=>location.href="/",700); };
 $("runChecks").onclick=async()=>{ const c=await api("/checks"); const box=$("checkList"); box.innerHTML="";
   const add=(k,v)=>{ const n=document.createElement("div"); n.className="item";
     n.innerHTML=`<div><div class="name">${esc(k)}</div><div class="meta">${esc(typeof v==="string"?v:JSON.stringify(v).slice(0,160))}</div></div>
       <span class="pill ${v.ok===true||v.logged_in?"ok":v.ok===false?"bad":""}">${v.ok===true||v.logged_in?"ok":v.ok===false?"fail":"?"}</span>`; box.append(n); };
   for(const [k,v] of Object.entries(c)){ if(Array.isArray(v)){ if(!v.length) add(k,"none configured"); v.forEach(x=>add(k+" · "+(x.label||x.id),x)); } else add(k,v); } };
-load();
+load(); loadTts(); loadRemote();
 </script>
 </body>
 </html>

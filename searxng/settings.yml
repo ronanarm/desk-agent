@@ -1,0 +1,9 @@
+# Minimal SearXNG config for the desk agent: JSON output on, no rate limiter (private use).
+use_default_settings: true
+server:
+  secret_key: "change-me-via-SEARXNG_SECRET"
+  limiter: false
+  image_proxy: false
+search:
+  safe_search: 0
+  formats: [html, json]

@@ -1,0 +1,147 @@
+"""Executor interface. A provider turns (prompt, model, tool mode) into a RunResult.
+
+Tool modes:
+  none      plain completion — planning, triage, quick answers
+  research  web search + fetch, read-only
+  agent     full tools in a working directory (code, files, shell)
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import signal
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, AsyncIterator, Awaitable, Callable, Optional
+
+ProgressCb = Callable[[str], Awaitable[None]]
+
+
+@dataclass
+class RunResult:
+    text: str = ""
+    session_id: str = ""
+    model: str = ""
+    cost_usd: float = 0.0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    error: str = ""
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class RunSpec:
+    prompt: str
+    model: str = ""
+    system: str = ""
+    tools: str = "none"
+    cwd: str = ""
+    resume: str = ""
+    timeout: float = 1800
+    max_turns: int = 60
+    json_schema: Optional[dict] = None
+    persist: bool = True  # keep the session so it can be resumed (follow-ups, answers)
+    cloud: str = ""  # Claude Code cloud session id to message instead of running locally
+
+
+class Provider:
+    name = "base"
+    label = "Base"
+    modes: tuple[str, ...] = ("none",)
+    # Whether `resume` continues a prior session (human-in-the-loop answers, follow-ups).
+    resumable = False
+
+    def available(self) -> tuple[bool, str]:
+        return False, "not implemented"
+
+    async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:
+        raise NotImplementedError
+
+    def info(self) -> dict:
+        ok, why = self.available()
+        return {"name": self.name, "label": self.label, "available": ok, "detail": why,
+                "modes": list(self.modes), "resumable": self.resumable}
+
+
+def find_binary(explicit: str, names: list[str], extra: list[str] = ()) -> str:
+    if explicit and Path(explicit).expanduser().exists():
+        return str(Path(explicit).expanduser())
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    for cand in extra:
+        p = Path(cand).expanduser()
+        if p.exists():
+            return str(p)
+    return ""
+
+
+async def stream_lines(cmd: list[str], cwd: str, timeout: float, env: Optional[dict] = None) -> AsyncIterator[str]:
+    """Run a CLI and yield stdout lines; stderr tail is raised on non-zero exit."""
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, cwd=cwd or None, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env={**os.environ, **(env or {})}, limit=16 * 1024 * 1024,
+        start_new_session=True,  # own process group, so kill reaches the CLI's shells and tests too
+    )
+    err_chunks: list[bytes] = []
+
+    async def drain_err() -> None:
+        assert proc.stderr
+        while chunk := await proc.stderr.read(8192):
+            err_chunks.append(chunk)
+            if len(err_chunks) > 64:
+                err_chunks.pop(0)
+
+    err_task = asyncio.create_task(drain_err())
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    try:
+        assert proc.stdout
+        while True:
+            left = deadline - loop.time()
+            if left <= 0:
+                raise asyncio.TimeoutError()
+            line = await asyncio.wait_for(proc.stdout.readline(), timeout=left)
+            if not line:
+                break
+            yield line.decode(errors="replace").rstrip("\n")
+        await asyncio.wait_for(proc.wait(), timeout=30)
+        try:
+            await asyncio.wait_for(asyncio.shield(err_task), timeout=5)
+        except asyncio.TimeoutError:
+            pass  # a grandchild still holds stderr open
+        if proc.returncode:
+            tail = b"".join(err_chunks).decode(errors="replace").strip()[-600:]
+            raise RuntimeError(f"exit {proc.returncode}: {tail or 'no stderr'}")
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # whole group, also after a normal exit (stray children)
+        except (ProcessLookupError, PermissionError):
+            pass
+        if proc.returncode is None:
+            await proc.wait()
+        err_task.cancel()
+
+
+def parse_json_line(line: str) -> Optional[dict]:
+    line = line.strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        obj = json.loads(line)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def short_tool(name: str, args: Any) -> str:
+    """One-line progress text for a tool call — never the full payload."""
+    if isinstance(args, dict):
+        for key in ("command", "url", "query", "file_path", "path", "pattern", "description"):
+            if args.get(key):
+                return f"{name}: {str(args[key])[:120]}"
+    return name

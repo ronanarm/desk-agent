@@ -1,63 +1,100 @@
-"""Async task runner.
-
-Owns worker lifecycles, the human-in-the-loop pause gate (asyncio.Event) and the
-attention callback that makes the desk speak. Workers only ever hand back a short
-summary string, never a transcript.
+"""Task runner: routes each task to an executor, runs it under a concurrency cap, handles
+human-in-the-loop questions, and stores a short summary (for planners/voice) apart from the
+full report (for the operator). Workers never see each other's transcripts.
 """
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import re
+import subprocess
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import config
-from .db import Database
+from . import config, providers, settings_store
+from .db import TERMINAL, Database
 from .events import EventHub
+from .providers.base import RunResult
 
 AttentionCb = Callable[[str, dict], Awaitable[None]]
+DoneCb = Callable[[dict], Awaitable[None]]
 
-WEB_HINTS = (
-    "browser", "website", "web ", "login", "log in", "sign in", "portal", "dashboard",
-    "order", "book ", "check the site", "download", "upload", "form", "invoice online",
+CONTRACT = (
+    "\n\nWhen finished, end with a line starting 'SUMMARY:' and at most 60 words for the operator."
+    "\nIf you genuinely cannot continue without the operator, reply with only 'QUESTION: <one question>'."
 )
-CODE_HINTS = (
-    "code", "repo", "repository", "implement", "refactor", "bug", "fix", "test",
-    "script", "function", "commit", "deploy", "compile", "python", "javascript",
-)
+SYSTEMS = {
+    "ask": "You are a precise, knowledgeable assistant. Answer directly and concisely in markdown.",
+    "research": (
+        "You are a research analyst. Search the web, read primary sources, cross-check claims and write a"
+        " tight report: key findings first, then detail, with inline source links. Prefer recent,"
+        " authoritative sources and say what you could not verify."
+    ),
+    "code": (
+        "You are a coding agent working for the operator's desk agent. Stay inside the working directory,"
+        " make the change, run the cheapest check that proves it works, and do not ask for confirmation"
+        " on ordinary edits or test runs. Never run destructive or outward-facing commands (deleting data,"
+        " force-pushing, deploying, sending messages) unless the objective explicitly says so."
+    ),
+}
+
+WEB_HINTS = ("log in", "login", "sign in", "fill out", "fill in", "submit the form", "book a", "order ", "checkout",
+             "click", "on the website", "in the browser", "open the site", "download from", "portal")
+CODE_HINTS = ("code", "repo", "refactor", "bug", "implement", "unit test", "function", "script", "commit",
+              "compile", "python", "typescript", "javascript", "rust", "golang", "pull request", "build a", "fix the")
+RESEARCH_HINTS = ("research", "find out", "look up", "latest", "news", "compare", "price", "current", "today",
+                  "sources", "investigate", "market", "review of", "best ", "who is", "what happened", "search")
+DEEP_HINTS = ("thorough", "in depth", "in-depth", "deep dive", "architecture", "comprehensive", "complex", "design a")
 
 
-def choose_worker(goal: str, worker_type: str = "auto") -> str:
-    if worker_type in ("code", "web"):
-        return worker_type
-    g = goal.lower()
-    web = sum(1 for h in WEB_HINTS if h in g)
-    code = sum(1 for h in CODE_HINTS if h in g)
-    return "web" if web > code else "code"
+def classify(text: str) -> str:
+    t = f" {text.lower()} "
+    scores = {
+        "web": sum(h in t for h in WEB_HINTS) * 1.2,
+        "code": sum(h in t for h in CODE_HINTS),
+        "research": sum(h in t for h in RESEARCH_HINTS),
+    }
+    kind, score = max(scores.items(), key=lambda kv: kv[1])
+    return kind if score > 0 else "ask"
+
+
+def pick_tier(text: str, kind: str) -> str:
+    t = text.lower()
+    if any(h in t for h in DEEP_HINTS):
+        return "deep"
+    if kind == "ask" and len(t) < 240:
+        return "fast"
+    return "standard"
+
+
+def split_summary(text: str) -> tuple[str, str]:
+    text = (text or "").strip()
+    m = re.search(r"(?:^|\n)\**SUMMARY:?\**:?\s*(.+)$", text, re.S | re.I)
+    if m:
+        summary = " ".join(m.group(1).split())[:600]
+        body = text[: m.start()].strip() or summary
+        return summary, body
+    first = re.sub(r"[#*_`>]", "", text).strip().split("\n\n")[0]
+    return " ".join(first.split())[:400], text
+
+
+def extract_question(text: str) -> str:
+    m = re.match(r"\s*\**QUESTION:?\**:?\s*(.+)", text or "", re.S | re.I)
+    return " ".join(m.group(1).split())[:500] if m else ""
 
 
 @dataclass
-class TaskRuntime:
+class Runtime:
     id: str
-    goal: str
-    worker_type: str
-    cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
-    reply_event: Optional[asyncio.Event] = None
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    reply: Optional[asyncio.Event] = None
     reply_value: str = ""
-    question: str = ""
-    question_kind: str = "question"
     handle: Optional[asyncio.Task] = None
     progress: str = ""
-    started_at: float = 0.0
-
-    def waiter(self) -> asyncio.Event:
-        if self.reply_event is None:
-            self.reply_event = asyncio.Event()
-        self.reply_event.clear()
-        return self.reply_event
+    last_progress_at: float = 0.0
 
 
 class TaskOrchestrator:
@@ -65,127 +102,283 @@ class TaskOrchestrator:
         self.db = db
         self.hub = hub
         self.on_attention = on_attention
-        self._runtimes: dict[str, TaskRuntime] = {}
-        self._lock = asyncio.Lock()
+        self.on_done: list[DoneCb] = []
+        self._rt: dict[str, Runtime] = {}
+        self.sem = asyncio.Semaphore(config.MAX_PARALLEL)
+        self.stopping = False
 
     # ---- lifecycle ------------------------------------------------------
     async def start(self) -> None:
         for row in await self.db.unfinished():
-            # Anything left mid-flight by a crash/restart is marked failed; no silent resume.
-            await self.db.update_task(
-                row["id"], status="failed", summary="interrupted by agent restart"
-            )
+            if row["status"] == "queued":
+                self._spawn(row["id"])
+            else:
+                await self.db.update_task(row["id"], status="failed", summary="interrupted by restart", finished_at=time.time())
         logger.info("orchestrator ready")
 
     async def shutdown(self) -> None:
-        for rt in list(self._runtimes.values()):
-            if rt.handle and not rt.handle.done():
-                rt.handle.cancel()
+        # Leave statuses alone: start() re-queues queued tasks and marks running ones interrupted.
+        self.stopping = True
+        handles = [rt.handle for rt in self._rt.values() if rt.handle and not rt.handle.done()]
+        for h in handles:
+            h.cancel()
+        await asyncio.gather(*handles, return_exceptions=True)
 
     # ---- public API -----------------------------------------------------
-    async def dispatch(self, goal: str, worker_type: str = "auto") -> dict:
-        goal = (goal or "").strip()
-        if not goal:
+    async def submit(self, prompt: str, kind: str = "auto", tier: str = "auto", provider: str = "",
+                     title: str = "", goal_id: str = "", cwd: str = "", resume: str = "",
+                     meta: Optional[dict] = None) -> dict:
+        prompt = (prompt or "").strip()
+        if not prompt:
             raise ValueError("empty objective")
-        wtype = choose_worker(goal, worker_type)
-        task = await self.db.create_task(goal, wtype, meta={"selected_by": worker_type})
-        rt = TaskRuntime(id=task["id"], goal=goal, worker_type=wtype)
-        async with self._lock:
-            self._runtimes[task["id"]] = rt
-        rt.handle = asyncio.create_task(self._run(rt), name=f"task-{task['id']}")
+        if kind in ("auto", "", None):
+            kind = classify(prompt)
+        if kind not in ("ask", "research", "code", "web"):
+            raise ValueError(f"unknown kind {kind}")
+        if tier in ("auto", "", None):
+            tier = pick_tier(prompt, kind)
+        if cwd:
+            cwd = str(Path(cwd).expanduser())
+            if not Path(cwd).is_dir():
+                raise ValueError(f"working directory does not exist: {cwd}")
+        task = await self.db.create_task(
+            prompt, kind, tier=tier, provider=provider, title=(title or _title(prompt))[:120], goal_id=goal_id,
+            cwd=cwd, session_id=resume, meta={**(meta or {}), "requested_provider": provider},
+        )
+        await self.db.log_event(task["id"], "queued", {"kind": kind, "tier": tier})
+        self._spawn(task["id"])
         await self._publish(task["id"])
-        await self.db.log_event(task["id"], "queued", {"worker": wtype})
-        logger.info(f"dispatched {task['id']} [{wtype}] {goal[:80]}")
-        return await self.db.get_task(task["id"])  # type: ignore[return-value]
+        logger.info(f"queued {task['id']} [{kind}/{tier}] {prompt[:80]}")
+        return task
+
+    # Back-compat with the voice router.
+    async def dispatch(self, goal: str, worker_type: str = "auto") -> dict:
+        return await self.submit(goal, kind=worker_type if worker_type in ("code", "web") else "auto")
 
     async def answer(self, task_id: str, reply: str) -> dict:
-        rt = self._runtimes.get(task_id)
-        if not rt or rt.reply_event is None:
+        rt = self._rt.get(task_id)
+        if not rt or rt.reply is None:
             raise KeyError("task is not waiting for a human")
         rt.reply_value = reply
-        rt.reply_event.set()
+        rt.reply.set()
         await self.db.log_event(task_id, "human_reply", {"reply": reply[:500]})
-        await self.db.update_task(task_id, answer=reply, question="")
-        return await self.db.get_task(task_id)  # type: ignore[return-value]
+        return await self.db.update_task(task_id, answer=reply, question="")  # type: ignore[return-value]
 
     async def cancel(self, task_id: str) -> dict:
-        rt = self._runtimes.get(task_id)
+        rt = self._rt.get(task_id)
         if rt:
-            rt.cancel_event.set()
-            if rt.reply_event:
-                rt.reply_event.set()
+            rt.cancel.set()
+            if rt.reply:
+                rt.reply.set()
             if rt.handle and not rt.handle.done():
                 rt.handle.cancel()
-        await self.db.update_task(task_id, status="cancelled", summary="cancelled by human")
+        task = await self.db.get_task(task_id)
+        if task and task["status"] not in TERMINAL:
+            await self.db.update_task(task_id, status="cancelled", summary="cancelled", finished_at=time.time())
+            await self.db.log_event(task_id, "cancelled", {})
+            await self._notify_done(await self.db.get_task(task_id))
         await self._publish(task_id)
-        await self.db.log_event(task_id, "cancelled", {})
         return await self.db.get_task(task_id)  # type: ignore[return-value]
+
+    async def retry(self, task_id: str) -> dict:
+        t = await self.db.get_task(task_id)
+        if not t:
+            raise KeyError("no such task")
+        return await self.submit(t["goal"], t["kind"], t["tier"], (t["meta"] or {}).get("requested_provider", ""),
+                                 t["title"], t["goal_id"], t["cwd"])
+
+    async def followup(self, task_id: str, message: str) -> dict:
+        """Continue a finished task in the same executor session (cheap: no re-reading)."""
+        t = await self.db.get_task(task_id)
+        if not t:
+            raise KeyError("no such task")
+        return await self.submit(message, t["kind"], t["tier"], t["provider"] or (t["meta"] or {}).get("ran_on", ""),
+                                 f"↳ {message}", t["goal_id"], t["cwd"], resume=t["session_id"],
+                                 meta={"parent": task_id})
 
     async def get(self, task_id: str) -> Optional[dict]:
         return await self.db.get_task(task_id)
 
     async def list(self, limit: int = 50) -> list[dict]:
-        return await self.db.list_tasks(limit)
+        return await self.db.list_tasks(limit, light=True)
 
-    # ---- worker plumbing ------------------------------------------------
-    async def _run(self, rt: TaskRuntime) -> None:
-        from .workers import code_worker, web_worker
+    # ---- execution ------------------------------------------------------
+    def _spawn(self, task_id: str) -> None:
+        rt = self._rt.setdefault(task_id, Runtime(task_id))
+        rt.handle = asyncio.create_task(self._run(rt), name=f"task-{task_id}")
 
-        rt.started_at = time.time()
-        await self.db.update_task(rt.id, status="running", summary="working")
+    async def _run(self, rt: Runtime) -> None:
+        task = await self.db.get_task(rt.id)
+        if not task:
+            return
+        try:
+            # Timeouts apply per executor run (inside the providers), not to time spent waiting on you.
+            await self._execute(rt, task)
+        except asyncio.CancelledError:
+            if not self.stopping:
+                await self._finish(rt.id, "cancelled", "cancelled")
+        except asyncio.TimeoutError:
+            await self._finish(rt.id, "failed", f"executor timed out after {config.TASK_TIMEOUT_SECS // 60} min")
+        except providers.NoProvider as exc:
+            await self._finish(rt.id, "failed", str(exc))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception(f"task {rt.id} failed")
+            await self._finish(rt.id, "failed", f"{type(exc).__name__}: {exc}"[:600])
+        finally:
+            self._rt.pop(rt.id, None)
+
+    async def _execute(self, rt: Runtime, task: dict) -> None:
+        kind, tier = task["kind"], task["tier"]
+        await self.refresh_caps()
+        try:
+            provider, model = providers.route(kind, tier, task["provider"])
+        except providers.NoProvider as exc:
+            if providers._capped:
+                raise RuntimeError(f"daily budget reached for {' and '.join(sorted(providers._capped))} executors — raise it in Settings") from exc
+            raise
+        cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" else "")
+        await self.db.update_task(rt.id, status="running", started_at=time.time(), model=model, cwd=cwd,
+                                  provider=provider.name, meta={**task["meta"], "ran_on": provider.name})
+        await self.db.log_event(rt.id, "started", {"provider": provider.name, "model": model})
         await self._publish(rt.id)
 
-        module = code_worker if rt.worker_type == "code" else web_worker
-        ctx = WorkerContext(self, rt)
-        try:
-            result = await asyncio.wait_for(module.run(ctx), timeout=config.CODE_TIMEOUT_SECS)
-            summary = str(result.get("summary", "done")).strip()[:1200]
-            meta = dict(result.get("meta") or {})
-            await self.db.update_task(
-                rt.id, status="completed", summary=summary, question="", meta={**meta, "duration_s": round(time.time() - rt.started_at, 1)}
-            )
-            await self.db.log_event(rt.id, "completed", {"summary": summary[:400]})
-            await self._publish(rt.id)
-            spoken = summary.split("\n")[0].split("FILES:")[0].strip()[:140]
-            await self._attention(f"Task finished. {spoken}", await self.db.get_task(rt.id))
-        except asyncio.CancelledError:
-            await self.db.update_task(rt.id, status="cancelled", summary="cancelled")
-            await self._publish(rt.id)
-            raise
-        except asyncio.TimeoutError:
-            await self.db.update_task(rt.id, status="failed", summary="timed out")
-            await self.db.log_event(rt.id, "timeout", {})
-            await self._publish(rt.id)
-            await self._attention("A task timed out.", await self.db.get_task(rt.id))
-        except Exception as exc:  # noqa: BLE001 - surface one line, keep the stack in the log
-            logger.exception(f"task {rt.id} failed")
-            await self.db.update_task(rt.id, status="failed", summary=f"{type(exc).__name__}: {exc}"[:600])
-            await self.db.log_event(rt.id, "failed", {"error": str(exc)[:400]})
-            await self._publish(rt.id)
-            await self._attention("A task failed.", await self.db.get_task(rt.id))
-        finally:
-            rt.reply_event = None
+        if kind == "web":
+            from .workers import web_worker
+
+            out = await web_worker.run(WorkerContext(self, rt, task))  # takes a slot per step, not while waiting
+            await self._complete(rt.id, task, out["summary"], out.get("report", out["summary"]), provider.name,
+                                 out.get("model", model), cost=out.get("cost_usd", 0.0), meta=out.get("meta"))
+            return
+
+        prompt = await self._prompt(task)
+        spec = providers.RunSpec(prompt=prompt, model=model, system=SYSTEMS.get(kind, ""),
+                                 tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR),
+                                 resume=task["session_id"], timeout=config.TASK_TIMEOUT_SECS,
+                                 max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""))
+        if spec.resume and task["provider"] and provider.name != task["provider"]:
+            spec.resume = ""  # session belongs to another executor that is unavailable now; start fresh
+        if spec.resume or spec.cloud:
+            spec.resume = "" if spec.cloud else spec.resume
+            spec.prompt = task["goal"] + ("" if spec.cloud else CONTRACT)
+        totals = {"cost": 0.0, "tin": 0, "tout": 0}
+        ctx = WorkerContext(self, rt, task)
+        attempt = limited = 0
+        while attempt < 4:
+            async with self.sem:
+                if rt.cancel.is_set():
+                    raise asyncio.CancelledError()
+                try:
+                    res = await provider.run(spec, ctx.progress)
+                except RuntimeError as exc:
+                    res = RunResult(error=str(exc))
+            if res.error and providers.LIMIT_RE.search(res.error) and limited < 3:
+                # plan or API limit: park this executor and carry on with the next one
+                limited += 1
+                providers.cool_down(provider.name, res.error)
+                await self.db.log_event(rt.id, "rate_limited", {"provider": provider.name, "error": res.error[:200]})
+                provider, spec.model = providers.route(kind, tier)
+                spec.resume, spec.prompt = "", prompt
+                await self.db.update_task(rt.id, provider=provider.name, model=spec.model)
+                continue
+            attempt += 1
+            totals["cost"] += res.cost_usd
+            totals["tin"] += res.tokens_in
+            totals["tout"] += res.tokens_out
+            if res.error and not res.text:
+                raise RuntimeError(res.error)
+            question = extract_question(res.text)
+            if not question:
+                break
+            if attempt >= 4:
+                raise RuntimeError(f"executor kept asking questions; last: {question[:200]}")
+            reply = await ctx.ask_human(question)
+            if provider.resumable and res.session_id:
+                spec.resume, spec.prompt = res.session_id, f"Operator replied: {reply}\nContinue the task.{CONTRACT}"
+            else:
+                spec.prompt = f"{prompt}\n\nYou asked: {question}\nOperator replied: {reply}"
+        summary, report = split_summary(res.text)
+        await self._complete(rt.id, task, summary, report, provider.name, res.model or model, res.session_id,
+                             totals["cost"], totals["tin"], totals["tout"], meta={"turns": res.meta.get("turns")})
+
+    async def refresh_caps(self) -> None:
+        b, spent = settings_store.get().get("budget", {}), await self.db.spent_today()
+        before = providers._capped
+        providers.set_capped(frozenset(c for c, cap in (("api", b.get("daily_usd")), ("subscription", b.get("sub_daily_usd")))
+                                       if cap and spent[c] >= float(cap)))
+        if providers._capped - before:
+            names = " and ".join(sorted(providers._capped - before))
+            await self._attention(f"Daily spend cap reached for {names} executors. New work on them is paused.", None)
+
+    async def _prompt(self, task: dict) -> str:
+        """The task plus only the memory it needs: pinned profile facts + a few relevant recalls."""
+        parts = [task["goal"]]
+        mem = await recall_block(self.db, task["goal"], task["goal_id"])
+        if mem:
+            parts.append(f"\nCONTEXT FROM MEMORY (may help, verify if critical):\n{mem}")
+        if task["cwd"]:
+            parts.append(f"\nWorking directory: {task['cwd']}")
+        return "\n".join(parts) + CONTRACT
+
+    async def _complete(self, task_id: str, task: dict, summary: str, report: str, provider: str, model: str,
+                        session_id: str = "", cost: float = 0.0, tin: int = 0, tout: int = 0,
+                        meta: Optional[dict] = None) -> None:
+        fresh = await self.db.get_task(task_id) or task
+        await self.db.update_task(
+            task_id, status="completed", summary=summary or "done", result=(report or "")[:200_000], question="",
+            provider=provider, model=model, session_id=session_id or fresh["session_id"], cost_usd=round(cost, 5),
+            billing=providers.billing(provider),
+            tokens_in=tin, tokens_out=tout, finished_at=time.time(),
+            meta={**fresh["meta"], **(meta or {}), "duration_s": round(time.time() - (fresh["started_at"] or time.time()), 1)},
+        )
+        await self.db.log_event(task_id, "completed", {"summary": summary[:400]})
+        if summary and task["kind"] in ("research", "code", "web"):
+            await self.db.remember(f"{task['title']}: {summary}", kind="outcome", source=f"task:{task_id}", goal_id=task["goal_id"])
+        await self._publish(task_id)
+        await self.refresh_caps()
+        done = await self.db.get_task(task_id)
+        if not task["goal_id"]:
+            await self._attention(f"Task finished: {summary[:140]}", done)
+        await self._notify_done(done)
+
+    async def _finish(self, task_id: str, status: str, summary: str) -> None:
+        t = await self.db.get_task(task_id)
+        if not t or t["status"] in TERMINAL:
+            return
+        await self.db.update_task(task_id, status=status, summary=summary, finished_at=time.time())
+        await self.db.log_event(task_id, status, {"summary": summary[:400]})
+        await self._publish(task_id)
+        t = await self.db.get_task(task_id)
+        if status == "failed" and t and not t["goal_id"]:
+            await self._attention(f"A task failed: {summary[:120]}", t)
+        await self._notify_done(t)
+
+    async def _notify_done(self, task: Optional[dict]) -> None:
+        for cb in self.on_done:
+            try:
+                await cb(task or {})
+            except Exception:  # noqa: BLE001
+                logger.exception("on_done callback failed")
 
     async def _publish(self, task_id: str) -> None:
         task = await self.db.get_task(task_id)
         if task:
-            await self.hub.broadcast({"type": "task", "task": _public(task)})
+            await self.hub.broadcast({"type": "task", "task": public(task)})
 
     async def _attention(self, spoken: str, task: Optional[dict]) -> None:
-        if not self.on_attention:
-            return
-        try:
-            await self.on_attention(spoken, task or {})
-        except Exception:  # noqa: BLE001
-            logger.exception("attention callback failed")
+        if self.on_attention:
+            try:
+                await self.on_attention(spoken, task or {})
+            except Exception:  # noqa: BLE001
+                logger.exception("attention callback failed")
 
 
 class WorkerContext:
     """What a worker is allowed to know and do."""
 
-    def __init__(self, orch: TaskOrchestrator, rt: TaskRuntime):
+    def __init__(self, orch: TaskOrchestrator, rt: Runtime, task: dict):
         self._orch = orch
         self.rt = rt
+        self.task = task
 
     @property
     def task_id(self) -> str:
@@ -193,66 +386,72 @@ class WorkerContext:
 
     @property
     def goal(self) -> str:
-        return self.rt.goal
+        return self.task["goal"]
+
+    @property
+    def slot(self) -> asyncio.Semaphore:
+        return self._orch.sem
 
     @property
     def cancelled(self) -> bool:
-        return self.rt.cancel_event.is_set()
+        return self.rt.cancel.is_set()
 
     async def progress(self, text: str) -> None:
-        text = text.strip()[:300]
-        if not text or text == self.rt.progress:
+        text = " ".join((text or "").split())[:200]
+        now = time.time()
+        if not text or text == self.rt.progress or now - self.rt.last_progress_at < 0.5:
             return
-        self.rt.progress = text
-        await self._orch.db.update_task(self.rt.id, summary=text)
-        await self._orch._publish(self.rt.id)
+        self.rt.progress, self.rt.last_progress_at = text, now
+        await self._orch.db.log_event(self.rt.id, "progress", {"text": text})
+        await self._orch.hub.broadcast({"type": "progress", "id": self.rt.id, "text": text})
 
     async def ask_human(self, question: str, kind: str = "question") -> str:
-        """Pause the worker until a human answers (voice, dashboard, or API)."""
-        question = question.strip()[:400]
-        self.rt.question = question
-        self.rt.question_kind = kind
-        waiter = self.rt.waiter()
-        await self._orch.db.update_task(
-            self.rt.id, status="waiting_for_human", question=question, meta={**{}, "question_kind": kind}
-        )
-        await self._orch.db.log_event(self.rt.id, "waiting_for_human", {"q": question, "kind": kind})
+        """Pause until a human answers (dashboard, voice, API). Does not hold an execution slot."""
+        db = self._orch.db
+        self.rt.reply = asyncio.Event()
+        task = await db.get_task(self.rt.id) or self.task
+        await db.update_task(self.rt.id, status="waiting_for_human", question=question[:500],
+                             meta={**task["meta"], "question_kind": kind})
+        await db.log_event(self.rt.id, "waiting_for_human", {"q": question[:500], "kind": kind})
         await self._orch._publish(self.rt.id)
-        if kind == "approval":
-            await self._orch._attention(
-                f"A task needs your approval. {question[:120]}",
-                await self._orch.db.get_task(self.rt.id),
-            )
-        else:
-            await self._orch._attention(
-                f"A task has a question for you. {question[:120]}",
-                await self._orch.db.get_task(self.rt.id),
-            )
-
-        done, _ = await asyncio.wait(
-            {asyncio.create_task(waiter.wait()), asyncio.create_task(self.rt.cancel_event.wait())},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if self.rt.cancel_event.is_set():
+        await self._orch._attention(f"A task needs you: {question[:140]}", await db.get_task(self.rt.id))
+        await self.rt.reply.wait()
+        if self.rt.cancel.is_set():
             raise asyncio.CancelledError()
-        reply = self.rt.reply_value
-        self.rt.reply_value = ""
-        await self._orch.db.update_task(self.rt.id, status="running", question="")
+        reply, self.rt.reply_value, self.rt.reply = self.rt.reply_value, "", None
+        await db.update_task(self.rt.id, status="running", question="")
         await self._orch._publish(self.rt.id)
         return reply
 
 
-def _public(task: dict) -> dict:
-    """Compact task shape for UI/voice. Never includes worker logs or page data."""
-    return {
-        "id": task["id"],
-        "goal": task["goal"],
-        "worker_type": task["worker_type"],
-        "status": task["status"],
-        "summary": task["summary"],
-        "question": task["question"],
-        "answer": task["answer"],
-        "created_at": task["created_at"],
-        "updated_at": task["updated_at"],
-        "meta": task.get("meta", {}),
-    }
+async def recall_block(db: Database, query: str, goal_id: str = "", limit: int = 5, max_chars: int = 1500) -> str:
+    pinned = await db.pinned_memories(8)
+    hits = await db.recall(query, limit, goal_id)
+    seen, lines = set(), []
+    for m in pinned + hits:
+        if m["id"] in seen:
+            continue
+        seen.add(m["id"])
+        lines.append(f"- {m['text'][:400]}")
+    about = (settings_store.get().get("operator") or {}).get("about", "").strip()
+    if about:
+        lines.insert(0, f"- About the operator: {about[:400]}")
+    return "\n".join(lines)[:max_chars]
+
+
+def _title(prompt: str) -> str:
+    line = prompt.strip().split("\n")[0]
+    return line if len(line) <= 80 else line[:77].rsplit(" ", 1)[0] + "…"
+
+
+def _workdir(task_id: str) -> Path:
+    d = Path(config.WORKDIR_ROOT) / task_id
+    d.mkdir(parents=True, exist_ok=True)
+    if not (d / ".git").exists():
+        subprocess.run(["git", "init", "-q"], cwd=d, check=False, timeout=30)
+    return d
+
+
+def public(task: dict) -> dict:
+    """Compact task shape for UI/voice/planners. The full report is fetched on demand."""
+    return {k: v for k, v in task.items() if k != "result"} | {"has_report": bool(task.get("result") or task.get("has_report"))}

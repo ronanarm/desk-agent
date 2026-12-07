@@ -42,6 +42,9 @@ class SecretBroker:
     # ---- backends -------------------------------------------------------
     @staticmethod
     def _probe_keyring() -> bool:
+        # Opt-in: on macOS an unsigned python touching the Keychain pops a prompt per item.
+        if os.environ.get("DESK_USE_KEYRING", "").lower() not in ("1", "true", "yes"):
+            return False
         try:
             import keyring
 
@@ -83,7 +86,6 @@ class SecretBroker:
         return self._cache
 
     def _save(self) -> None:
-        self._vault().encrypt  # touch
         blob = self._vault().encrypt(json.dumps(self._cache or {}).encode())
         tmp = self.vault_path.with_suffix(".tmp")
         tmp.write_bytes(blob)
@@ -103,12 +105,6 @@ class SecretBroker:
                 import keyring
 
                 keyring.set_password(config.KEYRING_SERVICE, f"{service}:{kind}", value)
-                if not self.vault_path.exists():
-                    # Keep the file vault as the durable copy for workers running
-                    # without a session keyring.
-                    self._cache = data
-                    self._save()
-                return
             except Exception:
                 pass
         self._save()

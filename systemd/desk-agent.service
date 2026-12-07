@@ -1,24 +1,14 @@
+# Installed by ./install.sh --service as a systemd *user* unit (@ROOT@ is replaced).
 [Unit]
-Description=Desk Agent (voice + orchestrator + workers)
+Description=Desk Agent
 After=network-online.target
-Wants=network-online.target
 
 [Service]
-Type=simple
-User=claude
-Group=claude
-WorkingDirectory=/srv/desk-agent
-EnvironmentFile=/srv/desk-agent/.env
-Environment=PATH=/home/claude/.local/bin:/usr/local/bin:/usr/bin:/bin
-Environment=HOME=/home/claude
-Environment=PYTHONUNBUFFERED=1
-ExecStart=/srv/desk-agent/.venv/bin/uvicorn server.main:app --host ${DESK_HOST} --port ${DESK_PORT}
+WorkingDirectory=@ROOT@
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@ROOT@/.venv/bin/python -m server serve
 Restart=always
 RestartSec=3
-TimeoutStopSec=20
-# Chromium + Playwright need a writable /dev/shm and a private tmp
-PrivateTmp=no
-NoNewPrivileges=no
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
