@@ -746,3 +746,39 @@ def test_parent_links_chat_turns(client, tmp_path):
     first = client.post("/api/command", json={"text": "what is 6+6", "mode": "ask", "cwd": str(tmp_path)}).json()["task"]
     nxt = client.post("/api/command", json={"text": "and doubled?", "mode": "ask", "parent": first["id"]}).json()["task"]
     assert nxt["meta"]["parent"] == first["id"] and nxt["cwd"] == str(tmp_path)
+
+
+def test_claude_full_harness_command(monkeypatch):
+    from server import settings_store
+    from server.providers import claude_cli
+    from server.providers.base import RunSpec
+
+    p = claude_cli.ClaudeCLI()
+    monkeypatch.setattr(p, "binary", lambda: "claude")
+    monkeypatch.setattr(claude_cli, "can_bypass", lambda: True)
+    monkeypatch.setitem(settings_store.get(), "claude", {"access": "full"})
+
+    task = p.command(RunSpec(prompt="do it", tools="none", task=True, system="sys", max_turns=200))
+    assert "--strict-mcp-config" not in task and "--setting-sources" not in task and "--tools" not in task
+    assert task[task.index("--permission-mode") + 1] == "bypassPermissions"
+    assert "Bash(sudo:*)" in task and "AskUserQuestion" in task and task[-2:] == ["--", "do it"]
+    assert task[task.index("--append-system-prompt") + 1] == "sys"
+
+    internal = p.command(RunSpec(prompt="plan", tools="none", system="sys"))  # planner/voice stay lean
+    assert "--strict-mcp-config" in internal and internal[internal.index("--tools") + 1] == ""
+
+    monkeypatch.setattr(claude_cli, "can_bypass", lambda: False)  # root outside a sandbox
+    root = p.command(RunSpec(prompt="do it", task=True, max_turns=0))
+    assert root[root.index("--permission-mode") + 1] == "acceptEdits" and "Bash" in root and "--max-turns" not in root
+
+    monkeypatch.setitem(settings_store.get(), "claude", {"access": "lean"})
+    lean = p.command(RunSpec(prompt="do it", tools="research", task=True))
+    assert "--strict-mcp-config" in lean and lean[lean.index("--tools") + 1] == ",".join(claude_cli.RESEARCH_TOOLS)
+
+
+def test_claude_access_setting(client):
+    assert client.get("/api/settings").json()["claude"]["access"] == "full"
+    assert client.put("/api/settings", json={"claude": {"access": "lean", "mode": "api"}}).json()["claude"]["access"] == "lean"
+    s = client.put("/api/settings", json={"claude": {"access": "bogus"}}).json()["claude"]
+    assert s["access"] == "lean" and s["mode"] == "subscription"  # login mode can't be changed from here
+    client.put("/api/settings", json={"claude": {"access": "full"}})

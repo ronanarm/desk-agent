@@ -1,11 +1,15 @@
 """Claude Code CLI (`claude -p`). Uses the operator's subscription login or ANTHROPIC_API_KEY.
 
-Plain completions replace Claude Code's system prompt and disable tools, so a planning call
-costs ~1k tokens instead of ~15k. Agent runs keep the default prompt (it is what makes
-Claude Code good at code) and deny destructive shell patterns outright.
+Internal calls (planning, routing, voice) replace Claude Code's system prompt and disable tools,
+so they cost ~1k tokens instead of ~15k. Operator tasks get the full harness by default: the
+same Claude Code you run yourself, with your MCP servers, skills, plugins, CLAUDE.md, hooks and
+every tool, minus prompts (nobody is there to answer them) and minus destructive shell patterns,
+which stay denied outright. Settings → Executors → Claude Code → Access "lean" restores the
+token-saving modes for tasks too.
 """
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from server import config, settings_store
@@ -19,6 +23,17 @@ DENY = [
 ]
 RESEARCH_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
 AGENT_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "TodoWrite", "WebSearch", "WebFetch", "Task"]
+# Headless: desk asks the operator itself (the QUESTION: contract), so the interactive question tool stays off.
+HEADLESS_DENY = ["AskUserQuestion"]
+
+
+def access() -> str:
+    return "lean" if (settings_store.get().get("claude") or {}).get("access") == "lean" else "full"
+
+
+def can_bypass() -> bool:
+    """Claude Code refuses to skip permission checks as root outside a sandbox."""
+    return os.name != "posix" or os.geteuid() != 0 or bool(os.environ.get("IS_SANDBOX"))
 
 
 class ClaudeCLI(Provider):
@@ -32,13 +47,21 @@ class ClaudeCLI(Provider):
 
     def available(self) -> tuple[bool, str]:
         b = self.binary()
-        return (True, b) if b else (False, "install Claude Code: npm i -g @anthropic-ai/claude-code")
+        if not b:
+            return False, "install Claude Code: npm i -g @anthropic-ai/claude-code"
+        if access() == "lean":
+            return True, f"{b} · lean access"
+        if not can_bypass():
+            return True, f"{b} · full access, but running as root: tools outside the core set need a normal user"
+        return True, f"{b} · full Claude Code access"
 
     def command(self, spec: RunSpec) -> list[str]:
         if spec.cloud:
             return [self.binary(), "-p", "--output-format", "stream-json", "--verbose", "--cloud", spec.cloud, "--", spec.prompt]
+        if spec.task and access() == "full":
+            return self._full(spec)
         cmd = [self.binary(), "-p", "--output-format", "stream-json", "--verbose",
-               "--max-turns", str(spec.max_turns), "--strict-mcp-config"]
+               "--max-turns", str(spec.max_turns or 200), "--strict-mcp-config"]
         if spec.model:
             cmd += ["--model", spec.model]
         if spec.tools == "none":
@@ -60,6 +83,25 @@ class ClaudeCLI(Provider):
         if spec.resume:
             cmd += ["--resume", spec.resume]
         # "--" so a prompt starting with "-" is never parsed as a flag.
+        return cmd + ["--", spec.prompt]
+
+    def _full(self, spec: RunSpec) -> list[str]:
+        """Everything `claude` has in a terminal: default system prompt, all setting sources (user
+        settings, CLAUDE.md, skills, plugins, hooks), your MCP servers and every tool, unattended."""
+        cmd = [self.binary(), "-p", "--output-format", "stream-json", "--verbose"]
+        if spec.max_turns:
+            cmd += ["--max-turns", str(spec.max_turns)]
+        if spec.model:
+            cmd += ["--model", spec.model]
+        if can_bypass():
+            cmd += ["--permission-mode", "bypassPermissions"]
+        else:  # root: Claude Code won't bypass, so pre-approve the core tools instead
+            cmd += ["--permission-mode", "acceptEdits", "--allowedTools", *AGENT_TOOLS, "NotebookEdit", "Skill", "BashOutput", "KillShell"]
+        cmd += ["--disallowedTools", *DENY, *HEADLESS_DENY]
+        if spec.system:
+            cmd += ["--append-system-prompt", spec.system]
+        if spec.resume:
+            cmd += ["--resume", spec.resume]
         return cmd + ["--", spec.prompt]
 
     async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:

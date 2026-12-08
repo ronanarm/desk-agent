@@ -38,7 +38,7 @@ REPORTS_DIR = DATA_DIR / "reports"
 # ---- execution ----------------------------------------------------------
 MAX_PARALLEL = int(_env("DESK_MAX_PARALLEL", "3"))
 TASK_TIMEOUT_SECS = int(_env("DESK_TASK_TIMEOUT_SECS", _env("CODE_TIMEOUT_SECS", "2700")))
-AGENT_MAX_TURNS = int(_env("DESK_AGENT_MAX_TURNS", _env("CODE_MAX_TURNS", "60")))
+AGENT_MAX_TURNS = int(_env("DESK_AGENT_MAX_TURNS", _env("CODE_MAX_TURNS", "200")))  # 0 = no limit (the task timeout still applies)
 SCHEDULER_TICK_SECS = float(_env("DESK_SCHEDULER_TICK_SECS", "20"))
 # A fake provider that echoes prompts; used by tests and `desk-agent demo`.
 ENABLE_MOCK = _flag("DESK_ENABLE_MOCK", "false")

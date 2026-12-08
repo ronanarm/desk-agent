@@ -644,6 +644,9 @@ async def get_settings() -> dict:
 @app.put("/api/settings")
 async def put_settings(body: dict) -> dict:
     allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update", "approvals")}
+    access = ((body or {}).get("claude") or {}).get("access") if isinstance((body or {}).get("claude"), dict) else None
+    if access in ("full", "lean"):  # only the access level; login mode and keys go through the setup wizard
+        allowed["claude"] = {"access": access}
     if "routing" in allowed and isinstance(allowed["routing"], dict):
         # lists replace rather than merge
         r = settings_store.get()["routing"]

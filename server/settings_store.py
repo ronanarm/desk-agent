@@ -45,7 +45,10 @@ DEFAULTS: dict[str, Any] = {
     "mail": [],
     "calendar": [],
     "ssh": [],
-    "claude": {"mode": "subscription", "has_api_key": False},
+    # access: "full" runs your tasks with everything Claude Code has (your MCP servers, skills, plugins,
+    # CLAUDE.md, hooks, every tool, no permission prompts except the destructive deny-list);
+    # "lean" keeps quick answers tool-free and research web-only to save tokens.
+    "claude": {"mode": "subscription", "has_api_key": False, "access": "full"},
     "search": {"provider": "auto", "url": "", "enabled": True, "has_api_key": False},
     "remote": {"public_url": ""},
     "update": {"mode": "notify"},  # off | notify | auto (apply when idle)
