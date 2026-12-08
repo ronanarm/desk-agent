@@ -8,6 +8,7 @@ import json
 import ipaddress
 import secrets
 import time
+from pathlib import Path
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -18,7 +19,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, briefing, config, links, mcp, providers, schedules, settings_store, update
+from . import __version__, agents_hub, artifacts, briefing, config, links, mcp, providers, schedules, settings_store, spaces, update
+from . import claude_sessions
 from .claude_sessions import digest as claude_digest
 from .db import Database
 from .director import Director
@@ -41,6 +43,7 @@ class CommandIn(BaseModel):
     tier: str = "auto"
     provider: str = ""
     cwd: str = ""
+    route: bool = False  # pick the project / personal space from the text when no cwd is given
 
 
 class TaskIn(BaseModel):
@@ -277,28 +280,32 @@ async def ws_events(ws: WebSocket) -> None:
 
 # ---- the one input box --------------------------------------------------
 async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: str = "auto", provider: str = "",
-                       cwd: str = "", meta: Optional[dict] = None) -> dict:
+                       cwd: str = "", meta: Optional[dict] = None, route: bool = False) -> dict:
     text = text.strip()
     if not text:
         raise HTTPException(400, "say something")
+    routed = {}
+    if route and not cwd:
+        cwd, why = spaces.route(text)
+        routed = {"routed": {"cwd": cwd, "why": why}}
     if mode == "auto":
         low = f" {text.lower()} "
         mode = "goal" if any(h in low for h in GOAL_HINTS) else "task"
     try:
         if mode == "goal":
             goal = await director.create(text.removeprefix("goal:").strip(), workspace=cwd)
-            return {"type": "goal", "goal": goal}
+            return {"type": "goal", "goal": goal, **routed}
         if mode == "ask" and kind == "auto":
             kind = "research" if classify(text) == "research" else "ask"
         task = await orch.submit(text, kind=kind, tier=tier, provider=provider, cwd=cwd, meta=meta)
-        return {"type": "task", "task": public(task)}
+        return {"type": "task", "task": public(task), **routed}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
 
 @app.post("/api/command")
 async def command(body: CommandIn) -> dict:
-    return await _run_command(body.text, body.mode, body.kind, body.tier, body.provider, body.cwd)
+    return await _run_command(body.text, body.mode, body.kind, body.tier, body.provider, body.cwd, route=body.route)
 
 
 # ---- tasks --------------------------------------------------------------
@@ -354,6 +361,18 @@ async def followup_task(task_id: str, body: TextIn) -> dict:
     if not body.value:
         raise HTTPException(400, "empty message")
     return public(await orch.followup(task_id, body.value))
+
+
+@app.get("/api/tasks/{task_id}/files/{path:path}")
+async def task_file(task_id: str, path: str, download: bool = False) -> Response:
+    t = await _task(task_id)
+    f = artifacts.resolve(t["cwd"], path)
+    if not f:
+        raise HTTPException(404, "file not found or too large")
+    headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
+    # never let a generated page run as part of the dashboard origin
+    headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+    return Response(f.read_bytes(), media_type=artifacts.mime(f), headers=headers)
 
 
 @app.get("/api/tasks/{task_id}/events")
@@ -776,6 +795,79 @@ async def browser_input(task_id: str, body: BrowserIn) -> dict:
         raise HTTPException(500, str(exc)[:300])
 
 
+# ---- projects --------------------------------------------------------------
+class ProjectIn(BaseModel):
+    path: str
+    create: bool = False
+
+
+def _set_projects(paths: list[str]) -> dict:
+    settings_store.update({"projects": paths})
+    return settings_store.public()
+
+
+@app.post("/api/projects")
+async def add_project(body: ProjectIn) -> dict:
+    raw = body.path.strip()
+    if not raw:
+        raise HTTPException(400, "enter a folder path")
+    folder = Path(raw).expanduser()
+    if not folder.is_dir():
+        if not body.create:
+            raise HTTPException(400, f"{folder} does not exist")
+        folder.mkdir(parents=True, exist_ok=True)
+    have = settings_store.get().get("projects", [])
+    return _set_projects(have if raw in have else [*have, raw])
+
+
+@app.delete("/api/projects")
+async def remove_project(path: str) -> dict:
+    return _set_projects([p for p in settings_store.get().get("projects", []) if p != path])
+
+
+def _project_root(root: str) -> Path:
+    allowed = [Path(p).expanduser().resolve() for p in settings_store.get().get("projects", [])] + [spaces.personal_dir().resolve()]
+    path = Path(root).expanduser().resolve()
+    if path not in allowed:
+        raise HTTPException(403, "not a project folder")
+    return path
+
+
+@app.get("/api/projects/files")
+async def project_files(root: str, sub: str = "") -> dict:
+    base = _project_root(root)
+    folder = (base / sub).resolve()
+    if folder != base and base not in folder.parents or not folder.is_dir():
+        raise HTTPException(404, "no such folder")
+    entries = sorted((e for e in folder.iterdir() if not e.name.startswith(".") and e.name not in artifacts.SKIP_DIRS),
+                     key=lambda e: (not e.is_dir(), e.name.lower()))[:500]
+    return {"root": str(base), "sub": str(folder.relative_to(base)) if folder != base else "",
+            "entries": [{"name": e.name, "dir": e.is_dir(), "size": e.stat().st_size if e.is_file() else 0,
+                         "mtime": e.stat().st_mtime} for e in entries]}
+
+
+@app.get("/api/projects/file")
+async def project_file(root: str, path: str, download: bool = False) -> Response:
+    f = artifacts.resolve(str(_project_root(root)), path)
+    if not f:
+        raise HTTPException(404, "file not found or too large")
+    headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
+    headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+    return Response(f.read_bytes(), media_type=artifacts.mime(f), headers=headers)
+
+
+@app.get("/api/projects/suggest")
+async def suggest_projects() -> dict:
+    """Folders you have used with Claude Code recently, not yet added."""
+    have = {str(Path(p).expanduser()) for p in settings_store.get().get("projects", [])}
+    home = str(Path.home())
+    seen: dict[str, None] = {}
+    for sess in claude_sessions.scan(days=90, limit=200):
+        if sess.cwd and sess.cwd not in have and sess.cwd != home and Path(sess.cwd).is_dir():
+            seen[sess.cwd] = None
+    return {"folders": [f.replace(home, "~", 1) for f in list(seen)[:8]]}
+
+
 # ---- schedules ------------------------------------------------------------
 class ScheduleIn(BaseModel):
     prompt: str
@@ -835,7 +927,7 @@ async def mcp_endpoint(request: Request) -> Response:
     except ValueError:
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, status_code=400)
     api = SimpleNamespace(db=db, orch=orch, director=director, version=__version__,
-                          command=lambda text, mode, cwd: _run_command(text, mode, cwd=cwd))
+                          command=lambda text, mode, cwd: _run_command(text, mode, cwd=cwd, route=True))
     msgs = msg if isinstance(msg, list) else [msg]
     out = [r for r in [await mcp.handle(m, api) for m in msgs] if r]
     if not out:

@@ -6,11 +6,14 @@ cheap and bounded (header-only fetches) so the voice LLM can get a compact diges
 from __future__ import annotations
 
 import email
+import email.message
 import imaplib
 import re
 import smtplib
+import socket
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor
 from email.header import decode_header
 from email.utils import parsedate_to_datetime, parseaddr
 from typing import Any
@@ -36,26 +39,123 @@ def _decode(value: Any) -> str:
     return out.strip()
 
 
-def _connect(account: dict) -> imaplib.IMAP4_SSL:
-    host = account["imap_host"]
-    port = int(account.get("imap_port") or 993)
-    user = account["username"]
-    password = settings_store.get_secret("mail", account["id"], "password") or ""
-    conn = imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context())
-    conn.login(user, password)
+TIMEOUT = 12
+# domain -> (imap host, port, smtp host, port, note)
+PRESETS = {
+    "gmail.com": ("imap.gmail.com", 993, "smtp.gmail.com", 465, "Use an app password: myaccount.google.com/apppasswords"),
+    "icloud.com": ("imap.mail.me.com", 993, "smtp.mail.me.com", 587, "Use an app-specific password: account.apple.com → Sign-In and Security"),
+    "fastmail.com": ("imap.fastmail.com", 993, "smtp.fastmail.com", 465, "Use an app password: Settings → Privacy & Security"),
+    "yahoo.com": ("imap.mail.yahoo.com", 993, "smtp.mail.yahoo.com", 465, "Use an app password: Account security → Generate app password"),
+    "aol.com": ("imap.aol.com", 993, "smtp.aol.com", 465, "Use an app password"),
+    "zoho.com": ("imap.zoho.com", 993, "smtp.zoho.com", 465, ""),
+    "proton.me": ("127.0.0.1", 1143, "127.0.0.1", 1025, "Needs Proton Mail Bridge running; use the Bridge password"),
+    "outlook.com": ("outlook.office365.com", 993, "smtp-mail.outlook.com", 587,
+                    "Microsoft has switched off password login for most Outlook.com accounts; this may be rejected"),
+}
+for _alias, _real in {"googlemail.com": "gmail.com", "me.com": "icloud.com", "mac.com": "icloud.com", "fastmail.fm": "fastmail.com",
+                      "protonmail.com": "proton.me", "pm.me": "proton.me", "hotmail.com": "outlook.com", "live.com": "outlook.com",
+                      "msn.com": "outlook.com"}.items():
+    PRESETS[_alias] = PRESETS[_real]
+
+
+def guess(address: str) -> dict:
+    domain = address.rsplit("@", 1)[-1].lower().strip() if "@" in address else ""
+    if domain in PRESETS:
+        ih, ip, sh, sp, note = PRESETS[domain]
+        return {"known": True, "imap_host": ih, "imap_port": ip, "smtp_host": sh, "smtp_port": sp, "note": note}
+    return {"known": False, "imap_host": f"imap.{domain}" if domain else "", "imap_port": 993,
+            "smtp_host": f"smtp.{domain}" if domain else "", "smtp_port": 587, "note": ""}
+
+
+def _tls(host: str) -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    if host in ("127.0.0.1", "localhost", "::1"):  # local bridges (Proton) use a self-signed certificate
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def _password(account: dict, password: str | None) -> str:
+    return password if password is not None else settings_store.get_secret("mail", account["id"], "password") or ""
+
+
+def _connect(account: dict, password: str | None = None) -> imaplib.IMAP4:
+    host, port = account["imap_host"], int(account.get("imap_port") or 993)
+    if port in (143, 1143):
+        conn = imaplib.IMAP4(host, port, timeout=TIMEOUT)
+        conn.starttls(ssl_context=_tls(host))
+    else:
+        conn = imaplib.IMAP4_SSL(host, port, ssl_context=_tls(host), timeout=TIMEOUT)
+    conn.login(account["username"], _password(account, password))
     return conn
 
 
-def test(account: dict) -> dict:
+def _smtp(account: dict, password: str | None = None) -> smtplib.SMTP:
+    host = account.get("smtp_host") or account["imap_host"]
+    port = int(account.get("smtp_port") or 587)
+    if port == 465:
+        server = smtplib.SMTP_SSL(host, port, context=_tls(host), timeout=TIMEOUT)
+    else:
+        server = smtplib.SMTP(host, port, timeout=TIMEOUT)
+        server.starttls(context=_tls(host))
+    server.login(account["username"], _password(account, password))
+    return server
+
+
+def _explain(exc: Exception, host: str, port: int) -> str:
+    text = f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return f"No answer from {host}:{port} within {TIMEOUT}s. Check the host and port."
+    if isinstance(exc, socket.gaierror):
+        return f"Can't find the server {host}. Check the host name."
+    if isinstance(exc, ConnectionRefusedError):
+        return f"{host}:{port} refused the connection" + (" (is Proton Mail Bridge running?)" if port in (1143, 1025) else ".")
+    if isinstance(exc, ssl.SSLError):
+        return f"TLS failed on {host}:{port}. Port 993/465 expect SSL; 143/587 expect STARTTLS."
+    if re.search(r"auth|credential|login|password|535|534", text, re.I):
+        return "Login rejected. Most providers need an app password here, not your normal one."
+    return text[:300]
+
+
+def _timed(fn) -> dict:
     start = time.time()
-    try:
-        conn = _connect(account)
-        status, data = conn.select("INBOX", readonly=True)
-        count = int(data[0]) if data and data[0] else 0
+    out = fn()
+    return {**out, "ok": True, "ms": int((time.time() - start) * 1000)}
+
+
+def _test_imap(account: dict, password: str | None) -> dict:
+    def run() -> dict:
+        conn = _connect(account, password)
+        _, data = conn.status("INBOX", "(MESSAGES UNSEEN)")  # no SELECT: cheap even on huge mailboxes
         conn.logout()
-        return {"ok": True, "messages": count, "ms": int((time.time() - start) * 1000)}
+        nums = dict(re.findall(r"(MESSAGES|UNSEEN) (\d+)", (data[0] or b"").decode()))
+        return {"messages": int(nums.get("MESSAGES", 0)), "unseen": int(nums.get("UNSEEN", 0))}
+    try:
+        return _timed(run)
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+        return {"ok": False, "error": _explain(exc, account["imap_host"], int(account.get("imap_port") or 993))}
+
+
+def _test_smtp(account: dict, password: str | None) -> dict:
+    try:
+        return _timed(lambda: (_smtp(account, password).quit(), {})[1])
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": _explain(exc, account.get("smtp_host") or account["imap_host"], int(account.get("smtp_port") or 587))}
+
+
+def test(account: dict, password: str | None = None) -> dict:
+    """IMAP and SMTP checked in parallel, each bounded by TIMEOUT. Reading working is what counts."""
+    with ThreadPoolExecutor(2) as pool:
+        imap_f, smtp_f = pool.submit(_test_imap, account, password), pool.submit(_test_smtp, account, password)
+        imap, smtp = imap_f.result(), smtp_f.result()
+    out = {"ok": imap["ok"], "imap": imap, "smtp": smtp, "ms": max(imap.get("ms", 0), smtp.get("ms", 0))}
+    if imap["ok"]:
+        out["messages"], out["unseen"] = imap["messages"], imap["unseen"]
+    else:
+        out["error"] = imap["error"]
+    if not smtp["ok"] and imap["ok"]:  # when reading already failed, the sending error is just noise
+        out["warning"] = f"Sending won't work: {smtp['error']}"
+    return out
 
 
 def accounts() -> list[dict]:
@@ -63,28 +163,20 @@ def accounts() -> list[dict]:
 
 
 def _fetch_headers(conn, uids: list[bytes], limit: int) -> list[dict]:
+    """One FETCH for all messages instead of a round trip each."""
+    if not uids:
+        return []
+    status, data = conn.uid("FETCH", b",".join(uids[:limit]), "(UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
     out = []
-    for uid in uids[:limit]:
-        try:
-            status, data = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)] FLAGS)")
-            if status != "OK" or not data or not isinstance(data[0], tuple):
-                continue
-            raw = data[0][1].decode("utf-8", errors="replace")
-            msg = email.message_from_string(raw)
-            flags = b""
-            if len(data) > 1 and isinstance(data[1], bytes):
-                flags = data[1]
-            out.append(
-                {
-                    "uid": uid.decode(),
-                    "from": _decode(msg.get("From")),
-                    "subject": _decode(msg.get("Subject")),
-                    "date": _decode(msg.get("Date")),
-                    "unread": b"\\Seen" not in (data[0][0] or b"") and b"\\Seen" not in flags,
-                }
-            )
-        except Exception:
+    for item in data if status == "OK" else []:
+        if not isinstance(item, tuple):
             continue
+        meta = item[0].decode("utf-8", "replace")
+        msg = email.message_from_bytes(item[1])
+        uid = re.search(r"UID (\d+)", meta)
+        out.append({"uid": uid.group(1) if uid else "", "from": _decode(msg.get("From")), "subject": _decode(msg.get("Subject")),
+                    "date": _decode(msg.get("Date")), "unread": "\\Seen" not in meta})
+    out.sort(key=lambda m: int(m["uid"] or 0), reverse=True)
     return out
 
 
@@ -127,17 +219,7 @@ def digest(limit: int = 6) -> str:
 
 
 def unread_count() -> int:
-    total = 0
-    for account in accounts():
-        try:
-            conn = _connect(account)
-            conn.select("INBOX", readonly=True)
-            _, data = conn.uid("SEARCH", None, "(UNSEEN)")
-            total += len(data[0].split()) if data and data[0] else 0
-            conn.logout()
-        except Exception:
-            continue
-    return total
+    return sum(r.get("unseen", 0) for r in (_test_imap(a, None) for a in accounts()) if r["ok"])
 
 
 def read_message(account_id: str, uid: str) -> dict:
@@ -174,21 +256,13 @@ def send(account_id: str, to: str, subject: str, body: str) -> dict:
     for account in accounts():
         if account["id"] != account_id:
             continue
-        password = settings_store.get_secret("mail", account["id"], "password") or ""
-        host = account.get("smtp_host") or account["imap_host"]
-        port = int(account.get("smtp_port") or 587)
         msg = email.message.EmailMessage()
         msg["From"] = account["username"]
         msg["To"] = to
         msg["Subject"] = subject
         msg.set_content(body)
         try:
-            if int(account.get("smtp_port") or 587) == 465:
-                server = smtplib.SMTP_SSL(host, port, context=ssl.create_default_context(), timeout=20)
-            else:
-                server = smtplib.SMTP(host, port, timeout=20)
-                server.starttls(context=ssl.create_default_context())
-            server.login(account["username"], password)
+            server = _smtp(account)
             server.send_message(msg)
             server.quit()
             return {"ok": True}

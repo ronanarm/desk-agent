@@ -238,6 +238,41 @@ h2{font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;color:var
 .blank{text-align:center;padding:12vh 0 4vh}.blank h1{font-size:28px}
 .pn1 .n{font-weight:600}
 .schadd{margin-top:10px}
+.crumbs{font-size:13px;margin-bottom:10px;color:var(--faint)}
+.flist{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+.frow{display:grid;grid-template-columns:18px minmax(0,1fr) 80px 70px;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;color:var(--fg);padding:9px 14px;cursor:pointer;font-size:13.5px}
+.frow:last-child{border-bottom:0}.frow:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fic{color:var(--faint)}
+.modal{position:fixed;inset:0;background:rgba(20,16,8,.42);backdrop-filter:blur(2px);z-index:70;display:none;align-items:center;justify-content:center;padding:20px}
+.modal.on{display:flex}
+.mbox{background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.28);width:min(460px,100%);max-height:88vh;overflow:auto;padding:22px;animation:pop .14s ease-out}
+.mbox.wide{width:min(980px,100%);height:min(720px,88vh);display:flex;flex-direction:column;padding:0;overflow:hidden}
+@keyframes pop{from{transform:translateY(8px) scale(.98);opacity:0}}
+.mbox h3{margin:0 0 4px;font-size:18px;letter-spacing:-.01em}
+.mbox .f{width:100%}
+.mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.merr{color:var(--bad);font-size:13px;min-height:18px;margin-top:8px}
+.chk{display:flex;align-items:center;gap:8px;margin-top:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{border:1px solid var(--line);background:var(--panel2);color:var(--fg);border-radius:99px;padding:3px 11px;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;max-width:100%}
+.chip:hover{border-color:var(--accent)}
+.chip.on{background:color-mix(in srgb,var(--accent) 14%,var(--panel));border-color:var(--accent)}
+.chip .cs{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}.chip .cs.edited{background:var(--warn)}
+.arts{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+[hidden]{display:none!important}
+a.btn{text-decoration:none;color:var(--fg)}
+.newp{color:var(--dim)}.newp .plus{width:14px;display:inline-block;text-align:center;font-size:16px;line-height:1}
+.vhead{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.vtitle{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vwrap{display:grid;grid-template-columns:220px minmax(0,1fr);flex:1;min-height:0}
+.vlist{border-right:1px solid var(--line);overflow:auto;padding:8px;display:flex;flex-direction:column;gap:2px;background:var(--bg2)}
+.vf{text-align:left;border:0;background:none;color:var(--dim);padding:6px 9px;border-radius:8px;cursor:pointer;font:12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vf:hover{background:color-mix(in srgb,var(--fg) 6%,transparent)}.vf.on{background:color-mix(in srgb,var(--fg) 10%,transparent);color:var(--fg)}
+.vbody{overflow:auto;padding:18px 22px;min-width:0}
+.vbody pre{margin:0;font:12.5px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word}
+.vbody img{max-width:100%;border-radius:10px}
+.vbody iframe{width:100%;height:100%;min-height:480px;border:1px solid var(--line);border-radius:10px;background:#fff}
+@media(max-width:800px){.vwrap{grid-template-columns:1fr;grid-template-rows:auto 1fr}.vlist{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}}
 .cols>.r .ct{flex-wrap:wrap}.cols>.r .ct .ttl{flex-basis:calc(100% - 20px)}
 @media(max-width:1000px){.cols{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}}
 @media(max-width:800px){.page,.page.wide{padding:18px 14px 40px}.navsec,#projNav,.newchat{display:none}.nav-item{flex:1;min-width:0;font-size:11.5px;padding:4px 0;justify-content:center}.u{max-width:92%}.stat .v{font-size:24px}}
@@ -250,7 +285,7 @@ h2{font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;color:var
     <div class="brand"><div class="logo"></div>desk</div>
     <button class="newchat" id="newChat">New chat</button>
     <button class="nav-item on" data-view="home">Dashboard <span class="n" id="nAttn" hidden></span></button>
-    <div class="navsec">Projects <button class="addp" id="addProj" title="Add project">+</button></div>
+    <div class="navsec">Spaces</div>
     <div id="projNav"></div>
     <div class="navsec">Workspace</div>
     <button class="nav-item" data-view="goals">Goals <span class="n blue" id="nGoals" hidden></span></button>
@@ -270,6 +305,7 @@ h2{font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;color:var
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer"><div class="dh" id="dh"></div><div class="db" id="db"></div></aside>
 <div class="toast" id="toast"></div>
+<div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="vorb" id="vorb" hidden><div class="vcap"><div class="vs"><span id="vState">off</span><span class="spacer"></span><button class="btn sm ghost" id="vOff" title="Turn voice off">✕</button></div>
   <div class="vl" id="vLog"></div><input class="f" id="vText" placeholder="…or type to Jarvis" /></div><button class="orb" id="orb" title="Click to talk"></button></div>
 <div class="overlay" id="login"><div class="set" style="width:340px">
@@ -382,22 +418,82 @@ function goalCard(g,{answer=false}={}){
 
 /* ---------- projects: sidebar, central dashboard, per-project chat ---------- */
 const projPaths=()=>S.settings?.projects||[];
-const pname=p=>p?p.replace(/\/+$/,"").split("/").pop():"General";
+const PERS=()=>S.settings?.personal_dir||"";
+const pname=p=>p===PERS()&&p?"Personal":p?p.replace(/\/+$/,"").split("/").pop():"General";
+const spaces=()=>[PERS(),...projPaths()].filter(Boolean);
+const navSpaces=()=>[...spaces(),...(pTasks("").length||pGoals("").length||(S.view==="project"&&S.proj==="")?[""]:[])];
 const inProj=(cwd,p)=>{if(!cwd||!p)return false;const n=p.replace(/^~\//,"").replace(/\/+$/,"");return cwd===p||cwd===n||cwd.endsWith("/"+n)};
-const projOf=cwd=>projPaths().find(p=>inProj(cwd,p))||"";
+const projOf=cwd=>spaces().find(p=>inProj(cwd,p))||"";
 const pTasks=p=>tasks().filter(t=>projOf(t.cwd)===p);
 const pGoals=p=>goals().filter(g=>projOf(g.workspace)===p);
 const pAttn=p=>pTasks(p).filter(t=>t.status==="waiting_for_human").length+pGoals(p).filter(g=>["blocked","paused"].includes(g.status)).length;
 const pBusy=p=>pTasks(p).some(t=>["running","queued"].includes(t.status))||pGoals(p).some(g=>g.status==="active");
 const scrollEnd=()=>{const m=$("#main");m.scrollTop=m.scrollHeight};
-function projNav(){$("#projNav").innerHTML=["",...projPaths()].map(p=>{const a=pAttn(p);
-  return `<button class="nav-item pn ${S.view==="project"&&S.proj===p?"on":""}" data-proj="${esc(p)}" title="${esc(p)}"><span class="dot ${a?"warn":pBusy(p)?"run":""}"></span><span class="pnm">${esc(pname(p))}</span>${a?`<span class="n">${a}</span>`:""}</button>`}).join("")}
-async function addProject(){
-  const p=(prompt("Project folder, e.g. ~/code/app")||"").trim();if(!p)return;
-  try{S.settings=await api("/api/settings",{method:"PUT",body:{projects:[...new Set([...projPaths(),p])]}});setView("project",p)}catch(e){toast(e.message)}
+function projNav(){$("#projNav").innerHTML=navSpaces().map(p=>{const a=pAttn(p);
+  return `<button class="nav-item pn ${S.view==="project"&&S.proj===p?"on":""}" data-proj="${esc(p)}" title="${esc(p)}"><span class="dot ${a?"warn":pBusy(p)?"run":""}"></span><span class="pnm">${esc(pname(p))}</span>${a?`<span class="n">${a}</span>`:""}</button>`}).join("")+`<button class="nav-item pn newp" id="addProj"><span class="plus">+</span><span class="pnm">New project</span></button>`}
+function showModal(html,wide=false){const b=$("#mbox");b.className="mbox"+(wide?" wide":"");b.innerHTML=html;$("#modal").classList.add("on")}
+function closeModal(){$("#modal").classList.remove("on");$("#mbox").innerHTML=""}
+$("#modal").addEventListener("mousedown",e=>{if(e.target.id==="modal")closeModal()});
+async function addProjectModal(){
+  showModal(`<h3>New project</h3><p class="hint" style="margin:0 0 14px">A project is a folder. Code tasks run inside it, and files they create show up in its chat.</p>
+    <label class="lbl" for="mpPath">Folder</label><input class="f" id="mpPath" placeholder="~/code/my-app" autocomplete="off" spellcheck="false">
+    <div class="chips" id="mpSug"></div>
+    <label class="hint chk"><input type="checkbox" id="mpCreate"> Create the folder if it doesn't exist</label>
+    <div class="merr" id="mpErr"></div>
+    <div class="mfoot"><button class="btn" id="mpCancel">Cancel</button><button class="btn primary" id="mpAdd">Add project</button></div>`);
+  const inp=$("#mpPath"),go=async()=>{const path=inp.value.trim();if(!path){$("#mpErr").textContent="Enter a folder path";return}
+    $("#mpAdd").disabled=true;
+    try{S.settings=await post("/api/projects",{path,create:$("#mpCreate").checked});closeModal();setView("project",path)}
+    catch(e){$("#mpErr").textContent=e.message;$("#mpAdd").disabled=false}};
+  inp.focus();inp.onkeydown=e=>e.key==="Enter"&&go();$("#mpAdd").onclick=go;$("#mpCancel").onclick=closeModal;
+  api("/api/projects/suggest").then(r=>{if(r.folders.length&&$("#mpSug"))$("#mpSug").innerHTML=`<span class="hint" style="width:100%">Recently used with Claude Code</span>`+r.folders.map(f=>`<button class="chip" data-fill="${esc(f)}">${esc(f)}</button>`).join("")}).catch(()=>{});
 }
+function removeProjectModal(p){
+  showModal(`<h3>Remove “${esc(pname(p))}”?</h3><p class="hint" style="margin:0">It disappears from the sidebar. Files on disk are untouched, and its past chats move to General.</p>
+    <div class="mfoot"><button class="btn" id="mrCancel">Cancel</button><button class="btn danger" id="mrGo">Remove</button></div>`);
+  $("#mrCancel").onclick=closeModal;
+  $("#mrGo").onclick=async()=>{try{S.settings=await api("/api/projects?path="+encodeURIComponent(p),{method:"DELETE"});closeModal();setView("home")}catch(e){toast(e.message)}};
+}
+
+/* ---------- artifacts ---------- */
+const fileUrl=(id,path,dl)=>`/api/tasks/${id}/files/${path.split("/").map(encodeURIComponent).join("/")}${dl?"?download=1":""}`;
+const taskArts=t=>(t.meta||{}).artifacts||[];
+const artChips=(t,max=6)=>{const A=taskArts(t);return A.length?`<div class="arts">${A.slice(0,max).map(a=>`<button class="chip" data-art="${t.id}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path.split("/").pop())}</button>`).join("")}${A.length>max?`<button class="chip" data-art="${t.id}|${esc(A[0].path)}">+${A.length-max} more</button>`:""}</div>`:""};
+const IMG=/\.(png|jpe?g|gif|webp|svg|avif)$/i;
+function openViewer(id,path){
+  const arts=taskArts(S.tasks[id]||{});
+  showFile(fileUrl(id,path),fileUrl(id,path,true),path,arts.map(a=>`<button class="vf ${a.path===path?"on":""}" data-art="${id}|${esc(a.path)}" title="${esc(a.path)}">${esc(a.path)}</button>`).join(""));
+}
+function openProjFile(root,path){
+  const dir=path.includes("/")?path.slice(0,path.lastIndexOf("/")+1):"";
+  const sibs=(S.fentries||[]).filter(e=>!e.dir).map(e=>dir+e.name);
+  showFile(projFileUrl(root,path),projFileUrl(root,path,true),path,sibs.map(f=>`<button class="vf ${f===path?"on":""}" data-pf="${esc(f)}" title="${esc(f)}">${esc(f.split("/").pop())}</button>`).join(""));
+}
+async function showFile(url,dl,path,listHtml){
+  let raw="";
+  showModal(`<div class="vhead"><div class="vtitle mono">${esc(path)}</div><span class="spacer"></span><button class="btn sm" id="vSrc" hidden>Source</button><button class="btn sm" id="vCopy" hidden>Copy</button>
+    <a class="btn sm" href="${dl}">Download</a><button class="btn sm ghost" id="vX">✕</button></div>
+    <div class="vwrap"><div class="vlist">${listHtml}</div><div class="vbody" id="vBody">Loading…</div></div>`,true);
+  $("#vX").onclick=closeModal;
+  const body=$("#vBody"),isHtml=/\.html?$/i.test(path),isMd=/\.md$/i.test(path);
+  if(IMG.test(path)){body.innerHTML=`<img src="${url}" alt="${esc(path)}">`;return}
+  const CSP=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`;
+  try{
+    const r=await fetch(url);if(!r.ok){body.textContent="This file no longer exists or is too large to preview.";return}
+    if(!/^text\/|json|xml|javascript|yaml|x-sh|csv/.test(r.headers.get("content-type")||"")){body.innerHTML=`<p class="hint">No preview for this file type. Use Download.</p>`;return}
+    raw=(await r.text()).slice(0,300000);
+    const show=src=>{body.innerHTML=src||!(isMd||isHtml)?`<pre>${esc(raw)}</pre>`:isMd?`<div class="md">${md(raw)}</div>`:`<iframe sandbox></iframe>`;
+      const fr=body.querySelector("iframe");if(fr)fr.srcdoc=CSP+raw};
+    show(false);
+    $("#vCopy").hidden=false;$("#vCopy").onclick=()=>navigator.clipboard.writeText(raw).then(()=>toast("Copied"));
+    if(isHtml||isMd){let src=false;$("#vSrc").hidden=false;$("#vSrc").onclick=()=>{src=!src;$("#vSrc").textContent=src?"Preview":"Source";show(src)}}
+  }catch{body.textContent="Couldn't load this file."}
+}
+function lastThread(p){return pTasks(p)[0]&&!pTasks(p)[0].goal_id&&pTasks(p)[0].status==="completed"&&pTasks(p)[0].session_id?pTasks(p)[0]:null}
+function syncCont(){const b=$("#pcont");if(!b)return;const t=lastThread(S.proj);b.hidden=!t;b.classList.toggle("on",S.cont!==false)}
+
 function projGrid(){
-  return `<h2>Projects</h2><div class="pgrid">${["",...projPaths()].map(p=>{const T=pTasks(p),a=pAttn(p),run=T.filter(t=>["running","queued"].includes(t.status)).length,last=T[0];
+  return `<h2>Spaces</h2><div class="pgrid">${navSpaces().map(p=>{const T=pTasks(p),a=pAttn(p),run=T.filter(t=>["running","queued"].includes(t.status)).length,last=T[0];
     return `<button class="pcard" data-proj="${esc(p)}"><div class="pn1"><span class="dot ${a?"warn":run?"run":""}"></span>${esc(pname(p))}${a?`<span class="n">${a} need you</span>`:""}</div>
       <div class="hint">${last?esc((last.title||last.goal).slice(0,64)):"No activity yet"}</div>
       <div class="meta"><span>${T.length} tasks</span>${run?`<span>${run} running</span>`:""}<span>${pGoals(p).length} goals</span>${last?`<span>${ago(last.updated_at)}</span>`:""}</div></button>`}).join("")}
@@ -412,13 +508,18 @@ function msgTask(t){
     ?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`
     :`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div></div>`;
   else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.summary||t.status)}</div><button class="link" data-open-task="${t.id}">Details</button>`;
-  else body=`<div class="md">${md(t.summary||"Done.")}</div>${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
+  else body=`<div class="md">${md(t.summary||"Done.")}</div>${artChips(t)}${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
   return `<div class="u" data-open-task="${t.id}">${esc(t.goal)}</div><div class="a">${head}${body}</div>`;
 }
 const msgGoal=g=>`<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div><div class="a"><div class="mh">Goal · the director is on it</div>${goalCard(g,{answer:true})}</div>`;
 function chatHtml(p){
   const items=[...pTasks(p).filter(t=>!t.goal_id).map(t=>[t.created_at,msgTask(t)]),...pGoals(p).map(g=>[g.created_at,msgGoal(g)])].sort((a,b)=>a[0]-b[0]);
-  return items.length?items.map(i=>i[1]).join(""):`<div class="blank"><h1>${p?esc(pname(p)):"What can I take off your plate?"}</h1>
+  if(items.length)return items.map(i=>i[1]).join("");
+  if(p&&p===PERS())return `<div class="blank"><h1>Personal</h1><p class="sub">Ask about your mail, calendar and money. Drop statements or exports into the folder below and ask about them.</p>
+    <div class="hint mono" style="margin-bottom:14px">${esc(p)}</div>
+    ${(S.settings?.mail||[]).length?"":`<p class="hint">No mail connected yet: <a href="/setup#mail">connect an account</a>.</p>`}
+    <div class="chips" style="justify-content:center">${["Anything urgent in my inbox?","What's on my calendar this week?","Summarise my spending from the latest statement"].map(x=>`<button class="chip" data-fillp="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`;
+  return `<div class="blank"><h1>${p?esc(pname(p)):"What can I take off your plate?"}</h1>
     <p class="sub">${p?"Hand off work in this folder, then come back to the result.":"Ask a question, hand off a task, or set a goal to work on overnight."}</p></div>`;
 }
 function overviewHtml(p){
@@ -426,6 +527,7 @@ function overviewHtml(p){
   const attnT=T.filter(t=>t.status==="waiting_for_human"),attnG=G.filter(g=>["blocked","paused"].includes(g.status));
   return statsHtml(T,G,["Spent",money(cost),"list price, all time"],["Done · 24 h",T.filter(t=>t.status==="completed"&&t.updated_at>day).length,`${T.length} tasks total`])
    +(attnT.length||attnG.length?`<h2>Needs you</h2><div class="cards">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`:"")
+   +(()=>{const F=T.filter(t=>taskArts(t).length).slice(0,6);return F.length?`<h2>Recent files</h2><div class="cards">${F.map(t=>`<div class="card" style="cursor:default"><div class="ttl">${esc(t.title||t.goal)}</div><div class="meta"><span>${ago(t.updated_at)}</span></div>${artChips(t,10)}</div>`).join("")}</div>`:""})()
    +`<h2>Goals</h2><div class="cards">${G.map(g=>goalCard(g)).join("")||`<div class="empty">No goals in this project.</div>`}</div>`
    +`<div id="schedBox">${schedHtml(p)}</div>`
    +`<h2>Recent tasks</h2><div class="cards">${T.slice(0,10).map(t=>taskCard(t)).join("")||`<div class="empty">Nothing yet.</div>`}</div>`;
@@ -435,32 +537,48 @@ function projectView(page,full){
   if(!full&&$("#thread")){projRefresh();return}
   page.className="page"+(tab==="chat"?"":" wide");
   const ch=chatHtml(p);
-  page.innerHTML=`<div class="phead"><div><h1>${esc(pname(p))}</h1><div class="hint mono">${esc(p||"Questions and research without a project folder")}</div></div><span class="spacer"></span>
-    <div class="seg" id="ptab">${["chat","overview"].map(x=>`<button data-t="${x}" class="${tab===x?"on":""}">${x[0].toUpperCase()+x.slice(1)}</button>`).join("")}</div></div>
+  page.innerHTML=`<div class="phead"><div><h1>${esc(pname(p))}</h1><div class="hint mono">${esc(p===PERS()?"Mail, calendar, money and your personal folder":p||"Questions and research without a project folder")}</div></div><span class="spacer"></span>${p&&p!==PERS()?`<button class="btn sm ghost" id="rmProj" title="Remove this project from desk">Remove</button>`:""}
+    <div class="seg" id="ptab">${["chat","files","overview"].map(x=>`<button data-t="${x}" class="${tab===x?"on":""}">${x[0].toUpperCase()+x.slice(1)}</button>`).join("")}</div></div>
     ${tab==="chat"?`<div class="thread" id="thread">${ch}</div><div class="dock"><div class="composer"><textarea id="pcmd" rows="1" placeholder="Message ${esc(pname(p))} — ask, delegate, or set a goal"></textarea>
-      <div class="crow"><div class="seg" id="pmode">${["auto","ask","task","goal"].map(m=>`<button data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div><span class="spacer"></span><button class="send" id="psend" title="Send">↑</button></div></div></div>`
-    :`<div id="povr">${overviewHtml(p)}</div>`}`;
-  $$("#ptab button").forEach(b=>b.onclick=()=>{S.ptab=b.dataset.t;projectView(page,true)});
+      <div class="crow"><div class="seg" id="pmode">${["auto","ask","task","goal"].map(m=>`<button data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div><button class="chip" id="pcont" hidden title="Reply inside the last conversation (same Claude/Codex session)">Continue chat</button><span class="spacer"></span><button class="send" id="psend" title="Send">↑</button></div></div></div>`
+    :tab==="files"?`<div id="pfiles"><div class="empty">Loading…</div></div>`:`<div id="povr">${overviewHtml(p)}</div>`}`;
+  if($("#rmProj"))$("#rmProj").onclick=()=>removeProjectModal(p);
+  $$("#ptab button").forEach(b=>b.onclick=()=>{S.ptab=b.dataset.t;S.fsub="";projectView(page,true)});
   if(tab==="chat"){
     $("#thread")._h=ch;const c=$("#pcmd");
     c.addEventListener("input",()=>{c.style.height="auto";c.style.height=Math.min(240,c.scrollHeight)+"px"});
     c.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendProject()}});
     $("#psend").onclick=sendProject;
     $$("#pmode button").forEach(b=>b.onclick=()=>{S.mode=b.dataset.mode;$$("#pmode button").forEach(x=>x.classList.toggle("on",x===b))});
+    $("#pcont").onclick=()=>{S.cont=S.cont===false;syncCont()};syncCont();
     scrollEnd();c.focus();
-  }else reloadScheds(p);
+  }else if(tab==="files")loadFiles(p,S.fsub||"");else reloadScheds(p);
 }
 function projRefresh(){
   const th=$("#thread"),typing=el=>el?.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select");
   if(th&&!typing(th)){const h=chatHtml(S.proj);if(th._h!==h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;th.innerHTML=h;th._h=h;if(near)scrollEnd()}}
-  const po=$("#povr");if(po&&!typing(po))po.innerHTML=overviewHtml(S.proj);
+  syncCont();const po=$("#povr");if(po&&!typing(po))po.innerHTML=overviewHtml(S.proj);
 }
 async function sendProject(){
   const c=$("#pcmd"),text=c.value.trim();if(!text)return;$("#psend").disabled=true;
-  try{const r=await post("/api/command",{text,mode:S.mode,cwd:S.proj});c.value="";c.style.height="auto";
+  try{const last=S.cont!==false&&S.mode!=="goal"?lastThread(S.proj):null;
+    const r=last?{task:await post(`/api/tasks/${last.id}/followup`,{text})}:await post("/api/command",{text,mode:S.mode,cwd:S.proj});c.value="";c.style.height="auto";
     if(r.goal)S.goals[r.goal.id]=r.goal;else S.tasks[r.task.id]=r.task;render();scrollEnd()}
   catch(e){toast(e.message)}finally{$("#psend").disabled=false;c.focus()}
 }
+
+/* ---------- work directory browser ---------- */
+async function loadFiles(p,sub){
+  const box=$("#pfiles");if(!box)return;
+  if(!p){box.innerHTML=`<div class="empty">General has no folder. Pick a project, or Personal.</div>`;return}
+  try{const r=await api(`/api/projects/files?root=${encodeURIComponent(p)}&sub=${encodeURIComponent(sub)}`);S.fsub=r.sub;S.fentries=r.entries;
+    const crumbs=["",...(r.sub?r.sub.split("/"):[])];
+    box.innerHTML=`<div class="crumbs">${crumbs.map((c,i)=>`<button class="link" data-pdir="${esc(crumbs.slice(1,i+1).join("/"))}">${esc(i?c:pname(p))}</button>`).join(" / ")}</div>
+      <div class="flist">${r.entries.map(e=>{const rel=(r.sub?r.sub+"/":"")+e.name;return `<button class="frow" ${e.dir?`data-pdir="${esc(rel)}"`:`data-pf="${esc(rel)}"`}>
+        <span class="fic">${e.dir?"▸":""}</span><span class="fname">${esc(e.name)}</span><span class="hint">${e.dir?"":(e.size/1024).toFixed(1)+" KB"}</span><span class="hint">${ago(e.mtime)}</span></button>`}).join("")||`<div class="empty">Empty folder.</div>`}</div>`;
+  }catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}
+}
+const projFileUrl=(root,path,dl)=>`/api/projects/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}${dl?"&download=1":""}`;
 
 /* ---------- recurring tasks ---------- */
 const CRON_LABEL={"0 * * * *":"Hourly","0 9 * * *":"Daily 09:00","0 9 * * 1-5":"Weekdays 09:00","0 9 * * 1":"Mondays 09:00"};
@@ -482,7 +600,7 @@ const schedScope=()=>S.view==="project"?S.proj:null;
 
 /* ---------- views ---------- */
 const VIEWS={home,project:projectView,goals:goalsView,tasks:tasksView,agents:agentsView,memory:memoryView,settings:settingsView};
-function setView(v,proj=""){S.view=v;S.proj=v==="project"?proj:"";$$(".nav-item[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===v));
+function setView(v,proj=""){if(v!=="project"||proj!==S.proj)S.fsub="";S.view=v;S.proj=v==="project"?proj:"";$$(".nav-item[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===v));
   const h=v==="project"?"p/"+encodeURIComponent(S.proj):v;if(location.hash.slice(1)!==h)history.replaceState(null,"","#"+h);$("#main").scrollTop=0;render(true)}
 function fromHash(){const h=location.hash.slice(1);return h.startsWith("p/")?["project",decodeURIComponent(h.slice(2))]:VIEWS[h]&&h!=="project"?[h,""]:null}
 window.addEventListener("hashchange",()=>{const r=fromHash();if(r&&(r[0]!==S.view||r[1]!==S.proj))setView(...r)});
@@ -504,7 +622,7 @@ function home(page,full){
   page.className="page wide";
   page.innerHTML=`<h1>${greet}${name?", "+esc(name):""}</h1><p class="sub">Your central board: every project, goal and schedule in one place.</p>
   <div class="composer" id="composer">
-    <textarea id="cmd" rows="2" placeholder="Ask, delegate, or set a goal"></textarea>
+    <textarea id="cmd" rows="2" placeholder="Ask, delegate, or set a goal. It goes to the right project on its own"></textarea>
     <div class="crow">
       <div class="seg" id="modeSeg">${["auto","ask","task","goal"].map(m=>`<button data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div>
       <button class="btn ghost sm" id="advBtn">Options</button>
@@ -568,12 +686,12 @@ function homeLive(){
 }
 async function send(){
   const cmd=$("#cmd"),text=cmd.value.trim();if(!text)return;
-  const body={text,mode:S.mode,kind:$("#optKind").value,tier:$("#optTier").value,provider:$("#optProv").value,cwd:$("#optCwd").value.trim()};
+  const cwd=$("#optCwd").value.trim(),body={text,mode:S.mode,kind:$("#optKind").value,tier:$("#optTier").value,provider:$("#optProv").value,cwd,route:!cwd};
   $("#send").disabled=true;
   try{const r=await post("/api/command",body);cmd.value="";cmd.style.height="auto";
-    if(r.type==="goal"){S.goals[r.goal.id]=r.goal;toast("Goal created — the director is planning");openGoal(r.goal.id)}
-    else{S.tasks[r.task.id]=r.task;toast(`Sent to ${r.task.kind} · ${r.task.tier}`);openTask(r.task.id)}
-    render();
+    if(r.goal)S.goals[r.goal.id]=r.goal;else S.tasks[r.task.id]=r.task;
+    const dest=projOf(r.goal?r.goal.workspace:r.task.cwd);
+    toast(`→ ${pname(dest)}${r.routed?.why?` (${r.routed.why})`:""}`);S.ptab="chat";setView("project",dest);
   }catch(e){toast(e.message)}finally{$("#send").disabled=false}
 }
 
@@ -783,6 +901,7 @@ async function drawTask(id){
     <div class="section"><h3>Request</h3><div class="md" style="color:var(--dim)">${md(t.goal)}</div></div>
     ${t.result?`<div class="section"><h3>Report</h3><div class="md">${md(t.result)}</div></div>`:t.summary&&!ACTIVE.includes(t.status)?`<div class="section"><h3>Result</h3><div class="md">${md(t.summary)}</div></div>`:""}
     ${t.status==="completed"&&t.session_id?`<div class="section"><h3>Follow up</h3><div class="answer"><input class="f" id="fu" placeholder="Ask a follow-up in the same session…"><button class="btn primary" id="fuGo">Send</button></div></div>`:""}
+    ${taskArts(t).length?`<div class="section"><h3>Files</h3>${artChips(t,40)}</div>`:""}
     <div class="section"><h3>Activity</h3><div class="log" id="evlog">${ev.events.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)}${e.payload.text?": "+esc(e.payload.text):e.payload.summary?": "+esc(e.payload.summary):e.payload.provider?`: ${esc(e.payload.provider)} ${esc(e.payload.model||"")}`:e.payload.q?": "+esc(e.payload.q):e.payload.reply?": "+esc(e.payload.reply):""}</div>`).join("")}</div></div>`;
   const log=$("#evlog");log.scrollTop=log.scrollHeight;
   $("#dx").onclick=closeDrawer;
@@ -894,8 +1013,13 @@ document.addEventListener("click",async e=>{
   if(t.closest("[data-stop]")&&!t.closest("button"))return;
   const v=t.closest("[data-view]");if(v)return setView(v.dataset.view);
   const pj=t.closest("[data-proj]");if(pj)return setView("project",pj.dataset.proj);
-  if(t.closest("#newChat"))return setView("project","");
-  if(t.closest("#addProj,#addProj2"))return addProject();
+  if(t.closest("#newChat")){if(S.view!=="home")setView("home");return setTimeout(()=>$("#cmd")?.focus(),0)}
+  const pd=t.closest("[data-pdir]");if(pd){S.fsub=pd.dataset.pdir;return loadFiles(S.proj,S.fsub)}
+  const pf=t.closest("[data-pf]");if(pf)return openProjFile(S.proj,pf.dataset.pf);
+  const fp=t.closest("[data-fillp]");if(fp){const c=$("#pcmd");c.value=fp.dataset.fillp;c.focus();return}
+  if(t.closest("#addProj,#addProj2"))return addProjectModal();
+  const fl=t.closest("[data-fill]");if(fl){$("#mpPath").value=fl.dataset.fill;$("#mpPath").focus();return}
+  const ar=t.closest("[data-art]");if(ar){e.stopPropagation();const[id,...rest]=ar.dataset.art.split("|");return openViewer(id,rest.join("|"))}
   const ap=t.closest("[data-approve],[data-reject]");if(ap){e.stopPropagation();const yes=ap.dataset.approve!==undefined;await post(`/api/tasks/${ap.dataset.approve||ap.dataset.reject}/answer`,{reply:yes?"approve":"reject"}).catch(x=>toast(x.message));toast(yes?"Approved":"Rejected");return}
   const sr=t.closest("[data-sch-run]");if(sr){try{await post(`/api/schedules/${sr.dataset.schRun}/run`);toast("Started");reloadScheds(schedScope())}catch(x){toast(x.message)}return}
   const stg=t.closest("[data-sch-tog]");if(stg){await api(`/api/schedules/${stg.dataset.schTog}`,{method:"PATCH",body:{enabled:stg.dataset.on!=="1"}}).catch(x=>toast(x.message));return reloadScheds(schedScope())}
@@ -914,7 +1038,7 @@ document.addEventListener("click",async e=>{
 });
 document.addEventListener("change",e=>{if(e.target.id==="sWhen")$("#sCron").hidden=e.target.value!=="custom"});
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape"&&S.drawer)closeDrawer();
+  if(e.key==="Escape"){if($("#modal").classList.contains("on"))return closeModal();if(S.drawer)closeDrawer()}
   if(e.key==="/"&&!e.target.matches("input,textarea,select")){e.preventDefault();if(S.view!=="home"&&S.view!=="project")setView("home");setTimeout(()=>($("#cmd")||$("#pcmd"))?.focus(),0)}
   if(e.key==="Enter"&&e.target.matches("[data-answer-task],[data-answer-goal],[data-agent]")){const b=e.target.parentElement.querySelector("button");b?.click()}
 });

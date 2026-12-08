@@ -99,6 +99,9 @@ def public() -> dict:
     """Redacted view for the UI: no secret values, only presence markers."""
     data = json.loads(json.dumps(_read()))
     data["vault_services"] = broker.services()
+    from server import spaces  # imports this module
+
+    data["personal_dir"] = str(spaces.personal_dir())
     return data
 
 
