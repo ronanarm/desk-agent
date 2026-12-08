@@ -5,12 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Desk Agent</title>
 <link rel="icon" href="/favicon.ico" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<meta name="theme-color" content="#faf9f5" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
 <style>
-:root{--bg:#0c0d10;--bg2:#111318;--panel:#15181e;--panel2:#1b1f27;--line:#252a34;--fg:#e9edf3;--dim:#8a93a3;--faint:#5c6575;
-  --accent:#7c9cff;--accent2:#a78bfa;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--run:#60a5fa;--r:12px;
-  --shadow:0 10px 30px rgba(0,0,0,.35);color-scheme:dark}
-[data-theme=light]{--bg:#f6f7f9;--bg2:#eef0f4;--panel:#ffffff;--panel2:#f3f5f8;--line:#e2e5eb;--fg:#151821;--dim:#5d6676;--faint:#98a0ad;
-  --accent:#4f6ef7;--accent2:#7c3aed;--ok:#059669;--warn:#b45309;--bad:#dc2626;--run:#2563eb;--shadow:0 10px 30px rgba(20,30,60,.12);color-scheme:light}
+:root{--bg:#faf9f5;--bg2:#f1efe8;--panel:#fff;--panel2:#f3f1ea;--line:#e6e3d9;--hair:#1f1e1d;--fg:#1f1e1d;--dim:#6b675e;--faint:#9a968b;
+  --accent:#c4623f;--accent2:#c4623f;--ok:#2f8f5b;--warn:#c98a1b;--bad:#c0392b;--run:#3b6fd4;--r:12px;--shadow:0 2px 14px rgba(40,30,10,.07);--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;color-scheme:light}
+[data-theme=dark]{--bg:#1f1e1d;--bg2:#262624;--panel:#2b2a28;--panel2:#333230;--line:#3a3835;--hair:#f0eee6;--fg:#f0eee6;--dim:#a8a49a;--faint:#7d796f;
+  --accent:#d9774f;--accent2:#d9774f;--ok:#4cc38a;--warn:#e0a93b;--bad:#ee6b5b;--run:#6c9bf0;--shadow:0 2px 18px rgba(0,0,0,.35);color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
@@ -146,22 +149,119 @@ body.voice-on #saveAll{margin-right:76px}
 @keyframes ring{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 55%,transparent)}100%{box-shadow:0 0 0 18px transparent}}
 @keyframes talk{to{transform:scale(1.1);filter:brightness(1.15)}}
 @media(max-width:800px){.vorb{bottom:72px;right:12px}}
+
+/* ---- Chat layer: warm, rounded, conversation-first ---- */
+body{font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",Roboto,sans-serif;font-size:15px;transition:background .25s,color .25s}
+h1{font-size:22px;font-weight:600;letter-spacing:-.02em;margin:0 0 4px}
+.sub{font-size:14px;margin:0 0 20px}
+h2{font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;color:var(--dim);margin:30px 0 10px;padding:0;border:0}
+.page{max-width:860px;padding:26px 32px 60px}.page.wide{max-width:1120px}
+.logo{width:22px;height:22px;border-radius:7px;background:var(--accent)}
+.brand{font-weight:650;font-size:17px;letter-spacing:-.02em;padding:2px 10px 14px}
+.btn,input.f,select.f,textarea.f{border-radius:10px}
+.btn{background:var(--panel);border-color:var(--line)}.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.seg{display:inline-flex;gap:2px;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px}
+.seg button{border:0;border-radius:999px;font-size:12.5px;padding:4px 12px;color:var(--dim);background:none}
+.seg button.on{background:var(--panel);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.composer{background:var(--panel);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:14px 16px 12px}
+.composer:focus-within{border-color:color-mix(in srgb,var(--accent) 60%,var(--line))}
+.composer textarea{font-size:16px;min-height:28px;line-height:1.5}
+.composer textarea::placeholder{color:var(--faint)}
+.send{width:34px;height:34px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:17px;cursor:pointer;flex:none}
+.send:disabled{opacity:.4}
+.adv{border-top:1px solid var(--line)}
+/* sidebar */
+@media(min-width:801px){
+  .app{grid-template-columns:268px minmax(0,1fr)}
+  nav{padding:14px 10px}
+}
+.nav-item{border-radius:10px;padding:7px 10px;font-size:14px}
+.nav-item:hover{background:color-mix(in srgb,var(--fg) 6%,transparent)}
+.nav-item.on{background:color-mix(in srgb,var(--fg) 9%,transparent);color:var(--fg)}
+.nav-item .n{background:var(--warn);color:#fff;border-radius:99px}
+.newchat{display:flex;align-items:center;gap:8px;width:100%;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:8px 12px;margin:0 0 10px;cursor:pointer;font-weight:550}
+.newchat:hover{border-color:var(--accent)}
+.navsec{display:flex;align-items:center;font-size:12px;color:var(--faint);padding:16px 10px 4px;font-weight:600}
+.addp{margin-left:auto;border:0;background:none;color:var(--dim);font-size:16px;cursor:pointer;border-radius:6px;width:22px;height:22px}
+.addp:hover{background:color-mix(in srgb,var(--fg) 9%,transparent)}
+.pn .pnm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#projNav{display:flex;flex-direction:column;gap:1px}
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:22px 0 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.stat .k{font-size:12px;color:var(--dim)}
+.stat .v{font-size:30px;line-height:1.1;font-weight:600;letter-spacing:-.03em;margin:6px 0 4px;font-variant-numeric:tabular-nums}
+.stat .v small{font-size:16px;color:var(--faint);font-weight:500}
+.stat .d{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat.acc .v{color:var(--accent)}.stat.warn .v{color:var(--warn)}
+/* cards, pills */
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:30px}
+.cards{gap:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px 15px}
+.card:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
+.card.attn{border-color:color-mix(in srgb,var(--warn) 55%,var(--line));background:color-mix(in srgb,var(--warn) 6%,var(--panel))}
+.pill{border:0;padding:2px 9px;border-radius:99px;font-size:11.5px;background:var(--panel2)}
+.pill.completed,.pill.done{background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.pill.running,.pill.active,.pill.queued{background:color-mix(in srgb,var(--run) 14%,transparent)}
+.pill.waiting_for_human,.pill.blocked,.pill.paused{background:color-mix(in srgb,var(--warn) 16%,transparent)}
+.pill.failed,.pill.cancelled{background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.meta{font-size:12px}
+.bar{height:5px;background:var(--panel2)}.bar i{background:var(--accent)}
+.set,.kv div,.log,.md pre,.empty{border-radius:12px}
+.vcap{border-radius:14px}
+/* project grid */
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.pcard{text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px 15px;cursor:pointer;display:flex;flex-direction:column;gap:6px;color:var(--fg)}
+.pcard:hover{border-color:var(--accent)}
+.pcard .pn1{display:flex;align-items:center;gap:8px;font-weight:600}
+.pcard .pn1 .n{margin-left:auto;font-size:11px;background:var(--warn);color:#fff;border-radius:99px;padding:1px 8px}
+.pcard.add{align-items:center;justify-content:center;color:var(--dim);border-style:dashed;background:none;min-height:84px}
+.pcard .dot{margin:0}
+/* project + chat */
+.phead{display:flex;align-items:flex-end;gap:12px;margin-bottom:18px}
+.thread{display:flex;flex-direction:column;gap:26px;padding-bottom:12px}
+.u{align-self:flex-end;max-width:82%;background:var(--panel2);border-radius:18px 18px 4px 18px;padding:10px 15px;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:8;-webkit-box-orient:vertical;overflow:hidden}
+.a{display:flex;flex-direction:column;gap:6px}
+.mh{font-size:12px;color:var(--faint);display:flex;gap:6px;align-items:center}
+.mh .dot{margin:0}
+.think{display:flex;align-items:center;gap:5px;color:var(--dim);font-size:13.5px}
+.think i{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:bounce 1s infinite}
+.think i:nth-child(2){animation-delay:.15s}.think i:nth-child(3){animation-delay:.3s}
+.think span{margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono);font-size:12px}
+@keyframes bounce{40%{transform:translateY(-4px);opacity:.5}}
+.ask{border:1px solid color-mix(in srgb,var(--warn) 55%,var(--line));background:color-mix(in srgb,var(--warn) 7%,var(--panel));border-radius:14px;padding:12px 14px}
+.err{color:var(--bad)}
+.link{border:0;background:none;color:var(--accent);padding:0;cursor:pointer;font-size:13px;align-self:flex-start}
+.dock{position:sticky;bottom:0;padding:26px 0 16px;background:linear-gradient(to top,var(--bg) 70%,transparent)}
+.blank{text-align:center;padding:12vh 0 4vh}.blank h1{font-size:28px}
+.pn1 .n{font-weight:600}
+.schadd{margin-top:10px}
+.cols>.r .ct{flex-wrap:wrap}.cols>.r .ct .ttl{flex-basis:calc(100% - 20px)}
+@media(max-width:1000px){.cols{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}}
+@media(max-width:800px){.page,.page.wide{padding:18px 14px 40px}.navsec,#projNav,.newchat{display:none}.nav-item{flex:1;min-width:0;font-size:11.5px;padding:4px 0;justify-content:center}.u{max-width:92%}.stat .v{font-size:24px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <div class="app">
   <nav>
-    <div class="brand"><div class="logo">◉</div>Desk Agent</div>
-    <button class="nav-item on" data-view="home">⌂ Home <span class="n" id="nAttn" hidden></span></button>
-    <button class="nav-item" data-view="goals">◎ Goals <span class="n blue" id="nGoals" hidden></span></button>
-    <button class="nav-item" data-view="tasks">≡ Tasks <span class="n blue" id="nRun" hidden></span></button>
-    <button class="nav-item" data-view="agents">⧉ Agents</button>
-    <button class="nav-item" data-view="memory">✦ Memory</button>
-    <button class="nav-item" data-view="settings">⚙ Settings</button>
+    <div class="brand"><div class="logo"></div>desk</div>
+    <button class="newchat" id="newChat">New chat</button>
+    <button class="nav-item on" data-view="home">Dashboard <span class="n" id="nAttn" hidden></span></button>
+    <div class="navsec">Projects <button class="addp" id="addProj" title="Add project">+</button></div>
+    <div id="projNav"></div>
+    <div class="navsec">Workspace</div>
+    <button class="nav-item" data-view="goals">Goals <span class="n blue" id="nGoals" hidden></span></button>
+    <button class="nav-item" data-view="tasks">Tasks <span class="n blue" id="nRun" hidden></span></button>
+    <button class="nav-item" data-view="agents">Agents</button>
+    <button class="nav-item" data-view="memory">Memory</button>
+    <button class="nav-item" data-view="settings">Settings</button>
     <div class="nav-foot">
       <div class="execs" id="execs"></div>
-      <div id="spend">—</div><button class="btn sm primary" id="updPill" hidden>⬆ Update available</button>
-      <div class="row"><button class="btn sm ghost" id="theme">◐ Theme</button><button class="btn sm ghost" id="voiceBtn" title="Hands-free: say “Hey Jarvis”">🎙 Jarvis</button></div>
+      <div id="spend">—</div><button class="btn sm primary" id="updPill" hidden>Update available</button>
+      <div class="row"><button class="btn sm ghost" id="theme">◐</button><button class="btn sm ghost" id="voiceBtn" title="Hands-free: say “Hey Jarvis”">Jarvis</button></div>
       <div class="hint" id="conn">connecting…</div>
     </div>
   </nav>
@@ -259,11 +359,11 @@ function dotFor(s){return{running:"run",queued:"run",active:"run",waiting_for_hu
 function taskCard(t,{answer=false}={}){
   const prog=S.progress[t.id];
   return `<div class="card ${t.status==="waiting_for_human"?"attn":""}" data-open-task="${t.id}">
-    <div class="ct"><span class="dot ${dotFor(t.status)}"></span><div class="ttl">${KIND_ICON[t.kind]||""} ${esc(t.title||t.goal)}</div><span class="pill ${t.status}">${t.status.replace(/_/g," ")}</span></div>
+    <div class="ct"><span class="dot ${dotFor(t.status)}"></span><div class="ttl">${esc(t.title||t.goal)}</div><span class="pill ${t.status}">${t.status.replace(/_/g," ")}</span></div>
     <div class="meta"><span>${esc(t.kind)}·${esc(t.tier)}</span>${t.provider?`<span>${esc(t.provider)}${t.model?" · "+esc(t.model):""}</span>`:""}${t.cost_usd?`<span>${money(t.cost_usd)}</span>`:""}<span>${ago(t.updated_at)}</span>${t.goal_id&&S.goals[t.goal_id]?`<span>◎ ${esc(S.goals[t.goal_id].title.slice(0,40))}</span>`:""}</div>
-    ${t.status==="waiting_for_human"?`<div class="sum" style="color:var(--warn)">❓ ${esc(t.question)}</div>`:t.summary&&t.status!=="running"?`<div class="sum">${esc(t.summary)}</div>`:""}
+    ${t.status==="waiting_for_human"?`<div class="sum" style="color:var(--warn)">${esc(t.question)}</div>`:t.summary&&t.status!=="running"?`<div class="sum">${esc(t.summary)}</div>`:""}
     ${t.status==="running"?`<div class="prog" data-prog="${t.id}">${prog?"› "+esc(prog):"› working…"}</div>`:""}
-    ${answer&&t.status==="waiting_for_human"?`<div class="answer" data-stop><input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button></div>`:""}
+    ${answer&&t.status==="waiting_for_human"?`<div class="answer" data-stop>${(t.meta||{}).question_kind==="approval"?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`:`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div>`:""}
   </div>`;
 }
 function goalCard(g,{answer=false}={}){
@@ -271,42 +371,145 @@ function goalCard(g,{answer=false}={}){
   const gt=tasks().filter(t=>t.goal_id===g.id),act=gt.filter(t=>ACTIVE.includes(t.status)).length;
   const thought=(g.meta||{}).last_thought;
   return `<div class="card ${["blocked","paused"].includes(g.status)?"attn":""}" data-open-goal="${g.id}">
-    <div class="ct"><span class="dot ${dotFor(g.status)}"></span><div class="ttl">◎ ${esc(g.title)}</div><span class="pill ${g.status}">${g.status}</span></div>
+    <div class="ct"><span class="dot ${dotFor(g.status)}"></span><div class="ttl">${esc(g.title)}</div><span class="pill ${g.status}">${g.status}</span></div>
     <div class="meta"><span>step ${g.steps}</span><span>${gt.length} tasks${act?` · ${act} active`:""}</span><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><span>${ago(g.updated_at)}</span></div>
-    ${g.question&&["blocked","paused"].includes(g.status)?`<div class="sum" style="color:var(--warn)">❓ ${esc(g.question)}</div>`:thought?`<div class="sum">💭 ${esc(thought)}</div>`:""}
+    ${g.question&&["blocked","paused"].includes(g.status)?`<div class="sum" style="color:var(--warn)">${esc(g.question)}</div>`:thought?`<div class="sum">${esc(thought)}</div>`:""}
     <div class="bar"><i style="width:${pct}%"></i></div>
     ${answer&&g.status==="blocked"?`<div class="answer" data-stop><input class="f" placeholder="Answer the director…" data-answer-goal="${g.id}"><button class="btn primary" data-send-goal="${g.id}">Send</button></div>`:""}
     ${answer&&g.status==="paused"?`<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${g.question.startsWith("Budget")?" & extend budget":""}</button></div>`:""}
   </div>`;
 }
 
+/* ---------- projects: sidebar, central dashboard, per-project chat ---------- */
+const projPaths=()=>S.settings?.projects||[];
+const pname=p=>p?p.replace(/\/+$/,"").split("/").pop():"General";
+const inProj=(cwd,p)=>{if(!cwd||!p)return false;const n=p.replace(/^~\//,"").replace(/\/+$/,"");return cwd===p||cwd===n||cwd.endsWith("/"+n)};
+const projOf=cwd=>projPaths().find(p=>inProj(cwd,p))||"";
+const pTasks=p=>tasks().filter(t=>projOf(t.cwd)===p);
+const pGoals=p=>goals().filter(g=>projOf(g.workspace)===p);
+const pAttn=p=>pTasks(p).filter(t=>t.status==="waiting_for_human").length+pGoals(p).filter(g=>["blocked","paused"].includes(g.status)).length;
+const pBusy=p=>pTasks(p).some(t=>["running","queued"].includes(t.status))||pGoals(p).some(g=>g.status==="active");
+const scrollEnd=()=>{const m=$("#main");m.scrollTop=m.scrollHeight};
+function projNav(){$("#projNav").innerHTML=["",...projPaths()].map(p=>{const a=pAttn(p);
+  return `<button class="nav-item pn ${S.view==="project"&&S.proj===p?"on":""}" data-proj="${esc(p)}" title="${esc(p)}"><span class="dot ${a?"warn":pBusy(p)?"run":""}"></span><span class="pnm">${esc(pname(p))}</span>${a?`<span class="n">${a}</span>`:""}</button>`}).join("")}
+async function addProject(){
+  const p=(prompt("Project folder, e.g. ~/code/app")||"").trim();if(!p)return;
+  try{S.settings=await api("/api/settings",{method:"PUT",body:{projects:[...new Set([...projPaths(),p])]}});setView("project",p)}catch(e){toast(e.message)}
+}
+function projGrid(){
+  return `<h2>Projects</h2><div class="pgrid">${["",...projPaths()].map(p=>{const T=pTasks(p),a=pAttn(p),run=T.filter(t=>["running","queued"].includes(t.status)).length,last=T[0];
+    return `<button class="pcard" data-proj="${esc(p)}"><div class="pn1"><span class="dot ${a?"warn":run?"run":""}"></span>${esc(pname(p))}${a?`<span class="n">${a} need you</span>`:""}</div>
+      <div class="hint">${last?esc((last.title||last.goal).slice(0,64)):"No activity yet"}</div>
+      <div class="meta"><span>${T.length} tasks</span>${run?`<span>${run} running</span>`:""}<span>${pGoals(p).length} goals</span>${last?`<span>${ago(last.updated_at)}</span>`:""}</div></button>`}).join("")}
+    <button class="pcard add" id="addProj2">+ Add project</button></div>`;
+}
+function msgTask(t){
+  const kind=(t.meta||{}).question_kind,prog=S.progress[t.id];
+  const head=`<div class="mh"><span class="dot ${dotFor(t.status)}"></span>${esc(t.provider||t.kind)}${t.model?" · "+esc(t.model):""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</div>`;
+  let body;
+  if(["queued","running"].includes(t.status))body=`<div class="think"><i></i><i></i><i></i><span data-prog="${t.id}">${esc(prog||"Working…")}</span></div>`;
+  else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}<div class="answer" data-stop>${kind==="approval"
+    ?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`
+    :`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div></div>`;
+  else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.summary||t.status)}</div><button class="link" data-open-task="${t.id}">Details</button>`;
+  else body=`<div class="md">${md(t.summary||"Done.")}</div>${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
+  return `<div class="u" data-open-task="${t.id}">${esc(t.goal)}</div><div class="a">${head}${body}</div>`;
+}
+const msgGoal=g=>`<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div><div class="a"><div class="mh">Goal · the director is on it</div>${goalCard(g,{answer:true})}</div>`;
+function chatHtml(p){
+  const items=[...pTasks(p).filter(t=>!t.goal_id).map(t=>[t.created_at,msgTask(t)]),...pGoals(p).map(g=>[g.created_at,msgGoal(g)])].sort((a,b)=>a[0]-b[0]);
+  return items.length?items.map(i=>i[1]).join(""):`<div class="blank"><h1>${p?esc(pname(p)):"What can I take off your plate?"}</h1>
+    <p class="sub">${p?"Hand off work in this folder, then come back to the result.":"Ask a question, hand off a task, or set a goal to work on overnight."}</p></div>`;
+}
+function overviewHtml(p){
+  const T=pTasks(p),G=pGoals(p),day=Date.now()/1000-86400,cost=T.reduce((a,t)=>a+(t.cost_usd||0),0);
+  const attnT=T.filter(t=>t.status==="waiting_for_human"),attnG=G.filter(g=>["blocked","paused"].includes(g.status));
+  return statsHtml(T,G,["Spent",money(cost),"list price, all time"],["Done · 24 h",T.filter(t=>t.status==="completed"&&t.updated_at>day).length,`${T.length} tasks total`])
+   +(attnT.length||attnG.length?`<h2>Needs you</h2><div class="cards">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`:"")
+   +`<h2>Goals</h2><div class="cards">${G.map(g=>goalCard(g)).join("")||`<div class="empty">No goals in this project.</div>`}</div>`
+   +`<div id="schedBox">${schedHtml(p)}</div>`
+   +`<h2>Recent tasks</h2><div class="cards">${T.slice(0,10).map(t=>taskCard(t)).join("")||`<div class="empty">Nothing yet.</div>`}</div>`;
+}
+function projectView(page,full){
+  const p=S.proj,tab=S.ptab||"chat";
+  if(!full&&$("#thread")){projRefresh();return}
+  page.className="page"+(tab==="chat"?"":" wide");
+  const ch=chatHtml(p);
+  page.innerHTML=`<div class="phead"><div><h1>${esc(pname(p))}</h1><div class="hint mono">${esc(p||"Questions and research without a project folder")}</div></div><span class="spacer"></span>
+    <div class="seg" id="ptab">${["chat","overview"].map(x=>`<button data-t="${x}" class="${tab===x?"on":""}">${x[0].toUpperCase()+x.slice(1)}</button>`).join("")}</div></div>
+    ${tab==="chat"?`<div class="thread" id="thread">${ch}</div><div class="dock"><div class="composer"><textarea id="pcmd" rows="1" placeholder="Message ${esc(pname(p))} — ask, delegate, or set a goal"></textarea>
+      <div class="crow"><div class="seg" id="pmode">${["auto","ask","task","goal"].map(m=>`<button data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div><span class="spacer"></span><button class="send" id="psend" title="Send">↑</button></div></div></div>`
+    :`<div id="povr">${overviewHtml(p)}</div>`}`;
+  $$("#ptab button").forEach(b=>b.onclick=()=>{S.ptab=b.dataset.t;projectView(page,true)});
+  if(tab==="chat"){
+    $("#thread")._h=ch;const c=$("#pcmd");
+    c.addEventListener("input",()=>{c.style.height="auto";c.style.height=Math.min(240,c.scrollHeight)+"px"});
+    c.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendProject()}});
+    $("#psend").onclick=sendProject;
+    $$("#pmode button").forEach(b=>b.onclick=()=>{S.mode=b.dataset.mode;$$("#pmode button").forEach(x=>x.classList.toggle("on",x===b))});
+    scrollEnd();c.focus();
+  }else reloadScheds(p);
+}
+function projRefresh(){
+  const th=$("#thread"),typing=el=>el?.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select");
+  if(th&&!typing(th)){const h=chatHtml(S.proj);if(th._h!==h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;th.innerHTML=h;th._h=h;if(near)scrollEnd()}}
+  const po=$("#povr");if(po&&!typing(po))po.innerHTML=overviewHtml(S.proj);
+}
+async function sendProject(){
+  const c=$("#pcmd"),text=c.value.trim();if(!text)return;$("#psend").disabled=true;
+  try{const r=await post("/api/command",{text,mode:S.mode,cwd:S.proj});c.value="";c.style.height="auto";
+    if(r.goal)S.goals[r.goal.id]=r.goal;else S.tasks[r.task.id]=r.task;render();scrollEnd()}
+  catch(e){toast(e.message)}finally{$("#psend").disabled=false;c.focus()}
+}
+
+/* ---------- recurring tasks ---------- */
+const CRON_LABEL={"0 * * * *":"Hourly","0 9 * * *":"Daily 09:00","0 9 * * 1-5":"Weekdays 09:00","0 9 * * 1":"Mondays 09:00"};
+function schedHtml(p){
+  const L=(S.scheds||[]).filter(s=>p===null||projOf(s.cwd)===p);
+  return `<h2>Recurring</h2><div class="cards">${L.map(s=>`<div class="card"><div class="ct"><span class="dot ${s.enabled?"ok":""}"></span><div class="ttl">${esc(s.prompt.slice(0,90))}</div>
+    <button class="btn sm" data-sch-run="${s.id}">Run now</button><button class="btn sm" data-sch-tog="${s.id}" data-on="${s.enabled}">${s.enabled?"Pause":"Resume"}</button><button class="btn sm danger" data-sch-del="${s.id}">Delete</button></div>
+    <div class="meta"><span>${esc(CRON_LABEL[s.cron]||s.cron)}</span><span>${s.enabled?"next "+new Date(s.next_run*1000).toLocaleString([],{weekday:"short",hour:"2-digit",minute:"2-digit"}):"paused"}</span>${s.last_run?`<span>last ${ago(s.last_run)}</span>`:""}${p===null&&s.cwd?`<span>${esc(pname(projOf(s.cwd)||s.cwd))}</span>`:""}</div></div>`).join("")||`<div class="empty">Nothing scheduled.</div>`}</div>
+    <div class="set schadd"><div class="row"><input class="f" id="sPrompt" placeholder="e.g. Summarise new GitHub issues and flag anything urgent" style="flex:1;min-width:220px">
+    <select class="f" id="sWhen">${[["hourly","Hourly"],["daily","Daily 09:00"],["weekdays","Weekdays 09:00"],["weekly","Mondays 09:00"],["custom","Custom cron…"]].map(([k,l])=>`<option value="${k}">${l}</option>`).join("")}</select>
+    <input class="f mono" id="sCron" placeholder="m h dom mon dow" hidden style="width:150px"><button class="btn primary" id="sAdd" data-p="${esc(p??"")}">Schedule</button></div>
+    <p class="hint" style="margin:8px 0 0">Scheduled runs wait for your approval before anything risky, like sending or deploying.</p></div>`;
+}
+async function reloadScheds(p){
+  try{S.scheds=(await api("/api/schedules")).schedules}catch{return}
+  const b=$("#schedBox");if(b&&!b.contains(document.activeElement))b.innerHTML=schedHtml(p)
+}
+const schedScope=()=>S.view==="project"?S.proj:null;
+
 /* ---------- views ---------- */
-const VIEWS={home,goals:goalsView,tasks:tasksView,agents:agentsView,memory:memoryView,settings:settingsView};
-function setView(v){S.view=v;$$(".nav-item").forEach(b=>b.classList.toggle("on",b.dataset.view===v));if(location.hash.slice(1)!==v)history.replaceState(null,"","#"+v);$("#main").scrollTop=0;render(true)}
-window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(VIEWS[v]&&v!==S.view)setView(v)});
+const VIEWS={home,project:projectView,goals:goalsView,tasks:tasksView,agents:agentsView,memory:memoryView,settings:settingsView};
+function setView(v,proj=""){S.view=v;S.proj=v==="project"?proj:"";$$(".nav-item[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===v));
+  const h=v==="project"?"p/"+encodeURIComponent(S.proj):v;if(location.hash.slice(1)!==h)history.replaceState(null,"","#"+h);$("#main").scrollTop=0;render(true)}
+function fromHash(){const h=location.hash.slice(1);return h.startsWith("p/")?["project",decodeURIComponent(h.slice(2))]:VIEWS[h]&&h!=="project"?[h,""]:null}
+window.addEventListener("hashchange",()=>{const r=fromHash();if(r&&(r[0]!==S.view||r[1]!==S.proj))setView(...r)});
 function render(full){
   const attn=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length;
   const run=tasks().filter(t=>t.status==="running").length, ag=goals().filter(g=>g.status==="active").length;
-  const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);n("#nRun",run);n("#nGoals",ag);
+  const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);n("#nRun",run);n("#nGoals",ag);projNav();
   document.title=attn?`(${attn}) Desk Agent`:"Desk Agent";
-  const page=$("#page");
+  const page=$("#page");if(full)page.className="page";
   if(!full&&page.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select"))return softRender();
   VIEWS[S.view](page,full);
 }
-function softRender(){const live=$("#live");if(live&&S.view==="home")live.innerHTML=homeLive();const tl=$("#taskList");if(tl&&S.view==="tasks")tl.innerHTML=taskListHtml();const gl=$("#goalList");if(gl&&S.view==="goals")gl.innerHTML=goalListHtml()}
+function softRender(){if(S.view==="project")projRefresh();if($("#live")&&S.view==="home")homeRefresh();const tl=$("#taskList");if(tl&&S.view==="tasks")tl.innerHTML=taskListHtml();const gl=$("#goalList");if(gl&&S.view==="goals")gl.innerHTML=goalListHtml()}
 
 function home(page,full){
-  if(!full&&$("#composer")){$("#live").innerHTML=homeLive();return}
+  if(!full&&$("#composer")){homeRefresh();return}
   const name=(S.settings?.operator?.name||"").split(" ")[0];
   const h=new Date().getHours(),greet=h<5?"Working late":h<12?"Good morning":h<18?"Good afternoon":"Good evening";
-  page.innerHTML=`<h1>${greet}${name?", "+esc(name):""}</h1><p class="sub">Ask a question, hand off a task, or set a goal to work on overnight.</p>
+  page.className="page wide";
+  page.innerHTML=`<h1>${greet}${name?", "+esc(name):""}</h1><p class="sub">Your central board: every project, goal and schedule in one place.</p>
   <div class="composer" id="composer">
-    <textarea id="cmd" rows="2" placeholder="e.g. “Research the best open-source vector databases and compare them”, “Fix the failing tests in ~/code/api”, or “Goal: get my blog to 10 posts by Friday”"></textarea>
+    <textarea id="cmd" rows="2" placeholder="Ask, delegate, or set a goal"></textarea>
     <div class="crow">
       <div class="seg" id="modeSeg">${["auto","ask","task","goal"].map(m=>`<button data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div>
       <button class="btn ghost sm" id="advBtn">Options</button>
-      <span class="spacer"></span><span class="hint"><span class="kbd">↵</span> send · <span class="kbd">⇧↵</span> newline · <span class="kbd">/</span> focus</span>
-      <button class="btn primary" id="send">Send</button>
+      <span class="spacer"></span><span class="hint"><span class="kbd">↵</span> send · <span class="kbd">/</span> focus</span>
+      <button class="send" id="send" title="Send">↑</button>
     </div>
     <div class="adv" id="adv">
       <select class="f" id="optKind"><option value="auto">Kind: auto</option><option value="ask">💬 Ask</option><option value="research">🔎 Research</option><option value="code">⌨ Code</option><option value="web">🌐 Browser</option></select>
@@ -316,8 +519,9 @@ function home(page,full){
       <datalist id="projList">${(S.settings?.projects||[]).map(p=>`<option value="${esc(p)}">`).join("")}</datalist>
     </div>
   </div>
-  <div id="brief"></div><div id="live">${homeLive()}</div>`;
-  loadBrief();
+  <div id="stats">${homeStats()}</div>
+  <div class="cols"><div class="l" id="live">${homeLive()}</div><aside class="r"><div id="side">${homeSide()}</div><div id="brief"></div><div id="schedBox">${schedHtml(null)}</div></aside></div>`;
+  loadBrief();reloadScheds(null);
   const cmd=$("#cmd");cmd.focus();
   cmd.addEventListener("input",()=>{cmd.style.height="auto";cmd.style.height=Math.min(300,cmd.scrollHeight)+"px"});
   cmd.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}});
@@ -327,27 +531,39 @@ function home(page,full){
 }
 async function loadBrief(){
   try{const b=await api("/api/briefing");if(!$("#brief")||!(b.finished||b.failed||b.needs_you))return;
-    $("#brief").innerHTML=`<div class="set" style="margin-top:18px"><div class="row"><h4>☀ Since you were away</h4><span class="spacer"></span><button class="btn sm" id="briefSay">🔊 Read it</button></div>
+    $("#brief").innerHTML=`<div class="set" style="margin-top:18px"><div class="row"><h4>Since you were away</h4><span class="spacer"></span><button class="btn sm" id="briefSay">Read it</button></div>
       <ul style="margin:8px 0 0 18px;padding:0">${b.parts.slice(1).map(p=>`<li style="margin:3px 0">${esc(p)}</li>`).join("")}</ul></div>`;
     $("#briefSay").onclick=()=>{if(V.ws){V.out?.resume();vSend({type:"text",text:"good morning"})}else{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(b.spoken))}}}catch{}
 }
-function homeLive(){
-  const T=tasks(),G=goals();
-  const attnT=T.filter(t=>t.status==="waiting_for_human"),attnG=G.filter(g=>["blocked","paused"].includes(g.status));
-  const activeG=G.filter(g=>g.status==="active"),run=T.filter(t=>["running","queued"].includes(t.status)&&!t.goal_id);
-  const recent=T.filter(t=>!ACTIVE.includes(t.status)).slice(0,8);
-  const st=S.health?.stats||{};
-  let h="";
-  if(S.execs.length&&!S.execs.some(e=>e.available&&e.enabled))h+=`<div class="set" style="margin-top:18px;border-color:var(--warn)"><h4>No executor available yet</h4>
+const homeData=()=>{const T=tasks(),G=goals();return{T,G,
+  attnT:T.filter(t=>t.status==="waiting_for_human"),attnG:G.filter(g=>["blocked","paused"].includes(g.status)),
+  activeG:G.filter(g=>g.status==="active"),run:T.filter(t=>["running","queued"].includes(t.status)&&!t.goal_id)}};
+function homeRefresh(){$("#stats").innerHTML=homeStats();$("#live").innerHTML=homeLive();$("#side").innerHTML=homeSide()}
+function statsHtml(T,G,c3,c4){
+  const cell=(k,v,d,c="")=>`<div class="stat ${c}"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+  const run=T.filter(t=>t.status==="running"),aG=G.filter(g=>g.status==="active"),nT=T.filter(t=>t.status==="waiting_for_human").length,nG=G.filter(g=>["blocked","paused"].includes(g.status)).length,needs=nT+nG;
+  return `<div class="stats">${cell("Working on",run.length+aG.length,esc(run[0]?(run[0].title||run[0].goal).slice(0,46):aG[0]?aG[0].title.slice(0,46):"idle"),run.length+aG.length?"acc":"")}
+    ${cell("Needs you",needs,needs?`${nG} goal${nG===1?"":"s"}, ${nT} task${nT===1?"":"s"}`:"all clear",needs?"warn":"")}${cell(...c3)}${cell(...c4)}</div>`;
+}
+function homeStats(){
+  const st=S.health?.stats||{},sp=S.health?.spent||{api:0,subscription:0};
+  return statsHtml(tasks(),goals(),["API spend",`<small>$</small>${(sp.api||0).toFixed(2)}`,`≈${money(sp.subscription)} plan value`],["Done · 24 h",st.today_tasks??0,`${((st.today_tokens||0)/1000).toFixed(1)}k tokens`]);
+}
+function homeSide(){
+  const {attnT,attnG}=homeData();let h="";
+  if(S.execs.length&&!S.execs.some(e=>e.available&&e.enabled))h+=`<div class="set" style="margin-top:26px;border-color:var(--warn)"><h4>No executor available yet</h4>
     <p class="hint">Install <a href="https://docs.anthropic.com/en/docs/claude-code" target="_blank">Claude Code</a> or Codex (the ChatGPT desktop app includes it) and log in, or add an API key.</p><button class="btn" data-view="settings">Open Settings → Executors</button></div>`;
-  if(!T.length&&!G.length)h+=`<h2>Try</h2><div class="row">${EXAMPLES.map(([m,x])=>`<button class="btn" data-example="${esc(m)}|${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
-  if(attnT.length||attnG.length)h+=`<h2>⚠ Needs you</h2><div class="cards">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`;
-  if(activeG.length)h+=`<h2>◎ Goals in progress</h2><div class="cards">${activeG.map(g=>goalCard(g)).join("")}</div>`;
-  if(run.length)h+=`<h2>▶ Working on</h2><div class="cards">${run.map(t=>taskCard(t)).join("")}</div>`;
-  h+=`<h2>Recent results</h2>${recent.length?`<div class="cards">${recent.map(t=>taskCard(t)).join("")}</div>`:`<div class="empty">Nothing yet. Try asking something above.</div>`}`;
-  const sp=S.health?.spent||{api:0,subscription:0};
-  h+=`<div class="stats"><div class="stat"><b>${st.today_tasks??0}</b><span>tasks today</span></div><div class="stat"><b>${money(sp.api)}</b><span>API spend (24h)</span></div><div class="stat"><b>≈${money(sp.subscription)}</b><span>plan usage, list price</span></div>
-     <div class="stat"><b>${((st.today_tokens||0)/1000).toFixed(1)}k</b><span>tokens today</span></div><div class="stat"><b>${activeG.length}</b><span>active goals</span></div></div>`;
+  if(attnT.length||attnG.length)h+=`<h2>Needs you</h2><div class="cards" style="margin-top:18px">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`;
+  return h;
+}
+function homeLive(){
+  const {T,G,activeG,run}=homeData();
+  const recent=T.filter(t=>!ACTIVE.includes(t.status)).slice(0,8);
+  let h=projGrid();
+  if(!T.length&&!G.length)h+=`<h2>Try</h2><div class="row" style="margin-top:14px">${EXAMPLES.map(([m,x])=>`<button class="btn" data-example="${esc(m)}|${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+  if(activeG.length)h+=`<h2>Goals in progress</h2><div class="cards">${activeG.map(g=>goalCard(g)).join("")}</div>`;
+  if(run.length)h+=`<h2>Working on</h2><div class="cards">${run.map(t=>taskCard(t)).join("")}</div>`;
+  h+=`<h2>Recent results</h2>${recent.length?`<div class="cards">${recent.map(t=>taskCard(t)).join("")}</div>`:`<div class="empty" style="margin-top:14px">Nothing yet. Try asking something above.</div>`}`;
   return h;
 }
 async function send(){
@@ -490,6 +706,11 @@ async function settingsView(page){
   <h2>Notifications</h2><div class="set"><div class="row"><button class="btn" id="nPerm">Enable desktop notifications</button>
     <input class="f" id="nUrl" placeholder="ntfy server (https://ntfy.sh)" value="${esc(st.notify?.ntfy_url||"")}" style="flex:1"><input class="f" id="nTopic" placeholder="ntfy topic" value="${esc(st.notify?.ntfy_topic||"")}"><button class="btn" id="nTest">Test</button></div>
     <p class="hint">ntfy pushes to your phone when a goal finishes or needs you — handy for overnight runs.</p></div>
+  <h2>Approvals</h2><div class="set"><div class="row"><select class="f" id="apMode">${[["risky","Ask before risky steps (send, publish, deploy, delete, pay)"],["all","Ask before every autonomous step"],["off","Never ask"]].map(([k,l])=>`<option value="${k}" ${(st.approvals?.mode||"risky")===k?"selected":""}>${l}</option>`).join("")}</select></div>
+    <p class="hint">Applies to goal steps and scheduled tasks. What you ask for directly never waits. On your phone, Approve / Reject buttons arrive with the ntfy notification once desk has a public URL.</p></div>
+  <h2>Connect your tools</h2><div class="set"><p class="hint" style="margin-top:0">Let Claude Code or Claude Desktop hand work to desk (tools: delegate, status, needs_you, answer).</p>
+    <pre class="mono" style="margin:8px 0;white-space:pre-wrap">claude mcp add desk -- desk-agent mcp</pre>
+    <p class="hint">Remote, over HTTP: <span class="mono">${esc(location.origin)}/mcp</span> with header <span class="mono">Authorization: Bearer &lt;token&gt;</span>. On your phone: open this page, then Share → Add to Home Screen; sharing text or links to desk from any app drops them in the composer.</p></div>
   <h2>Connectors</h2><div class="set"><p class="hint" style="margin-top:0">Mail (IMAP/SMTP), calendars (ICS) and SSH targets live in the connector wizard.</p><a class="btn" href="/setup">Open connectors →</a></div>
   <div class="row" style="margin-top:16px;position:sticky;bottom:12px"><span class="spacer"></span><button class="btn primary" id="saveAll">Save settings</button></div>`;
   const drawPref=()=>{$("#prefList").innerHTML=pref.map((p,i)=>`<div class="row" style="padding:4px 0"><span class="mono" style="width:24px;color:var(--faint)">${i+1}</span><span style="flex:1">${esc(p)}</span>
@@ -516,7 +737,7 @@ async function settingsView(page){
     const disabled=$$("[data-en]").filter(c=>!c.checked).map(c=>c.dataset.en);
     S.settings=await api("/api/settings",{method:"PUT",body:{routing:{preference:pref,disabled,kinds,models},
       budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value},
-      update:{mode:$("#updMode").value},
+      update:{mode:$("#updMode").value},approvals:{mode:$("#apMode").value},
       briefing:{enabled:$("#brOn").checked,time:$("#brTime").value||"07:30",push:$("#brPush").checked,speak:$("#brSpeak").checked},
       operator:{name:$("#oName").value.trim(),about:$("#oAbout").value.trim()},
       projects:$("#oProj").value.split("\n").map(x=>x.trim()).filter(Boolean),
@@ -672,6 +893,15 @@ document.addEventListener("click",async e=>{
   const t=e.target;
   if(t.closest("[data-stop]")&&!t.closest("button"))return;
   const v=t.closest("[data-view]");if(v)return setView(v.dataset.view);
+  const pj=t.closest("[data-proj]");if(pj)return setView("project",pj.dataset.proj);
+  if(t.closest("#newChat"))return setView("project","");
+  if(t.closest("#addProj,#addProj2"))return addProject();
+  const ap=t.closest("[data-approve],[data-reject]");if(ap){e.stopPropagation();const yes=ap.dataset.approve!==undefined;await post(`/api/tasks/${ap.dataset.approve||ap.dataset.reject}/answer`,{reply:yes?"approve":"reject"}).catch(x=>toast(x.message));toast(yes?"Approved":"Rejected");return}
+  const sr=t.closest("[data-sch-run]");if(sr){try{await post(`/api/schedules/${sr.dataset.schRun}/run`);toast("Started");reloadScheds(schedScope())}catch(x){toast(x.message)}return}
+  const stg=t.closest("[data-sch-tog]");if(stg){await api(`/api/schedules/${stg.dataset.schTog}`,{method:"PATCH",body:{enabled:stg.dataset.on!=="1"}}).catch(x=>toast(x.message));return reloadScheds(schedScope())}
+  const sd=t.closest("[data-sch-del]");if(sd){await api(`/api/schedules/${sd.dataset.schDel}`,{method:"DELETE"}).catch(x=>toast(x.message));return reloadScheds(schedScope())}
+  if(t.closest("#sAdd")){const when=$("#sWhen").value,cron=when==="custom"?$("#sCron").value.trim():when,prompt=$("#sPrompt").value.trim();if(!prompt)return toast("Say what to run");
+    try{await post("/api/schedules",{prompt,cron,cwd:S.view==="project"?S.proj:""});toast("Scheduled");reloadScheds(schedScope())}catch(x){toast(x.message)}return}
   const ex=t.closest("[data-example]");if(ex){const[m,x]=ex.dataset.example.split("|");S.mode=m;$$("#modeSeg button").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));$("#cmd").value=x;$("#cmd").focus();return}
   const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()}).catch(x=>toast(x.message));toast("Sent")}return}
   const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()}).catch(x=>toast(x.message));toast("Sent")}return}
@@ -682,9 +912,10 @@ document.addEventListener("click",async e=>{
   const ot=t.closest("[data-open-task]");if(ot)return openTask(ot.dataset.openTask);
   const og=t.closest("[data-open-goal]");if(og)return openGoal(og.dataset.openGoal);
 });
+document.addEventListener("change",e=>{if(e.target.id==="sWhen")$("#sCron").hidden=e.target.value!=="custom"});
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"&&S.drawer)closeDrawer();
-  if(e.key==="/"&&!e.target.matches("input,textarea,select")){e.preventDefault();if(S.view!=="home")setView("home");setTimeout(()=>$("#cmd")?.focus(),0)}
+  if(e.key==="/"&&!e.target.matches("input,textarea,select")){e.preventDefault();if(S.view!=="home"&&S.view!=="project")setView("home");setTimeout(()=>($("#cmd")||$("#pcmd"))?.focus(),0)}
   if(e.key==="Enter"&&e.target.matches("[data-answer-task],[data-answer-goal],[data-agent]")){const b=e.target.parentElement.querySelector("button");b?.click()}
 });
 $("#scrim").onclick=closeDrawer;
@@ -701,12 +932,16 @@ async function refreshExecs(){
   }catch{}
 }
 (async function boot(){
-  document.documentElement.dataset.theme=localStorage.getItem("desk_theme")||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");
+  document.documentElement.dataset.theme=localStorage.getItem("desk_theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
   try{const a=await (await fetch("/api/auth"+(token()?"?token="+encodeURIComponent(token()):""))).json();if(a.required&&!a.ok){$("#login").classList.add("on");return}}catch{}
   try{S.settings=await api("/api/settings")}catch{}
   await refreshExecs();setInterval(refreshExecs,30000);
-  const v=location.hash.slice(1);if(VIEWS[v])S.view=v;
-  setView(S.view);connect();
+  const q=new URLSearchParams(location.search),shared=["title","text","url"].map(k=>q.get(k)).filter(Boolean).join("\n");
+  if(shared)history.replaceState(null,"","/"+location.hash);
+  const r=fromHash();if(r){S.view=r[0];S.proj=r[1]}if(shared)S.view="home";
+  setView(S.view,S.proj);connect();
+  if(shared)setTimeout(()=>{const c=$("#cmd");if(c){c.value=shared;c.focus()}},60);
+  if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
   if(S.settings?.voice?.autostart)navigator.permissions?.query({name:"microphone"}).then(p=>p.state==="granted"&&voiceStart()).catch(()=>{});
 })();
 </script>

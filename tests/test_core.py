@@ -457,3 +457,93 @@ def test_update_check_and_apply_guards(client, monkeypatch):
     monkeypatch.setattr(update, "_git", lambda *a, **k: " M server/main.py")  # dirty tree
     assert "local changes" in update.apply()["output"]
     update._cache["data"] = None
+
+
+# ---- delegation layer ------------------------------------------------------
+def test_cron_next_after():
+    import datetime as dt
+    from server import schedules
+
+    base = dt.datetime(2026, 12, 8, 10, 15).timestamp()  # a Tuesday
+    nxt = lambda e: dt.datetime.fromtimestamp(schedules.next_after(e, base))  # noqa: E731
+    assert nxt("daily") == dt.datetime(2026, 12, 9, 9, 0)
+    assert nxt("*/20 * * * *") == dt.datetime(2026, 12, 8, 10, 20)
+    assert nxt("0 9 * * 1") == dt.datetime(2026, 12, 14, 9, 0)  # Monday
+    assert nxt("0 9 * * 1-5") == dt.datetime(2026, 12, 9, 9, 0)
+    for bad in ("", "* * * *", "61 * * * *", "*/0 * * * *"):
+        with pytest.raises(ValueError):
+            schedules.parse(bad)
+
+
+def test_signed_links(tmp_path, monkeypatch):
+    from server import config, links
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    sig = links.sign("task", "abc", "approve")
+    assert links.verify("task", "abc", "approve", sig)
+    assert not links.verify("task", "abc", "reject", sig) and not links.verify("task", "xyz", "approve", sig)
+    assert not links.verify("task", "abc", "approve", "1.deadbeef") and not links.verify("task", "abc", "approve", "")
+
+
+def test_risky_gate():
+    from server.orchestrator import RISKY_RE
+
+    assert RISKY_RE.search("Send an email to the client with the invoice") and RISKY_RE.search("deploy to production")
+    assert not RISKY_RE.search("Summarise the top Hacker News story") and not RISKY_RE.search("fix the failing tests")
+
+
+def _rpc(client, method, params=None, i=1):
+    return client.post("/mcp", json={"jsonrpc": "2.0", "id": i, "method": method, "params": params or {}}).json()
+
+
+def test_mcp_delegate_and_status(client):
+    assert _rpc(client, "initialize")["result"]["serverInfo"]["name"] == "desk-agent"
+    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer"}
+    r = _rpc(client, "tools/call", {"name": "delegate", "arguments": {"text": "what is 2+2", "mode": "ask"}})["result"]
+    tid = r["content"][0]["text"].split()[2].rstrip(":")
+    wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] in ("completed", "failed"))
+    st = _rpc(client, "tools/call", {"name": "status", "arguments": {"id": tid}})["result"]
+    assert not st["isError"] and tid in st["content"][0]["text"]
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+
+
+def test_schedule_api(client):
+    assert client.post("/api/schedules", json={"prompt": "x", "cron": "nope"}).status_code == 400
+    s = client.post("/api/schedules", json={"prompt": "what is 3+3", "cron": "hourly", "mode": "ask"}).json()
+    assert s["cron"] == "0 * * * *" and s["next_run"] > time.time()
+    ran = client.post(f"/api/schedules/{s['id']}/run").json()
+    assert ran["type"] == "task"
+    assert client.get("/api/tasks").json()["tasks"][0]["meta"].get("scheduled") == s["id"]
+    assert client.patch(f"/api/schedules/{s['id']}", json={"enabled": False}).json()["enabled"] == 0
+    client.delete(f"/api/schedules/{s['id']}")
+    assert not client.get("/api/schedules").json()["schedules"]
+
+
+def test_signed_reply_only_while_waiting(client):
+    from server import links
+
+    assert client.post("/a/task/nope/approve?sig=1.bad").status_code == 403
+    sig = links.sign("task", "nope", "approve")
+    assert client.post(f"/a/task/nope/approve?sig={sig}").status_code == 409  # valid link, nothing waiting
+    assert client.get("/reply/task/nope?sig=bad").status_code == 403
+
+
+def test_pwa_files(client):
+    assert client.get("/manifest.webmanifest").json()["share_target"]["params"]["text"] == "text"
+    assert client.get("/sw.js").status_code == 200
+    assert client.get("/icon-192.png").content[:4] == b"\x89PNG"
+    assert client.get("/favicon.ico").status_code == 200
+
+
+def test_approval_gate_for_scheduled_risky_task(client):
+    from server import links
+
+    s = client.post("/api/schedules", json={"prompt": "Send an email to the team with the weekly summary", "cron": "weekly", "mode": "ask"}).json()
+    tid = client.post(f"/api/schedules/{s['id']}/run").json()["task"]["id"]
+    t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "waiting_for_human" and x)
+    assert t["meta"]["question_kind"] == "approval"
+    assert client.post(f"/a/task/{tid}/approve?sig={links.sign('task', tid, 'reject')}").status_code == 403  # sig is per action
+    assert client.post(f"/a/task/{tid}/reject?sig={links.sign('task', tid, 'reject')}").status_code == 200
+    wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "failed")
+    assert "not approved" in client.get(f"/api/tasks/{tid}").json()["summary"]
+    client.delete(f"/api/schedules/{s['id']}")

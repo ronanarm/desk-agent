@@ -91,6 +91,37 @@ def _submit(path: str, body: dict, wait: bool) -> None:
         time.sleep(1.5)
 
 
+def _ask_text(args: argparse.Namespace) -> str:
+    text = " ".join(args.text)
+    if text == "-":
+        text = sys.stdin.read()
+    if args.clip:
+        import subprocess
+
+        for cmd in (["pbpaste"], ["wl-paste"], ["xclip", "-o", "-selection", "clipboard"]):
+            try:
+                text += "\n\n" + subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+                break
+            except (OSError, subprocess.SubprocessError):
+                continue
+    return text.strip()
+
+
+def _mcp_stdio() -> None:
+    """Newline-delimited JSON-RPC from the client, forwarded to the running desk's /mcp."""
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            r = httpx.post(_url("/mcp"), content=line, headers={**_headers(), "Content-Type": "application/json"}, timeout=120)
+            if r.content:
+                print(r.text.replace("\n", " "), flush=True)
+        except httpx.HTTPError as exc:
+            msg = json.loads(line)
+            if msg.get("id") is not None:
+                print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32000, "message": f"desk is not reachable: {exc}"}}), flush=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="desk-agent", description="Autonomous desk agent: ask, delegate, pursue goals.")
     ap.add_argument("--version", action="version", version=__version__)
@@ -105,9 +136,11 @@ def main() -> None:
     a.add_argument("--kind", default="auto")
     a.add_argument("--tier", default="auto")
     a.add_argument("--no-wait", action="store_true")
+    a.add_argument("--clip", action="store_true", help="append the clipboard to the request")
     g = sub.add_parser("goal", help="start a long-running goal")
     g.add_argument("text", nargs="+")
     g.add_argument("--budget", type=float)
+    sub.add_parser("mcp", help="MCP server on stdio, for Claude Code / Desktop (proxies to the running desk)")
     sub.add_parser("brief", help="print the morning briefing")
     u = sub.add_parser("update", help="update desk-agent to the latest version")
     u.add_argument("--check", action="store_true", help="only report whether an update is available")
@@ -120,8 +153,10 @@ def main() -> None:
         serve(args)
     elif args.cmd == "doctor":
         doctor(args)
+    elif args.cmd == "mcp":
+        _mcp_stdio()
     elif args.cmd == "ask":
-        _submit("/api/command", {"text": " ".join(args.text), "mode": "task", "kind": args.kind, "tier": args.tier}, not args.no_wait)
+        _submit("/api/command", {"text": _ask_text(args), "mode": "task", "kind": args.kind, "tier": args.tier}, not args.no_wait)
     elif args.cmd == "goal":
         _submit("/api/goals", {"objective": " ".join(args.text), **({"max_usd": args.budget} if args.budget is not None else {})}, False)
     elif args.cmd == "update":

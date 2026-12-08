@@ -3,20 +3,22 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import html
 import json
 import ipaddress
 import secrets
 import time
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, briefing, config, providers, settings_store, update
+from . import __version__, agents_hub, briefing, config, links, mcp, providers, schedules, settings_store, update
 from .claude_sessions import digest as claude_digest
 from .db import Database
 from .director import Director
@@ -158,7 +160,8 @@ async def lifespan(app: FastAPI):
     orch.on_attention = _attention
     await orch.start()
     await director.start()
-    bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(update.loop(db, hub))]
+    bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(update.loop(db, hub)),
+          asyncio.create_task(schedules.loop(db, _run_schedule))]
     logger.info(f"desk-agent {__version__} on http://{config.HOST}:{config.PORT}")
     if TOKEN:
         logger.info(f"API token required — {'DESK_TOKEN' if config.TOKEN else config.DATA_DIR / 'token'}")
@@ -180,7 +183,24 @@ async def _attention(spoken: str, task: dict) -> None:
     status = (task or {}).get("status", "")
     title = {"waiting_for_human": "Needs you", "blocked": "Goal needs you", "done": "Goal complete",
              "failed": "Task failed", "paused": "Goal paused"}.get(status, "Desk agent")
-    await push(hub, title, spoken[:300], task)
+    actions, click = _actions(task or {})
+    await push(hub, title, spoken[:300], task, actions, click)
+
+
+def _actions(task: dict) -> tuple[list, str]:
+    """Phone buttons that answer straight from the notification; only when desk has a public URL."""
+    base = public_url()
+    if not base:
+        return [], ""
+    tid, gid, status = task.get("id"), task.get("goal_id"), task.get("status")
+    if status == "waiting_for_human" and tid:
+        if (task.get("meta") or {}).get("question_kind") == "approval":
+            return [("http", "Approve", links.url(base, "task", tid, "approve")), ("http", "Reject", links.url(base, "task", tid, "reject")),
+                    ("view", "Open", base)], base
+        return [("view", "Reply", links.page(base, "task", tid))], base
+    if status in ("blocked", "paused") and gid:
+        return [("view", "Reply", links.page(base, "goal", gid))], base
+    return [], base
 
 
 app = FastAPI(title="Desk Agent", version=__version__, lifespan=lifespan)
@@ -216,10 +236,10 @@ def _authorized(headers: Any, cookies: Any, query: Any) -> bool:
 @app.middleware("http")
 async def auth_mw(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/") or path in ("/", "/setup"):
+    if path.startswith("/api/") or path in ("/", "/setup", "/mcp"):
         if not _same_origin(request.headers):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
-        if path.startswith("/api/") and path != "/api/auth" and not _authorized(request.headers, request.cookies, request.query_params):
+        if (path.startswith("/api/") or path == "/mcp") and path != "/api/auth" and not _authorized(request.headers, request.cookies, request.query_params):
             return JSONResponse({"detail": "token required"}, status_code=401)
     return await call_next(request)
 
@@ -256,26 +276,29 @@ async def ws_events(ws: WebSocket) -> None:
 
 
 # ---- the one input box --------------------------------------------------
-@app.post("/api/command")
-async def command(body: CommandIn) -> dict:
-    text = body.text.strip()
+async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: str = "auto", provider: str = "",
+                       cwd: str = "", meta: Optional[dict] = None) -> dict:
+    text = text.strip()
     if not text:
         raise HTTPException(400, "say something")
-    mode = body.mode
     if mode == "auto":
         low = f" {text.lower()} "
         mode = "goal" if any(h in low for h in GOAL_HINTS) else "task"
     try:
         if mode == "goal":
-            goal = await director.create(text.removeprefix("goal:").strip(), workspace=body.cwd)
+            goal = await director.create(text.removeprefix("goal:").strip(), workspace=cwd)
             return {"type": "goal", "goal": goal}
-        kind = body.kind
         if mode == "ask" and kind == "auto":
             kind = "research" if classify(text) == "research" else "ask"
-        task = await orch.submit(text, kind=kind, tier=body.tier, provider=body.provider, cwd=body.cwd)
+        task = await orch.submit(text, kind=kind, tier=tier, provider=provider, cwd=cwd, meta=meta)
         return {"type": "task", "task": public(task)}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+
+
+@app.post("/api/command")
+async def command(body: CommandIn) -> dict:
+    return await _run_command(body.text, body.mode, body.kind, body.tier, body.provider, body.cwd)
 
 
 # ---- tasks --------------------------------------------------------------
@@ -525,7 +548,7 @@ async def get_settings() -> dict:
 
 @app.put("/api/settings")
 async def put_settings(body: dict) -> dict:
-    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update")}
+    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update", "approvals")}
     if "routing" in allowed and isinstance(allowed["routing"], dict):
         # lists replace rather than merge
         r = settings_store.get()["routing"]
@@ -753,6 +776,130 @@ async def browser_input(task_id: str, body: BrowserIn) -> dict:
         raise HTTPException(500, str(exc)[:300])
 
 
+# ---- schedules ------------------------------------------------------------
+class ScheduleIn(BaseModel):
+    prompt: str
+    cron: str
+    mode: str = "task"
+    cwd: str = ""
+
+
+async def _run_schedule(s: dict) -> dict:
+    return await _run_command(s["prompt"], s["mode"], cwd=s["cwd"], meta={"scheduled": s["id"]})
+
+
+@app.get("/api/schedules")
+async def list_schedules() -> dict:
+    return {"schedules": await db.list_schedules()}
+
+
+@app.post("/api/schedules")
+async def create_schedule(body: ScheduleIn) -> dict:
+    if not body.prompt.strip():
+        raise HTTPException(400, "say what to run")
+    try:
+        nxt = schedules.next_after(body.cron, time.time())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return await db.create_schedule(body.prompt.strip(), schedules.PRESETS.get(body.cron.strip().lower(), body.cron.strip()), nxt, body.mode, body.cwd)
+
+
+@app.patch("/api/schedules/{sid}")
+async def patch_schedule(sid: str, body: dict) -> dict:
+    if not await db.get_schedule(sid):
+        raise HTTPException(404, "no such schedule")
+    return await db.update_schedule(sid, enabled=int(bool(body.get("enabled"))))  # type: ignore[return-value]
+
+
+@app.post("/api/schedules/{sid}/run")
+async def run_schedule_now(sid: str) -> dict:
+    s = await db.get_schedule(sid)
+    if not s:
+        raise HTTPException(404, "no such schedule")
+    res = await _run_schedule(s)
+    await db.update_schedule(sid, last_run=time.time(), last_id=(res.get("task") or res.get("goal") or {}).get("id", ""))
+    return res
+
+
+@app.delete("/api/schedules/{sid}")
+async def delete_schedule(sid: str) -> dict:
+    await db.delete_schedule(sid)
+    return {"ok": True}
+
+
+# ---- MCP + phone replies ---------------------------------------------------
+@app.post("/mcp")
+async def mcp_endpoint(request: Request) -> Response:
+    try:
+        msg = await request.json()
+    except ValueError:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, status_code=400)
+    api = SimpleNamespace(db=db, orch=orch, director=director, version=__version__,
+                          command=lambda text, mode, cwd: _run_command(text, mode, cwd=cwd))
+    msgs = msg if isinstance(msg, list) else [msg]
+    out = [r for r in [await mcp.handle(m, api) for m in msgs] if r]
+    if not out:
+        return Response(status_code=202)
+    return JSONResponse(out if isinstance(msg, list) else out[0])
+
+
+async def _reply(kind: str, ident: str, text: str) -> str:
+    """Deliver a signed-link reply, but only while the target is still waiting."""
+    if kind == "task":
+        await orch.answer(ident, text)  # KeyError unless waiting
+    else:
+        g = await db.get_goal(ident)
+        if not g or g["status"] not in ("blocked", "paused") or not g["question"]:
+            raise KeyError("goal is not waiting for an answer")
+        await director.answer(ident, text)
+    return "Sent."
+
+
+def _page(body: str, status: int = 200) -> HTMLResponse:
+    return HTMLResponse('<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Desk</title>'
+                        '<style>body{font:17px/1.5 system-ui;max-width:520px;margin:12vh auto;padding:0 20px}textarea{width:100%;font:inherit;'
+                        'padding:10px;box-sizing:border-box}button{font:inherit;padding:10px 18px;margin-top:10px}</style>' + body, status_code=status)
+
+
+@app.post("/a/{kind}/{ident}/{act}")
+async def signed_action(kind: str, ident: str, act: str, sig: str = "") -> HTMLResponse:
+    if kind != "task" or act not in ("approve", "reject") or not links.verify(kind, ident, act, sig):
+        return _page("<p>This link is invalid or has expired.</p>", 403)
+    try:
+        await _reply(kind, ident, "approve" if act == "approve" else "reject")
+    except KeyError:
+        return _page("<p>Already handled.</p>", 409)
+    return _page(f"<p>{'Approved' if act == 'approve' else 'Rejected'}.</p>")
+
+
+@app.get("/reply/{kind}/{ident}")
+async def reply_form(kind: str, ident: str, sig: str = "") -> HTMLResponse:
+    if kind not in ("task", "goal") or not links.verify(kind, ident, "reply", sig):
+        return _page("<p>This link is invalid or has expired.</p>", 403)
+    item = await (db.get_task(ident) if kind == "task" else db.get_goal(ident))
+    q = (item or {}).get("question", "")
+    if not q:
+        return _page("<p>Nothing is waiting on you here.</p>", 409)
+    return _page(f'<h3>{html.escape(q)}</h3><form method=post><textarea name=text rows=4 autofocus></textarea>'
+                 '<button>Send</button></form>')
+
+
+@app.post("/reply/{kind}/{ident}")
+async def reply_submit(kind: str, ident: str, request: Request, sig: str = "") -> HTMLResponse:
+    if kind not in ("task", "goal") or not links.verify(kind, ident, "reply", sig):
+        return _page("<p>This link is invalid or has expired.</p>", 403)
+    from urllib.parse import parse_qs
+
+    text = (parse_qs((await request.body()).decode()).get("text") or [""])[0].strip()
+    if not text:
+        return _page("<p>Write an answer first.</p>", 400)
+    try:
+        await _reply(kind, ident, text)
+    except KeyError:
+        return _page("<p>Already handled.</p>", 409)
+    return _page("<p>Sent. You can close this.</p>")
+
+
 # ---- UI -------------------------------------------------------------------
 @app.get("/")
 async def index() -> FileResponse:
@@ -762,6 +909,20 @@ async def index() -> FileResponse:
 @app.get("/setup")
 async def setup_page() -> FileResponse:
     return FileResponse(UI_DIR / "setup.html", headers={"Cache-Control": "no-cache"})
+
+
+PWA = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/icon-192.png": "image/png",
+       "/icon-512.png": "image/png", "/apple-touch-icon.png": "image/png"}
+
+
+def _pwa_route(path: str, mime: str) -> None:
+    @app.get(path, include_in_schema=False)
+    async def _serve() -> FileResponse:
+        return FileResponse(UI_DIR / "pwa" / path[1:], media_type=mime, headers={"Cache-Control": "no-cache"})
+
+
+for _p, _m in PWA.items():
+    _pwa_route(_p, _m)
 
 
 @app.get("/favicon.ico")

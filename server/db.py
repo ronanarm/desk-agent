@@ -82,6 +82,19 @@ CREATE TABLE IF NOT EXISTS memories (
     pinned     INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS schedules (
+    id         TEXT PRIMARY KEY,
+    prompt     TEXT NOT NULL,
+    cron       TEXT NOT NULL,
+    mode       TEXT NOT NULL DEFAULT 'task',
+    cwd        TEXT NOT NULL DEFAULT '',
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    next_run   REAL NOT NULL DEFAULT 0,
+    last_run   REAL NOT NULL DEFAULT 0,
+    last_id    TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id');
 CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
   INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text);
@@ -260,6 +273,29 @@ class Database:
 
     async def delete_goal(self, goal_id: str) -> None:
         await self.conn.execute("DELETE FROM goals WHERE id=?", (goal_id,))
+        await self.conn.commit()
+
+    # ---- schedules ------------------------------------------------------
+    async def create_schedule(self, prompt: str, cron: str, next_run: float, mode: str = "task", cwd: str = "") -> dict:
+        sid, now = new_id(), time.time()
+        await self.conn.execute("INSERT INTO schedules (id,prompt,cron,mode,cwd,next_run,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                                (sid, prompt, cron, mode, cwd, next_run, now, now))
+        await self.conn.commit()
+        return await self.get_schedule(sid)  # type: ignore[return-value]
+
+    async def get_schedule(self, sid: str) -> Optional[dict]:
+        return await self._one("SELECT * FROM schedules WHERE id=?", (sid,))
+
+    async def list_schedules(self) -> list[dict]:
+        return await self._all("SELECT * FROM schedules ORDER BY created_at")
+
+    async def update_schedule(self, sid: str, **fields: Any) -> Optional[dict]:
+        if fields:
+            await self._update("schedules", sid, fields)
+        return await self.get_schedule(sid)
+
+    async def delete_schedule(self, sid: str) -> None:
+        await self.conn.execute("DELETE FROM schedules WHERE id=?", (sid,))
         await self.conn.commit()
 
     # ---- events ---------------------------------------------------------

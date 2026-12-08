@@ -40,13 +40,13 @@ Reply with exactly one JSON object and nothing else. Actions:
 {"action":"scroll","direction":"down"|"up"}
 {"action":"back"}
 {"action":"read"}   (returns the page's main text instead of the outline)
-{"action":"ask_human","question":"...","kind":"question"|"login"}
+{"action":"ask_human","question":"...","kind":"question"|"login"|"approval"}
 {"action":"done","summary":"the answer / what happened, max 120 words"}
 
 Rules: prefer credential over typing secrets. If you hit a login/2FA wall you cannot
 solve with stored credentials, use ask_human with kind "login". Never buy, pay, send
 messages or submit irreversible forms unless the objective explicitly says so — ask_human
-first. Be economical: one action per step, and stop with done as soon as the objective is
+with kind "approval" first. Be economical: one action per step, and stop with done as soon as the objective is
 satisfied or clearly impossible. Start with goto if the page is blank.
 """
 
@@ -295,7 +295,7 @@ async def run(ctx: Any) -> dict[str, Any]:
                 continue
             if action == "ask_human":
                 kind = str(step.get("kind", "question"))
-                reply = await ctx.ask_human(str(step.get("question", "Need input")), kind=kind if kind in ("question", "login") else "question")
+                reply = await ctx.ask_human(str(step.get("question", "Need input")), kind=kind if kind in ("question", "login", "approval") else "question")
                 history.append(f"asked human, reply: {reply[:160]}")
                 continue
             try:
