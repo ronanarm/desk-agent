@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hmac
 import html
 import json
 import ipaddress
 import secrets
+import subprocess
 import time
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -719,11 +721,21 @@ async def search(q: str, limit: int = 6) -> dict:
     return {"backend": web.backend(), "results": await web.search(q, limit)}
 
 
+@functools.lru_cache(maxsize=1)
+def _build() -> str:
+    """Short commit of a git install, so you can tell an update landed (the version number moves rarely)."""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=config.BASE_DIR, capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 @app.get("/api/health")
 async def health() -> dict:
     st = await asyncio.to_thread(providers.status)
     return {
-        "ok": any(p["available"] for p in st), "version": __version__,
+        "ok": any(p["available"] for p in st), "version": __version__, "build": _build(),
         "executors": {p["name"]: p["available"] for p in st},
         "stats": await db.stats(), "search": web.backend(),
         "voice": {"status": voice.status, "sessions": len(voice.sessions)},
