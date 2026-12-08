@@ -8,6 +8,7 @@ import json
 from typing import Any
 
 PROTOCOL = "2025-03-26"
+SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 TOOLS = [
     {"name": "delegate", "description": "Hand work to desk, which runs it on the right executor and model in the background. "
@@ -23,6 +24,14 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "answer", "description": "Answer a question (or reply 'approve' / 'reject') for a waiting task or blocked goal.",
      "inputSchema": {"type": "object", "required": ["id", "text"], "properties": {"id": {"type": "string"}, "text": {"type": "string"}}}},
+    {"name": "follow_up", "description": "Continue a finished task's conversation in the same executor session, like replying in a chat. "
+     "Returns the id of the new turn to check with `status`.",
+     "inputSchema": {"type": "object", "required": ["id", "text"], "properties": {"id": {"type": "string", "description": "A completed task id"},
+                                                                                  "text": {"type": "string"}}}},
+    {"name": "cancel", "description": "Stop a queued or running task, or cancel a goal.",
+     "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}},
+    {"name": "recent", "description": "The latest finished results (title, status, short summary), newest first.",
+     "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 50}}}},
 ]
 
 
@@ -70,6 +79,34 @@ async def _call(name: str, a: dict, api: Any) -> dict:
         except KeyError as exc:
             return _text(str(exc), True)
         return _text("Sent.")
+    if name == "follow_up":
+        ident, text = str(a.get("id", "")), str(a.get("text", "")).strip()
+        t = await db.get_task(ident)
+        if not t:
+            return _text(f"No task {ident}", True)
+        if not text:
+            return _text("empty message", True)
+        if t["status"] != "completed" or not t["session_id"]:
+            return _text(f"Task {ident} is {t['status']} and has no session to continue; use delegate instead.", True)
+        nt = await api.orch.followup(ident, text)
+        return _text(f"Started task {nt['id']}: continuing {t['title'][:80]}. Check it with status.")
+    if name == "cancel":
+        ident = str(a.get("id", ""))
+        if await db.get_task(ident):
+            t = await api.orch.cancel(ident)
+            return _text(f"Task {ident} is {t['status']}.")
+        if await db.get_goal(ident):
+            g = await api.director.set_status(ident, "cancelled")
+            return _text(f"Goal {ident} is {g['status']}.")
+        return _text(f"No task or goal {ident}", True)
+    if name == "recent":
+        try:
+            limit = max(1, min(50, int(a.get("limit", 10))))
+        except (TypeError, ValueError):
+            limit = 10
+        done = [t for t in await db.list_tasks(100, light=True) if t["status"] in ("completed", "failed", "cancelled")][:limit]
+        return _text(json.dumps([{"id": t["id"], "title": t["title"], "status": t["status"], "summary": (t["summary"] or "")[:400]}
+                                 for t in done]) if done else "Nothing has finished yet.")
     return _text(f"unknown tool {name}", True)
 
 
@@ -80,7 +117,8 @@ async def handle(msg: dict, api: Any) -> dict | None:
         return None
     ok = lambda result: {"jsonrpc": "2.0", "id": mid, "result": result}  # noqa: E731
     if method == "initialize":
-        return ok({"protocolVersion": PROTOCOL, "capabilities": {"tools": {}}, "serverInfo": {"name": "desk-agent", "version": api.version}})
+        asked = str((msg.get("params") or {}).get("protocolVersion", ""))
+        return ok({"protocolVersion": asked if asked in SUPPORTED else PROTOCOL, "capabilities": {"tools": {}}, "serverInfo": {"name": "desk-agent", "version": api.version}})
     if method == "ping":
         return ok({})
     if method == "tools/list":

@@ -246,7 +246,8 @@ All routes are JSON under `/api`. Live updates are on `WS /ws/events`.
 | `POST /api/goals/{id}/answer · pause · resume · cancel · step` | |
 | `GET/POST/PATCH/DELETE /api/memory` | memory (`?q=` search, `?kind=`); `/preview?q=`, `/export` |
 | `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/{id}`, `POST …/run` | recurring tasks (`cron`: 5 fields or `hourly/daily/weekdays/weekly`) |
-| `POST /mcp` | MCP over HTTP (JSON-RPC): `delegate`, `status`, `needs_you`, `answer` |
+| `POST /mcp` | MCP over HTTP (JSON-RPC): `delegate`, `status`, `needs_you`, `answer`, `follow_up`, `cancel`, `recent` |
+| `GET /api/mcp` | Connection details for MCP clients (URL, tools; `?reveal=true` adds the token) |
 | `POST /a/task/{id}/approve\|reject?sig=` · `GET/POST /reply/{task\|goal}/{id}?sig=` | signed links used by phone notifications (no token; expire in 3 days) |
 | `GET /api/budget`, `GET /api/briefing`, `POST /api/briefing/send` | spend by billing class and rate-limit state; the morning briefing |
 | `GET /api/update`, `POST /api/update/apply` | check for and install updates |

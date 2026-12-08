@@ -498,13 +498,24 @@ def _rpc(client, method, params=None, i=1):
 
 def test_mcp_delegate_and_status(client):
     assert _rpc(client, "initialize")["result"]["serverInfo"]["name"] == "desk-agent"
-    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer"}
+    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer", "follow_up", "cancel", "recent"}
     r = _rpc(client, "tools/call", {"name": "delegate", "arguments": {"text": "what is 2+2", "mode": "ask"}})["result"]
     tid = r["content"][0]["text"].split()[2].rstrip(":")
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] in ("completed", "failed"))
     st = _rpc(client, "tools/call", {"name": "status", "arguments": {"id": tid}})["result"]
     assert not st["isError"] and tid in st["content"][0]["text"]
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+    assert _rpc(client, "initialize", {"protocolVersion": "2025-06-18"})["result"]["protocolVersion"] == "2025-06-18"
+    assert _rpc(client, "initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"] == "2025-03-26"
+    rec = _rpc(client, "tools/call", {"name": "recent", "arguments": {"limit": 5}})["result"]
+    assert not rec["isError"] and tid in rec["content"][0]["text"]
+    if client.get(f"/api/tasks/{tid}").json()["session_id"]:
+        fu = _rpc(client, "tools/call", {"name": "follow_up", "arguments": {"id": tid, "text": "and 3+3?"}})["result"]
+        assert not fu["isError"], fu
+    assert _rpc(client, "tools/call", {"name": "cancel", "arguments": {"id": "nope"}})["result"]["isError"]
+    assert _rpc(client, "tools/call", {"name": "follow_up", "arguments": {"id": "nope", "text": "x"}})["result"]["isError"]
+    info = client.get("/api/mcp").json()
+    assert info["url"].endswith("/mcp") and "follow_up" in info["tools"] and info["token"] == ""
 
 
 def test_schedule_api(client):
