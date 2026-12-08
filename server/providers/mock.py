@@ -29,11 +29,15 @@ class MockProvider(Provider):
         if "Respond with JSON" in (spec.system or "") or spec.json_schema:
             if "DIRECTOR" in (spec.system or ""):
                 done = "COMPLETED TASKS" in p and "completed" in p
+                if "BAD_TASK" in p:  # a task the orchestrator refuses, to exercise the no-start path
+                    return RunResult(text=json.dumps({"thought": "try", "status": "continue", "notes": "n",
+                                                      "tasks": [{"title": "teleport", "kind": "teleport", "prompt": "go"}]}),
+                                     model="mock", cost_usd=0.001)
                 return RunResult(text=json.dumps({
                     "thought": "plan", "status": "done" if done else "continue",
                     "notes": "step notes", "remember": ["mock learned fact"] if done else [],
                     "final_report": "All done." if done else "",
-                    "tasks": [] if done else [{"title": "research it", "kind": "research", "tier": "fast", "prompt": "find facts"}],
+                    "tasks": [] if done else [{"title": "research it", "kind": "code" if "CODE_TASK" in p else "research", "tier": "fast", "prompt": "find facts"}],
                 }), model="mock", cost_usd=0.001)
             return RunResult(text=json.dumps({"ok": True}), model="mock")
         answer = f"Mock answer to: {p.splitlines()[0][:80]}" + (f" (reply: {p[:40]})" if spec.resume else "")

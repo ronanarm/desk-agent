@@ -481,13 +481,19 @@ async def get_goal(goal_id: str) -> dict:
 @app.patch("/api/goals/{goal_id}")
 async def patch_goal(goal_id: str, body: GoalPatch) -> dict:
     await _goal(goal_id)
-    return await director.update(goal_id, **body.model_dump())
+    try:
+        return await director.update(goal_id, **body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/api/goals/{goal_id}/answer")
 async def answer_goal(goal_id: str, body: TextIn) -> dict:
     await _goal(goal_id)
-    return await director.answer(goal_id, body.value)
+    try:
+        return await director.answer(goal_id, body.value)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/api/goals/{goal_id}/{action}")
