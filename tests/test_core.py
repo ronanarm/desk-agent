@@ -93,6 +93,76 @@ def test_goal_budget_pauses(client):
     assert client.post(f"/api/goals/{g['id']}/cancel").json()["status"] == "cancelled"
 
 
+def test_goal_missing_workspace_asks_instead_of_looping(client, tmp_path):
+    g = client.post("/api/goals", json={"objective": "CODE_TASK speed up the game", "workspace": "/nonexistent/arcasia", "max_usd": 1}).json()
+    b = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "blocked" and x)
+    assert "doesn't exist" in b["question"] and b["steps"] == 0  # no planner call was spent
+    assert client.post(f"/api/goals/{g['id']}/answer", json={"reply": "/still/not/here"}).status_code == 400
+    proj = tmp_path / "arcasia"
+    proj.mkdir()
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": str(proj)})
+    done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
+    assert done["workspace"] == str(proj) and done["tasks"][0]["cwd"] == str(proj)
+
+
+def test_goal_workspace_resolves_by_project_name(client, tmp_path):
+    from server import spaces
+
+    proj = tmp_path / "code" / "Arcasia"
+    proj.mkdir(parents=True)
+    old = client.get("/api/settings").json()["projects"]
+    client.put("/api/settings", json={"projects": [str(proj)]})
+    try:
+        assert spaces.resolve_folder("/home/someone/arcasia") == (str(proj.resolve()), [str(proj.resolve())])
+        assert spaces.resolve_folder(str(proj))[0] == str(proj)
+        assert spaces.resolve_folder("/nope/zzz-unknown") == ("", [])
+        g = client.post("/api/goals", json={"objective": "CODE_TASK tidy", "workspace": "/home/someone/arcasia", "max_usd": 1}).json()
+        done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
+        assert done["workspace"] == str(proj.resolve())
+    finally:
+        client.put("/api/settings", json={"projects": old})
+
+
+def test_goal_tasks_that_cannot_start_pause_the_goal(client):
+    g = client.post("/api/goals", json={"objective": "BAD_TASK do something", "max_usd": 1}).json()
+    gid = g["id"]
+    wait_for(lambda: client.get(f"/api/goals/{gid}").json()["meta"].get("submit_failures") == 1)
+    meta = client.get(f"/api/goals/{gid}").json()["meta"]
+    assert "unknown kind" in meta["last_problems"][0]
+    for n in (2, 3):  # each retry is backed off; step it by hand instead of waiting minutes
+        client.post(f"/api/goals/{gid}/step")
+        wait_for(lambda: client.get(f"/api/goals/{gid}").json()["meta"].get("submit_failures") == n
+                 or client.get(f"/api/goals/{gid}").json()["status"] == "paused")
+    p = wait_for(lambda: (x := client.get(f"/api/goals/{gid}").json())["status"] == "paused" and x)
+    assert "No task could start" in p["question"] and p["steps"] == 3
+    assert client.post(f"/api/goals/{gid}/resume").json()["meta"]["submit_failures"] == 0
+    client.post(f"/api/goals/{gid}/cancel")
+
+
+def test_director_never_runs_two_steps_at_once(client):
+    import asyncio
+
+    from server.main import director
+
+    calls = []
+    real = director._decide
+
+    async def slow(*a, **k):
+        calls.append(1)
+        await asyncio.sleep(0.6)
+        return await real(*a, **k)
+
+    director._decide = slow
+    try:
+        g = client.post("/api/goals", json={"objective": "BAD_TASK slow planner", "max_usd": 1}).json()
+        wait_for(lambda: calls)
+        time.sleep(1.0)  # several scheduler ticks (0.2 s in tests) land while the planner is thinking
+        assert len(calls) == 1
+    finally:
+        director._decide = real
+        client.post(f"/api/goals/{g['id']}/cancel")
+
+
 def test_memory_crud_and_recall(client):
     mid = client.post("/api/memory", json={"text": "Operator prefers TypeScript over JavaScript", "pinned": True}).json()["id"]
     hits = client.get("/api/memory", params={"q": "typescript preference"}).json()["memories"]

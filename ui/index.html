@@ -1091,7 +1091,7 @@ async function drawGoal(id){
     <div class="kv"><div><small>Step</small><span>${g.steps}</span></div><div><small>Tasks</small><span>${g.tasks.length} / ${g.max_tasks}</span></div>
       <div><small>Spent</small><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><div class="bar"><i style="width:${pct}%"></i></div></div>
       <div><small>Next check</small><span>${g.status==="active"&&g.next_run_at>Date.now()/1000?new Date(g.next_run_at*1000).toLocaleTimeString():"—"}</span></div>
-      ${g.workspace?`<div style="grid-column:span 2"><small>Workspace</small><span class="mono">${esc(g.workspace)}</span></div>`:""}</div>
+      <div style="grid-column:span 2"><small>Workspace</small><span class="mono">${esc(g.workspace||"scratch folder")}</span> <button class="link" id="gWsEdit">Change</button></div></div>
     <div class="row">${acts.map(a=>`<button class="btn ${a==="cancel"?"danger":""}" data-goal-act="${a}" data-id="${id}">${label[a]}</button>`).join("")}<button class="btn ghost danger" id="gDel">Delete</button></div>
     ${g.question&&["blocked","paused"].includes(g.status)?`<div class="set" style="margin-top:14px;border-color:var(--warn)"><b>❓ ${esc(g.question)}</b>${g.status==="blocked"?`<div class="answer"><input class="f" id="gAns" placeholder="Answer…"><button class="btn primary" id="gAnsGo">Send</button></div>`:""}</div>`:""}
     ${g.report?`<div class="section"><h3>Final report</h3><div class="md">${md(g.report)}</div></div>`:""}
@@ -1100,6 +1100,8 @@ async function drawGoal(id){
     <div class="section"><h3>Tasks</h3><div class="cards">${g.tasks.length?g.tasks.map(t=>taskCard(S.tasks[t.id]||t)).join(""):'<div class="empty">No tasks yet.</div>'}</div></div>
     <div class="section"><h3>Timeline</h3><div class="log">${g.events.slice().reverse().map(e=>`<div><b>${new Date(e.at*1000).toLocaleString()}</b> ${esc(e.kind)}: ${esc(e.payload.thought||e.payload.error||e.payload.reply||"")}${e.payload.tasks?.length?" → "+esc(e.payload.tasks.join(" · ")):""}</div>`).join("")||"—"}</div></div>`;
   $("#dx").onclick=closeDrawer;
+  $("#gWsEdit").onclick=async()=>{const v=prompt("Project folder for this goal's code tasks (empty for a scratch folder):",g.workspace||"");if(v===null)return;
+    try{const r=await api("/api/goals/"+id,{method:"PATCH",body:{workspace:v.trim()}});S.goals[id]={...S.goals[id],...r};toast("Workspace updated");refreshDrawer(true)}catch(e){toast(e.message)}};
   $("#gDel").onclick=async()=>{if(!confirm("Delete this goal? Its tasks stay in history."))return;await api("/api/goals/"+id,{method:"DELETE"});delete S.goals[id];closeDrawer();render(true)};
   if($("#gAnsGo")){const go=async()=>{const v=$("#gAns").value.trim();if(!v)return;await post(`/api/goals/${id}/answer`,{reply:v});toast("Sent to director")};$("#gAnsGo").onclick=go;$("#gAns").onkeydown=e=>e.key==="Enter"&&go()}
 }

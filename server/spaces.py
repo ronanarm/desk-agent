@@ -37,6 +37,41 @@ def _variants(path: str) -> set[str]:
     return {name, name.replace("-", " "), name.replace("_", " "), name.replace("-", ""), name.replace("_", "")} - {""}
 
 
+COMMON_ROOTS = ("", "code", "projects", "src", "dev", "repos", "git", "work", "workspace", "Developer", "Documents", "Projects")
+
+
+def resolve_folder(path: str) -> tuple[str, list[str]]:
+    """(folder, candidates) for a project path that may be stale, mistyped or written for another machine.
+
+    An existing folder is returned as is. Otherwise folders with the same name among your projects,
+    recent Claude Code folders and the usual places under home are candidates; exactly one wins.
+    """
+    path = (path or "").strip().strip("'\"")
+    if not path:
+        return "", []
+    p = Path(path).expanduser()
+    if p.is_dir():
+        return str(p), []
+    name = p.name.lower()
+    if not name:
+        return "", []
+    known = [str(x) for x in settings_store.get().get("projects", [])]
+    try:
+        from . import claude_sessions
+        known += [s.cwd for s in claude_sessions.scan(days=90, limit=200) if s.cwd]
+    except Exception:  # noqa: BLE001 — candidates are a convenience
+        pass
+    home = Path.home()
+    known += [str(home / root / p.name) for root in COMMON_ROOTS]
+    found: dict[str, None] = {}
+    for k in known:
+        kp = Path(k).expanduser()
+        if kp.name.lower() == name and kp.is_dir():
+            found[str(kp.resolve())] = None
+    cands = list(found)
+    return (cands[0] if len(cands) == 1 else ""), cands
+
+
 def route(text: str) -> tuple[str, str]:
     """(folder, reason). A project wins when named; else personal topics go to the personal space."""
     low = f" {text.lower()} "
