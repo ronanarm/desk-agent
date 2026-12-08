@@ -990,6 +990,14 @@ async def delete_schedule(sid: str) -> dict:
 
 
 # ---- MCP + phone replies ---------------------------------------------------
+@app.get("/api/mcp")
+async def mcp_info(request: Request, reveal: bool = False) -> dict:
+    """What a client needs to connect: the URL, the tool list and, on request, the bearer token."""
+    base = (public_url() or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', request.url.netloc)}").rstrip("/")
+    return {"url": f"{base}/mcp", "auth": bool(TOKEN), "token": TOKEN if reveal else "",
+            "tools": [t["name"] for t in mcp.TOOLS], "stdio": "claude mcp add desk -- desk-agent mcp"}
+
+
 @app.post("/mcp")
 async def mcp_endpoint(request: Request) -> Response:
     try:

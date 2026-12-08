@@ -1,5 +1,5 @@
 // App-shell cache only: API calls and sockets always go to the network.
-const SHELL = "desk-shell-v1";
+const SHELL = "desk-shell-v2";
 self.addEventListener("install", e => { e.waitUntil(caches.open(SHELL).then(c => c.add("/"))); self.skipWaiting(); });
 self.addEventListener("activate", e => e.waitUntil(clients.claim()));
 self.addEventListener("fetch", e => {
