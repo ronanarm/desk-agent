@@ -1,0 +1,96 @@
+"""MCP server (JSON-RPC 2.0 over Streamable HTTP at /mcp, or stdio via `desk-agent mcp`).
+
+Lets Claude Code, Claude Desktop and any other MCP client hand work to desk and check on it.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+PROTOCOL = "2025-03-26"
+
+TOOLS = [
+    {"name": "delegate", "description": "Hand work to desk, which runs it on the right executor and model in the background. "
+     "Use mode 'goal' for long, multi-step objectives that may take hours; 'task' for a single job; 'ask' for a quick question. "
+     "Returns an id to check with `status`.",
+     "inputSchema": {"type": "object", "required": ["text"], "properties": {
+         "text": {"type": "string", "description": "What to do, with all the context needed"},
+         "mode": {"type": "string", "enum": ["auto", "ask", "task", "goal"], "default": "auto"},
+         "cwd": {"type": "string", "description": "Project folder for code work"}}}},
+    {"name": "status", "description": "State and result of a task or goal by id; without an id, a summary of what desk is doing.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}},
+    {"name": "needs_you", "description": "Tasks and goals that are paused waiting for a human answer or approval.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "answer", "description": "Answer a question (or reply 'approve' / 'reject') for a waiting task or blocked goal.",
+     "inputSchema": {"type": "object", "required": ["id", "text"], "properties": {"id": {"type": "string"}, "text": {"type": "string"}}}},
+]
+
+
+def _text(s: str, error: bool = False) -> dict:
+    return {"content": [{"type": "text", "text": s}], "isError": error}
+
+
+async def _call(name: str, a: dict, api: Any) -> dict:
+    db = api.db
+    if name == "delegate":
+        r = await api.command(str(a.get("text", "")), str(a.get("mode", "auto")), str(a.get("cwd", "")))
+        item = r.get("goal") or r["task"]
+        return _text(f"Started {r['type']} {item['id']}: {item.get('title') or item.get('objective', '')[:100]}. Check it with status.")
+    if name == "status":
+        ident = str(a.get("id", ""))
+        if ident:
+            if t := await db.get_task(ident):
+                return _text(json.dumps({"type": "task", "id": t["id"], "status": t["status"], "title": t["title"], "summary": t["summary"],
+                                         "question": t["question"], "result": (t["result"] or "")[:4000]}))
+            if g := await db.get_goal(ident):
+                return _text(json.dumps({"type": "goal", "id": g["id"], "status": g["status"], "title": g["title"], "question": g["question"],
+                                         "steps": g["steps"], "spent_usd": round(g["spent_usd"], 2), "report": (g["report"] or g["notes"])[:4000]}))
+            return _text(f"No task or goal {ident}", True)
+        goals = [g for g in await db.list_goals() if g["status"] in ("active", "blocked", "paused")]
+        tasks = await db.tasks_with_status("queued", "running", "waiting_for_human")
+        return _text(json.dumps({"goals": [{"id": g["id"], "title": g["title"], "status": g["status"]} for g in goals],
+                                 "tasks": [{"id": t["id"], "title": t["title"], "status": t["status"]} for t in tasks]}))
+    if name == "needs_you":
+        items = [{"type": "task", "id": t["id"], "question": t["question"], "approval": (t["meta"] or {}).get("question_kind") == "approval"}
+                 for t in await db.tasks_with_status("waiting_for_human")]
+        items += [{"type": "goal", "id": g["id"], "question": g["question"]} for g in await db.list_goals()
+                  if g["status"] in ("blocked", "paused") and g["question"]]
+        return _text(json.dumps(items) if items else "Nothing is waiting on you.")
+    if name == "answer":
+        ident, reply = str(a.get("id", "")), str(a.get("text", "")).strip()
+        if not reply:
+            return _text("empty answer", True)
+        try:
+            if await db.get_task(ident):
+                await api.orch.answer(ident, reply)
+            elif await db.get_goal(ident):
+                await api.director.answer(ident, reply)
+            else:
+                return _text(f"No task or goal {ident}", True)
+        except KeyError as exc:
+            return _text(str(exc), True)
+        return _text("Sent.")
+    return _text(f"unknown tool {name}", True)
+
+
+async def handle(msg: dict, api: Any) -> dict | None:
+    """One JSON-RPC message in, one response out (None for notifications)."""
+    mid, method = msg.get("id"), msg.get("method", "")
+    if mid is None:
+        return None
+    ok = lambda result: {"jsonrpc": "2.0", "id": mid, "result": result}  # noqa: E731
+    if method == "initialize":
+        return ok({"protocolVersion": PROTOCOL, "capabilities": {"tools": {}}, "serverInfo": {"name": "desk-agent", "version": api.version}})
+    if method == "ping":
+        return ok({})
+    if method == "tools/list":
+        return ok({"tools": TOOLS})
+    if method == "tools/call":
+        p = msg.get("params") or {}
+        try:
+            return ok(await _call(p.get("name", ""), p.get("arguments") or {}, api))
+        except ValueError as exc:
+            return ok(_text(str(exc), True))
+        except Exception as exc:  # noqa: BLE001
+            return ok(_text(f"{type(exc).__name__}: {exc}", True))
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}

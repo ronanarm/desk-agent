@@ -50,6 +50,11 @@ RESEARCH_HINTS = ("research", "find out", "look up", "latest", "news", "compare"
 DEEP_HINTS = ("thorough", "in depth", "in-depth", "deep dive", "architecture", "comprehensive", "complex", "design a")
 
 
+RISKY_RE = re.compile(
+    r"\b(send (an? )?(e-?mail|message|dm|reply|invoice)|e-?mail (them|him|her|the|all)|publish|deploy|"
+    r"delete|purchase|buy|pay|transfer|wire|git push|force[- ]push|merge|drop table|rm -rf|unsubscribe|post (to|on))\b", re.I)
+
+
 def classify(text: str) -> str:
     t = f" {text.lower()} "
     scores = {
@@ -242,6 +247,12 @@ class TaskOrchestrator:
         await self.db.log_event(rt.id, "started", {"provider": provider.name, "model": model})
         await self._publish(rt.id)
 
+        if await self._gated(task):
+            reply = await WorkerContext(self, rt, task).ask_human(f"Approve before running: {task['title'] or task['goal'][:120]}", kind="approval")
+            if not reply.lower().startswith(("y", "ok", "approve", "go")):
+                await self._finish(rt.id, "failed", f"not approved: {reply[:120] or 'rejected'}")
+                return
+
         if kind == "web":
             from .workers import web_worker
 
@@ -299,6 +310,13 @@ class TaskOrchestrator:
         summary, report = split_summary(res.text)
         await self._complete(rt.id, task, summary, report, provider.name, res.model or model, res.session_id,
                              totals["cost"], totals["tin"], totals["tout"], meta={"turns": res.meta.get("turns")})
+
+    async def _gated(self, task: dict) -> bool:
+        """Autonomous work (goal steps, schedules) pauses for approval; your own requests never do."""
+        mode = settings_store.get().get("approvals", {}).get("mode", "risky")
+        if mode == "off" or not (task["goal_id"] or (task["meta"] or {}).get("scheduled")):
+            return False
+        return mode == "all" or bool(RISKY_RE.search(task["goal"]))
 
     async def refresh_caps(self) -> None:
         b, spent = settings_store.get().get("budget", {}), await self.db.spent_today()

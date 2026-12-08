@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desk</title>
+<style>
+:root{
+  --cream:#efe9d6; --paper:#faf7ec; --field:#fffdf5; --grey:#cfcabb; --grey2:#9a9585;
+  --ink:#211f1b; --mute:#5f5b4d; --accent:#0f766e; --accent-soft:#c4e1dc;
+  --ui:"Geneva","Chicago","Monaco","Menlo","SF Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
+  --dither:repeating-conic-gradient(#d4cfbe 0 25%,#e6e1d0 0 50%) 0 0/4px 4px;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:12px/1.45 var(--ui);color:var(--ink);background:var(--dither);overflow:hidden;-webkit-font-smoothing:none;font-smooth:never}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* menu bar */
+.menubar{position:fixed;inset:0 0 auto 0;height:28px;z-index:1000;display:flex;align-items:stretch;background:var(--paper);border-bottom:1px solid var(--ink);box-shadow:0 1px 0 var(--grey2);padding:0 4px;user-select:none}
+.menubar .mi{background:none;border:0;padding:0 10px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.menubar .mi:hover,.menubar .mi[aria-current=page],.menubar .mi[aria-expanded=true]{background:var(--ink);color:var(--paper)}
+.brand{font-weight:700;cursor:default}
+.brand svg{width:16px;height:16px}
+.nav{display:flex;align-items:stretch;overflow-x:auto;scrollbar-width:none}
+.nav::-webkit-scrollbar{display:none}
+.spacer{flex:1}
+.clock{display:flex;align-items:center;padding:0 12px;font-variant-numeric:tabular-nums}
+.clock i{font-style:normal;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:.25}}
+.winmenu{position:relative;display:flex}
+.drop{position:absolute;top:27px;right:0;min-width:190px;background:var(--paper);border:1px solid var(--ink);box-shadow:2px 2px 0 var(--ink);padding:3px}
+.drop[hidden]{display:none}
+.drop button{display:flex;width:100%;gap:8px;align-items:center;background:none;border:0;padding:3px 8px 3px 4px;text-align:left}
+.drop button:hover{background:var(--ink);color:var(--paper)}
+.drop .ck{width:12px;text-align:center}
+
+/* desktop + windows */
+.desk{position:absolute;inset:28px 0 0 0;overflow:hidden}
+.win{position:absolute;display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--ink);box-shadow:2px 2px 0 var(--ink);animation:pop .22s steps(4) both}
+.win[hidden]{display:none}
+@keyframes pop{from{opacity:0;transform:translateY(6px)}}
+.win.dragging{box-shadow:5px 5px 0 var(--ink)}
+.tb{position:relative;flex:none;height:22px;display:flex;align-items:center;justify-content:center;background:var(--cream);border-bottom:1px solid var(--ink);cursor:grab;touch-action:none}
+.win.active .tb{background:repeating-linear-gradient(var(--grey2) 0 1px,transparent 1px 3px) var(--cream)}
+.tb h2{font:700 12px var(--ui);padding:0 10px;background:var(--cream);color:var(--mute);max-width:70%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.win.active .tb h2{color:var(--ink)}
+.close{position:absolute;left:7px;top:4px;width:13px;height:13px;padding:0;background:var(--paper);border:1px solid var(--ink)}
+.win:not(.active) .close{border-color:var(--grey2);background:var(--cream)}
+.close:hover{background:var(--ink)}
+.close:active{background:var(--accent)}
+.body{flex:1;min-height:0;overflow:auto;padding:12px 14px}
+.body::-webkit-scrollbar{width:15px}
+.body::-webkit-scrollbar-track{background:var(--dither);border-left:1px solid var(--ink)}
+.body::-webkit-scrollbar-thumb{background:var(--paper);border:1px solid var(--ink)}
+.win.alert{box-shadow:3px 3px 0 var(--accent),3px 3px 0 1px var(--ink)}
+.win.alert .tb{background:repeating-linear-gradient(var(--accent) 0 1px,transparent 1px 3px) var(--cream)}
+.win.alert .tb h2{color:var(--ink)}
+
+/* shared bits */
+.btn{background:var(--paper);border:1px solid var(--ink);border-radius:4px;box-shadow:1px 1px 0 var(--ink);padding:3px 12px;line-height:1.4}
+.btn:hover{background:var(--cream)}
+.btn:active{background:var(--ink);color:var(--paper);box-shadow:none;transform:translate(1px,1px)}
+.btn.go{background:var(--accent);color:#fff;font-weight:700;box-shadow:0 0 0 2px var(--paper),0 0 0 3px var(--ink)}
+.btn.go:hover{background:#0b5e57}
+.btn[disabled]{color:var(--grey2);border-color:var(--grey2);box-shadow:none;cursor:default}
+.seg{display:inline-flex;border:1px solid var(--ink);border-radius:3px;overflow:hidden}
+.seg button{background:var(--paper);border:0;border-right:1px solid var(--ink);padding:2px 10px}
+.seg button:last-child{border-right:0}
+.seg button:hover{background:var(--cream)}
+.seg button[aria-checked=true]{background:var(--ink);color:var(--paper)}
+.field{width:100%;background:var(--field);border:1px solid var(--ink);box-shadow:inset 1px 1px 0 var(--grey2);padding:6px 8px;border-radius:0;resize:none;display:block}
+.field::placeholder{color:var(--mute)}
+.tag{display:inline-block;border:1px solid var(--ink);padding:0 5px;font-size:11px;line-height:1.35;background:var(--paper);white-space:nowrap}
+.tag.live{background:repeating-linear-gradient(-45deg,var(--accent) 0 3px,#0b5e57 3px 6px);color:#fff;border-color:var(--ink);animation:march 1s linear infinite;background-size:8.5px 8.5px}
+@keyframes march{to{background-position:8.5px 0}}
+.tag.block{background:var(--ink);color:var(--paper)}
+.tag.off{border-style:dashed;color:var(--mute);border-color:var(--grey2)}
+.mute{color:var(--mute)}
+.rule{border:0;border-top:1px solid var(--ink);margin:10px 0;height:0}
+.bar{height:12px;border:1px solid var(--ink);background:var(--field);padding:1px}
+.bar i{display:block;height:100%;width:0;transition:width .9s steps(14);background:repeating-linear-gradient(90deg,var(--accent) 0 6px,transparent 6px 8px)}
+.bar.stuck i{background:repeating-conic-gradient(var(--ink) 0 25%,transparent 0 50%) 0 0/2px 2px}
+.sec{font-weight:700;margin-bottom:6px;display:flex;justify-content:space-between;gap:8px}
+.ico{width:12px;height:12px;flex:none;shape-rendering:crispEdges;fill:none;stroke:currentColor;stroke-width:2}
+
+/* composer */
+.hello{font:700 20px/1.2 var(--ui);letter-spacing:-.02em}
+.hello+p{margin:2px 0 10px}
+.cbar{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.cbar .grow{flex:1}
+.opts{margin-top:8px;padding:6px 8px;border:1px dashed var(--grey2);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.opts[hidden]{display:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{background:var(--cream);border:1px solid var(--ink);border-radius:10px;padding:1px 9px;font-size:11px}
+.chip:hover{background:var(--accent-soft)}
+kbd{border:1px solid var(--grey2);border-bottom-width:2px;padding:0 4px;font:inherit;font-size:11px;color:var(--mute)}
+
+/* briefing */
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{border:1px solid var(--ink);padding:6px 10px;background:var(--field)}
+.stat b{display:block;font-size:22px;line-height:1.1}
+.brief{list-style:none;padding:0;margin-top:10px;display:grid;gap:5px}
+.brief li{display:flex;gap:8px}
+.brief li:before{content:"";flex:none;width:5px;height:5px;margin-top:6px;background:var(--ink)}
+.cal{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cal div{border:1px solid var(--ink);border-left-width:5px;border-left-color:var(--accent);padding:3px 8px;background:var(--field)}
+.cal b{font-variant-numeric:tabular-nums}
+.link{background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:2px;color:var(--accent);font-weight:700}
+
+/* needs you */
+.q{font:700 15px/1.3 var(--ui);margin:2px 0 6px}
+.reply{display:flex;gap:8px;margin-top:10px}
+.sent{display:flex;gap:8px;align-items:center;margin-top:10px;padding:8px;border:1px solid var(--ink);background:var(--accent-soft)}
+
+/* goals */
+.goal+.goal{margin-top:12px;padding-top:12px;border-top:1px dashed var(--grey2)}
+.goal h3{font:700 12px/1.35 var(--ui);display:flex;justify-content:space-between;gap:8px;margin-bottom:5px}
+.gmeta{display:flex;justify-content:space-between;gap:8px;margin-top:4px;color:var(--mute);flex-wrap:wrap}
+.gmeta b{color:var(--ink)}
+
+/* activity */
+.tasks{list-style:none;padding:0;margin:-12px -14px}
+.task{display:grid;grid-template-columns:16px 1fr auto;gap:2px 8px;padding:8px 14px;border-bottom:1px solid var(--grey);cursor:default}
+.task:hover{background:var(--cream)}
+.task[aria-selected=true]{background:var(--ink);color:var(--paper)}
+.task[aria-selected=true] .mute{color:var(--grey)}
+.task[aria-selected=true] .tag{color:var(--ink)}
+.task .ico{margin-top:3px}
+.task b{font-weight:700}
+.task .meta{grid-column:2/4;color:var(--mute);display:flex;gap:4px 10px;flex-wrap:wrap;font-size:11px}
+.task .res{grid-column:2/4;font-size:11px}
+.task.new{animation:flash .9s steps(2) 2}
+@keyframes flash{50%{background:var(--accent-soft)}}
+.spin{width:10px;height:10px;margin:3px 1px;border:2px dotted currentColor;border-radius:50%;animation:rot .8s steps(8) infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* spend */
+.big{font:700 22px/1.1 var(--ui);font-variant-numeric:tabular-nums}
+.spendrow{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px}
+.spendrow .bar{margin:5px 0 2px}
+.spark{display:flex;align-items:flex-end;gap:2px;height:56px;border-bottom:1px solid var(--ink);padding:0 1px}
+.spark i{flex:1;background:var(--ink);transform-origin:bottom;transform:scaleY(0);transition:transform .5s steps(6)}
+.spark.in i{transform:none}
+.spark i:last-child{background:var(--accent)}
+.axis{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;margin-top:3px}
+
+/* executors */
+.exec{list-style:none;padding:0;display:grid;gap:6px}
+.exec li{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid var(--ink);background:var(--field)}
+.exec li.missing{border-style:dashed;border-color:var(--grey2);background:transparent;color:var(--mute)}
+.exec .nm{flex:1;font-weight:700}
+.led{width:8px;height:8px;background:var(--accent);box-shadow:0 0 0 1px var(--ink)}
+.missing .led{background:transparent;box-shadow:0 0 0 1px var(--grey2)}
+
+/* jarvis */
+.jv{display:flex;gap:14px;align-items:center}
+.stage{position:relative;flex:none;width:92px;height:92px;background:var(--field);border:1px solid var(--ink);box-shadow:inset 1px 1px 0 var(--grey2);padding:0;display:grid;place-items:center}
+.stage:hover{background:var(--accent-soft)}
+.face{width:56px;height:56px;shape-rendering:crispEdges;position:relative;z-index:1}
+.face *{display:none}
+.face .head{display:block;fill:var(--paper);stroke:var(--ink)}
+.face .ink{fill:var(--ink)}
+[data-state=sleeping] .e-z,[data-state=sleeping] .m-flat,
+[data-state=listening] .e-big,[data-state=listening] .m-o,
+[data-state=thinking] .e-look,[data-state=thinking] .m-dots,
+[data-state=speaking] .e-open,[data-state=speaking] .m-talk{display:block}
+.face .m-talk{animation:talk .36s steps(1) infinite}
+@keyframes talk{50%{transform:translateY(1px) scaleY(.5)}}
+.face .m-dots{animation:blink .9s steps(1) infinite}
+.ring{position:absolute;inset:6px;border:2px solid var(--accent);opacity:0;pointer-events:none}
+[data-state=listening] .ring{animation:ripple 1.2s steps(6) infinite}
+[data-state=thinking] .ring{opacity:1;inset:3px;border:2px dashed var(--ink);border-radius:50%;animation:rot 1.6s steps(8) infinite}
+@keyframes ripple{from{opacity:1;transform:scale(.7)}to{opacity:0;transform:scale(1.35)}}
+.zz{position:absolute;right:7px;top:5px;font-weight:700;display:none}
+[data-state=sleeping] .zz{display:block;animation:zz 2.4s steps(4) infinite}
+@keyframes zz{from{opacity:0;transform:translate(-3px,5px)}30%{opacity:1}to{opacity:0;transform:translate(4px,-4px)}}
+.eq{position:absolute;bottom:5px;display:none;gap:2px;align-items:flex-end;height:10px}
+[data-state=speaking] .eq{display:flex}
+.eq i{width:3px;background:var(--accent);animation:eq .5s steps(3) infinite}
+.eq i:nth-child(2){animation-delay:-.2s}.eq i:nth-child(3){animation-delay:-.35s}.eq i:nth-child(4){animation-delay:-.1s}
+@keyframes eq{from{height:2px}to{height:10px}}
+.jv h3{font:700 14px var(--ui)}
+.state{font-weight:700;color:var(--accent);margin:2px 0 6px}
+.jv .hint{margin-top:6px;color:var(--mute);font-size:11px}
+
+@media (max-width:999px){
+  body{overflow:auto;height:auto}
+  .desk{position:static;overflow:visible;padding:40px 10px 20px;display:flex;flex-direction:column;gap:14px}
+  .win{position:relative;left:auto!important;top:auto!important;width:auto!important;height:auto!important}
+  .tb{cursor:default}
+  .close,.winmenu,.brand span{display:none}
+  .nav{flex:1}
+  .body{overflow:visible}
+  .tasks{margin:-12px -14px}
+  .jv{flex-wrap:wrap}
+  .cal,.spendrow{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation:none!important;transition:none!important}
+  .spark i{transform:none}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></symbol>
+  <symbol id="i-wait" viewBox="0 0 12 12"><path d="M3 1h6M3 11h6M4 1v2l2 3-2 3v2M8 1v2L6 6l2 3v2"/></symbol>
+</svg>
+
+<header class="menubar">
+  <div class="mi brand" aria-hidden="false">
+    <svg viewBox="0 0 16 16" shape-rendering="crispEdges"><path d="M2 3h12v8H2z" fill="none" stroke="currentColor"/><path d="M5 13h6M7 11v2M9 11v2" stroke="currentColor"/><path d="M4 5h8v4H4z" fill="currentColor" opacity=".35"/></svg><span>Desk</span>
+  </div>
+  <nav class="nav" id="nav" aria-label="Sections"></nav>
+  <div class="spacer"></div>
+  <div class="winmenu">
+    <button class="mi" id="winbtn" aria-haspopup="true" aria-expanded="false">Windows</button>
+    <div class="drop" id="windrop" hidden></div>
+  </div>
+  <div class="clock" id="clock" aria-label="Time"></div>
+</header>
+
+<main class="desk" id="desk">
+  <section class="win" id="w-composer" data-title="Composer"><header class="tb"><button class="close" aria-label="Close Composer"></button><h2>Composer</h2></header><div class="body"></div></section>
+  <section class="win" id="w-briefing" data-title="Since you were away"><header class="tb"><button class="close" aria-label="Close Briefing"></button><h2>Since you were away</h2></header><div class="body"></div></section>
+  <section class="win alert" id="w-needs" data-title="Needs you"><header class="tb"><button class="close" aria-label="Close Needs you"></button><h2>Needs you (1)</h2></header><div class="body"></div></section>
+  <section class="win" id="w-goals" data-title="Goals"><header class="tb"><button class="close" aria-label="Close Goals"></button><h2>Goals</h2></header><div class="body"></div></section>
+  <section class="win" id="w-activity" data-title="Activity"><header class="tb"><button class="close" aria-label="Close Activity"></button><h2>Activity</h2></header><div class="body"></div></section>
+  <section class="win" id="w-spend" data-title="Spend"><header class="tb"><button class="close" aria-label="Close Spend"></button><h2>Spend</h2></header><div class="body"></div></section>
+  <section class="win" id="w-executors" data-title="Executors"><header class="tb"><button class="close" aria-label="Close Executors"></button><h2>Executors</h2></header><div class="body"></div></section>
+  <section class="win" id="w-jarvis" data-title="Jarvis"><header class="tb"><button class="close" aria-label="Close Jarvis"></button><h2>Jarvis</h2></header><div class="body"></div></section>
+</main>
+
+<script>
+const DATA = {
+  user: "Ronan",
+  chips: [
+    { text: "Summarise the top Hacker News story", mode: "Ask" },
+    { text: "Fix the failing tests in ~/code/api", mode: "Task" },
+    { text: "Goal: publish 10 blog posts by Friday", mode: "Goal" }
+  ],
+  briefing: {
+    finished: 6, failed: 1,
+    lines: [
+      "API test-suite goal is <b>62%</b> done; the flaky auth tests got fixed.",
+      "NAS research is <b>waiting on a budget</b>. <button class=\"link\" data-focus=\"needs\">Answer it</button>"
+    ],
+    calendar: [{ t: "09:30", n: "Standup" }, { t: "16:00", n: "Dentist" }]
+  },
+  needs: { goal: "Research NAS options for the home lab", q: "What's your budget ceiling for the NAS?", note: "Four options shortlisted. Under $800 or up to $1,500 changes the pick." },
+  goals: [
+    { id: "api", title: "Get the API test suite to 100% passing", pct: 62, status: "active", step: 14, spent: 1.84, cap: 5, note: "3 modules left" },
+    { id: "blog", title: "Publish 10 blog posts by Friday", pct: 30, status: "active", step: 6, spent: 0.92, cap: 5, note: "3 drafts ready" },
+    { id: "nas", title: "Research NAS options for the home lab", pct: 78, status: "blocked", step: 9, spent: 0.61, cap: 5, note: "waiting on you" }
+  ],
+  tasks: [
+    { s: "running", t: "Fixing flaky auth tests", kind: "code", model: "claude-sonnet-5-5", where: "~/code/api", when: "now" },
+    { s: "waiting", t: "Home-lab NAS shortlist", kind: "goal step", cost: "$0.12", when: "12m" },
+    { s: "done", t: "Raspberry Pi 5 prices", kind: "research", model: "sonnet", cost: "$0.06", when: "2h", res: "4GB is $110 and 8GB is $175 at US retailers" },
+    { s: "done", t: "Who won the 2026 F1 title?", kind: "research", model: "sonnet", cost: "$0.04", when: "3h", res: "Kimi Antonelli, Mercedes, 442 points" },
+    { s: "failed", t: "Update the changelog", kind: "code", when: "5h", res: "interrupted by restart" },
+    { s: "done", t: "One-line Rust hello world", kind: "code", model: "claude-haiku-5-5", cost: "$0.005", when: "6h" }
+  ],
+  spend: { api: 0.75, apiCap: 25, plan: 8.4, planCap: 100, tasks24h: 19, spark: [3,4,3,5,4,6,5,7,6,9,8,11,9,10,13,12,14,13,17,15,16,19,18,21] },
+  executors: [
+    { n: "Claude Code", k: "plan", ok: true },
+    { n: "Codex", k: "plan", ok: true },
+    { n: "OpenRouter", k: "api", ok: true },
+    { n: "Gemini CLI", k: "cli", ok: false }
+  ]
+};
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const money = n => "$" + (n < 0.1 ? n.toFixed(3).replace(/0$/, "") : n.toFixed(2));
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const body = id => $("#w-" + id + " .body");
+
+/* ---------- renderers ---------- */
+const icon = s => ({
+  running: '<span class="spin" role="img" aria-label="Running"></span>',
+  waiting: '<svg class="ico" role="img" aria-label="Waiting"><use href="#i-wait"/></svg>',
+  done: '<svg class="ico" role="img" aria-label="Done"><use href="#i-check"/></svg>',
+  failed: '<svg class="ico" role="img" aria-label="Failed"><use href="#i-x"/></svg>'
+}[s]);
+
+function renderComposer() {
+  const h = new Date().getHours();
+  const part = h < 12 ? "morning" : h < 18 ? "afternoon" : "evening";
+  const date = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  body("composer").innerHTML = `
+    <div class="hello">Good ${part}, ${DATA.user}.</div>
+    <p class="mute">${date}. One thing needs you.</p>
+    <label class="sr" for="ask" style="position:absolute;left:-9999px">Ask, delegate, or set a goal</label>
+    <textarea class="field" id="ask" rows="3" placeholder="Ask, delegate, or set a goal"></textarea>
+    <div class="cbar">
+      <div class="seg" role="radiogroup" aria-label="Mode" id="modes">
+        ${["Auto", "Ask", "Task", "Goal"].map((m, i) => `<button role="radio" aria-checked="${i === 0}" data-mode="${m}">${m}</button>`).join("")}
+      </div>
+      <button class="btn" id="optbtn" aria-expanded="false" aria-controls="opts">Options</button>
+      <span class="grow"></span>
+      <span class="mute"><kbd>Enter</kbd> to send</span>
+      <button class="btn go" id="send">Send</button>
+    </div>
+    <div class="opts" id="opts" hidden>
+      <span>Model</span>
+      <div class="seg" role="radiogroup" aria-label="Model" id="models">
+        ${["Auto", "Haiku", "Sonnet", "Opus"].map((m, i) => `<button role="radio" aria-checked="${i === 0}">${m}</button>`).join("")}
+      </div>
+      <span class="mute">Budget $5 per goal</span>
+    </div>
+    <div class="chips">${DATA.chips.map(c => `<button class="chip" data-mode="${c.mode}">${c.text}</button>`).join("")}</div>`;
+}
+
+function renderBriefing() {
+  const b = DATA.briefing;
+  body("briefing").innerHTML = `
+    <div class="stats">
+      <div class="stat"><b data-count="${b.finished}">0</b>tasks finished</div>
+      <div class="stat"><b data-count="${b.failed}">0</b>failed</div>
+    </div>
+    <ul class="brief">${b.lines.map(l => `<li><span>${l}</span></li>`).join("")}</ul>
+    <hr class="rule">
+    <div class="sec">Today</div>
+    <div class="cal">${b.calendar.map(c => `<div><b>${c.t}</b> ${c.n}</div>`).join("")}</div>`;
+}
+
+function renderNeeds() {
+  const n = DATA.needs, blocked = DATA.goals.some(g => g.status === "blocked");
+  $("#w-needs h2").textContent = `Needs you (${blocked ? 1 : 0})`;
+  body("needs").innerHTML = blocked ? `
+    <div class="mute">Goal blocked &middot; ${n.goal}</div>
+    <div class="q">${n.q}</div>
+    <p>${n.note}</p>
+    <form class="reply" id="replyform">
+      <label for="reply" style="position:absolute;left:-9999px">Your answer</label>
+      <input class="field" id="reply" autocomplete="off" placeholder="e.g. $1,000">
+      <button class="btn go">Reply</button>
+    </form>` : `
+    <div class="sent"><svg class="ico"><use href="#i-check"/></svg><span>Nothing needs you right now.</span></div>`;
+}
+
+function renderGoals() {
+  body("goals").innerHTML = DATA.goals.map(g => `
+    <div class="goal">
+      <h3><span>${g.title}</span><span class="tag ${g.status === "active" ? "live" : "block"}">${g.status}</span></h3>
+      <div class="bar ${g.status === "blocked" ? "stuck" : ""}" role="progressbar" aria-valuenow="${g.pct}" aria-valuemin="0" aria-valuemax="100"><i data-w="${g.pct}"></i></div>
+      <div class="gmeta"><span><b data-count="${g.pct}">0</b>% &middot; step ${g.step}</span><span>$${g.spent.toFixed(2)} / $${g.cap} &middot; ${g.note}</span></div>
+    </div>`).join("");
+}
+
+function renderActivity(newFirst) {
+  const tag = { running: "live", waiting: "", done: "", failed: "block" };
+  body("activity").innerHTML = `<ul class="tasks" role="listbox" aria-label="Tasks">` + DATA.tasks.map((t, i) => `
+    <li class="task ${newFirst && i === 0 ? "new" : ""}" role="option" aria-selected="false" tabindex="0">
+      ${icon(t.s)}
+      <b>${t.t}</b><span class="tag ${tag[t.s]}">${t.s}</span>
+      <span class="meta">${[t.kind, t.model, t.where, t.cost, t.when].filter(Boolean).map(x => `<span>${x}</span>`).join("")}</span>
+      ${t.res ? `<span class="res">${t.res}</span>` : ""}
+    </li>`).join("") + `</ul>`;
+}
+
+function renderSpend() {
+  const s = DATA.spend, max = Math.max(...s.spark);
+  body("spend").innerHTML = `
+    <div class="spendrow">
+      <div><span class="mute">API, 24 h</span><div class="big" data-count="${s.api}" data-dec="2" data-pre="$">$0.00</div>
+        <div class="bar"><i data-w="${s.api / s.apiCap * 100}"></i></div><span class="mute">daily cap $${s.apiCap}</span></div>
+      <div><span class="mute">Plan, list price</span><div class="big">~$<span data-count="${s.plan}" data-dec="2">0.00</span></div>
+        <div class="bar"><i data-w="${s.plan / s.planCap * 100}"></i></div><span class="mute">optional cap $${s.planCap}</span></div>
+    </div>
+    <div class="sec"><span><span data-count="${s.tasks24h}">0</span> tasks in 24 h</span></div>
+    <div class="spark" id="spark" role="img" aria-label="Tasks per hour over the last 24 hours, rising from 3 to 21">${s.spark.map((v, i) => `<i style="height:${v / max * 100}%;transition-delay:${i * 25}ms"></i>`).join("")}</div>
+    <div class="axis"><span>24h ago</span><span>now</span></div>`;
+}
+
+function renderExecutors() {
+  const ok = DATA.executors.filter(e => e.ok).length;
+  body("executors").innerHTML = `<ul class="exec">${DATA.executors.map(e => `
+    <li class="${e.ok ? "" : "missing"}"><span class="led"></span><span class="nm">${e.n}</span><span class="tag ${e.ok ? "" : "off"}">${e.k}</span><span>${e.ok ? "Ready" : "Not installed"}</span></li>`).join("")}</ul>
+    <p class="mute" style="margin-top:8px">${ok} of ${DATA.executors.length} ready.</p>`;
+}
+
+const JARVIS = {
+  sleeping: ["Sleeping", 'Say "Hey Jarvis"'],
+  listening: ["Listening", "Go ahead, I'm all ears."],
+  thinking: ["Thinking", "Working it out."],
+  speaking: ["Speaking", "Here's what I found."]
+};
+const ORDER = Object.keys(JARVIS);
+
+function renderJarvis() {
+  body("jarvis").innerHTML = `
+    <div class="jv" data-state="sleeping" id="jv">
+      <button class="stage" id="orb" aria-label="Voice assistant. Click to change state.">
+        <span class="ring"></span><span class="zz">z</span>
+        <svg class="face" viewBox="0 0 16 16" aria-hidden="true">
+          <polygon class="head" points="3,1 13,1 15,3 15,13 13,15 3,15 1,13 1,3"/>
+          <g class="e-z"><rect class="ink" x="4" y="7" width="3" height="1"/><rect class="ink" x="9" y="7" width="3" height="1"/></g>
+          <g class="e-open"><rect class="ink" x="5" y="5" width="2" height="3"/><rect class="ink" x="10" y="5" width="2" height="3"/></g>
+          <g class="e-big"><rect class="ink" x="4" y="4" width="3" height="4"/><rect class="ink" x="9" y="4" width="3" height="4"/></g>
+          <g class="e-look"><rect class="ink" x="6" y="4" width="2" height="3"/><rect class="ink" x="11" y="4" width="2" height="3"/></g>
+          <g class="m-flat"><rect class="ink" x="6" y="11" width="4" height="1"/></g>
+          <g class="m-o"><rect class="ink" x="7" y="10" width="2" height="3"/></g>
+          <g class="m-dots"><rect class="ink" x="5" y="11" width="1" height="1"/><rect class="ink" x="8" y="11" width="1" height="1"/><rect class="ink" x="11" y="11" width="1" height="1"/></g>
+          <g class="m-talk"><rect class="ink" x="5" y="10" width="6" height="3"/></g>
+        </svg>
+        <span class="eq"><i></i><i></i><i></i><i></i></span>
+      </button>
+      <div>
+        <h3>Jarvis</h3>
+        <div class="state" id="jstate" aria-live="polite"></div>
+        <div id="jline"></div>
+        <div class="hint">Click the face, or hold <kbd>Space</kbd></div>
+      </div>
+    </div>`;
+  setJarvis("sleeping");
+}
+
+function setJarvis(s) {
+  $("#jv").dataset.state = s;
+  $("#jstate").textContent = JARVIS[s][0];
+  $("#jline").textContent = JARVIS[s][1];
+}
+
+/* ---------- window manager ---------- */
+const desk = $("#desk"), wins = $$(".win");
+let topZ = 10, activeWin = null;
+const isMobile = () => matchMedia("(max-width:999px)").matches;
+const LAYOUT = {
+  composer: [0, 20, 290], briefing: [0, 326, 250], executors: [0, 592, 190],
+  needs: [1, 20, 250], goals: [1, 286, 330], jarvis: [1, 632, 160],
+  activity: [2, 20, 440], spend: [2, 476, 270]
+};
+
+function place(w) {
+  if (isMobile()) { ["left", "top", "width", "height"].forEach(p => w.style[p] = ""); return; }
+  const [c, y, h] = LAYOUT[w.id.slice(2)], m = 24, g = 16;
+  const u = (desk.clientWidth - 2 * m - 2 * g) / 3.25, ws = [1.25 * u, u, u];
+  if (!w.dataset.moved) {
+    w.style.left = m + ws.slice(0, c).reduce((a, b) => a + b + g, 0) + "px";
+    w.style.top = y + "px";
+  } else clamp(w);
+  w.style.width = ws[c] + "px";
+  w.style.height = h + "px";
+}
+
+function clamp(w) {
+  w.style.left = Math.min(Math.max(w.offsetLeft, 80 - w.offsetWidth), desk.clientWidth - 80) + "px";
+  w.style.top = Math.min(Math.max(w.offsetTop, 0), desk.clientHeight - 22) + "px";
+}
+
+function focusWin(w) {
+  if (activeWin === w) return;
+  activeWin?.classList.remove("active");
+  activeWin = w;
+  w.classList.add("active");
+  w.style.zIndex = ++topZ;
+}
+
+function openWin(id) {
+  const w = $("#w-" + id);
+  w.hidden = false;
+  focusWin(w);
+  if (isMobile()) w.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  buildWinMenu();
+}
+
+wins.forEach(w => {
+  const tb = $(".tb", w);
+  w.addEventListener("pointerdown", () => focusWin(w));
+  w.addEventListener("focusin", () => focusWin(w));
+  $(".close", w).addEventListener("click", () => { w.hidden = true; if (activeWin === w) activeWin = null; buildWinMenu(); });
+  tb.addEventListener("pointerdown", e => {
+    if (isMobile() || e.target.closest(".close")) return;
+    const dx = e.clientX - w.offsetLeft, dy = e.clientY - w.offsetTop;
+    tb.setPointerCapture(e.pointerId);
+    w.classList.add("dragging");
+    const move = ev => {
+      w.dataset.moved = 1;
+      w.style.left = Math.min(Math.max(ev.clientX - dx, 80 - w.offsetWidth), desk.clientWidth - 80) + "px";
+      w.style.top = Math.min(Math.max(ev.clientY - dy, 0), desk.clientHeight - 22) + "px";
+    };
+    const up = () => { w.classList.remove("dragging"); tb.removeEventListener("pointermove", move); tb.removeEventListener("pointerup", up); tb.removeEventListener("pointercancel", up); };
+    tb.addEventListener("pointermove", move);
+    tb.addEventListener("pointerup", up);
+    tb.addEventListener("pointercancel", up);
+  });
+});
+
+function layoutAll() { wins.forEach(place); }
+addEventListener("resize", layoutAll);
+
+/* ---------- menu bar ---------- */
+const NAV = [["Home", null], ["Goals", "goals"], ["Tasks", "activity"], ["Agents", "executors"], ["Memory", null], ["Settings", null]];
+$("#nav").innerHTML = NAV.map(([n], i) => `<button class="mi" data-i="${i}" ${i === 0 ? 'aria-current="page"' : ""}>${n}</button>`).join("");
+$("#nav").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  $$("#nav button").forEach(x => x.removeAttribute("aria-current"));
+  b.setAttribute("aria-current", "page");
+  const [name, id] = NAV[b.dataset.i];
+  if (name === "Home") {
+    wins.forEach(w => { delete w.dataset.moved; w.hidden = false; });
+    layoutAll(); buildWinMenu(); focusWin($("#w-composer"));
+  } else if (id) openWin(id);
+});
+
+function buildWinMenu() {
+  $("#windrop").innerHTML = wins.map(w => `<button data-id="${w.id.slice(2)}"><span class="ck">${w.hidden ? "" : "✓"}</span>${w.dataset.title}</button>`).join("");
+}
+const drop = $("#windrop"), winbtn = $("#winbtn");
+const setDrop = open => { drop.hidden = !open; winbtn.setAttribute("aria-expanded", open); };
+winbtn.addEventListener("click", e => { e.stopPropagation(); setDrop(drop.hidden); });
+drop.addEventListener("click", e => { const b = e.target.closest("button"); if (b) { openWin(b.dataset.id); setDrop(false); } });
+addEventListener("click", () => setDrop(false));
+addEventListener("keydown", e => { if (e.key === "Escape") setDrop(false); });
+
+function tick() {
+  const d = new Date(), h = d.getHours() % 12 || 12;
+  $("#clock").innerHTML = `${h}<i>:</i>${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
+}
+
+/* ---------- animation helpers ---------- */
+function animateIn(root = document) {
+  $$("[data-count]", root).forEach(el => {
+    const to = +el.dataset.count, dec = +(el.dataset.dec || 0), pre = el.dataset.pre || "";
+    const fmt = v => pre + v.toFixed(dec);
+    if (reduced) { el.textContent = fmt(to); return; }
+    const t0 = performance.now();
+    (function step(t) {
+      const p = Math.min((t - t0) / 900, 1);
+      el.textContent = fmt(to * (1 - Math.pow(1 - p, 3)));
+      if (p < 1) requestAnimationFrame(step);
+    })(t0);
+  });
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $$("[data-w]", root).forEach(el => el.style.width = el.dataset.w + "%");
+    $$(".spark", root).forEach(el => el.classList.add("in"));
+  }));
+}
+
+/* ---------- interactions ---------- */
+function wireComposer() {
+  const ask = $("#ask"), modes = $("#modes"), opts = $("#opts");
+  const radio = (group, btn) => { $$("button", group).forEach(b => b.setAttribute("aria-checked", b === btn)); };
+  const setMode = m => radio(modes, $(`[data-mode="${m}"]`, modes));
+  modes.addEventListener("click", e => { const b = e.target.closest("button"); if (b) radio(modes, b); });
+  $("#models").addEventListener("click", e => { const b = e.target.closest("button"); if (b) radio($("#models"), b); });
+  $("#optbtn").addEventListener("click", e => {
+    opts.hidden = !opts.hidden;
+    e.currentTarget.setAttribute("aria-expanded", !opts.hidden);
+  });
+  $$(".chip").forEach(c => c.addEventListener("click", () => { ask.value = c.textContent; setMode(c.dataset.mode); ask.focus(); }));
+
+  const send = () => {
+    const text = ask.value.trim();
+    if (!text) { ask.focus(); return; }
+    const mode = $('[aria-checked="true"]', modes).dataset.mode;
+    if (mode === "Goal" || /^goal:/i.test(text)) {
+      DATA.goals.unshift({ id: "new" + Date.now(), title: text.replace(/^goal:\s*/i, ""), pct: 0, status: "active", step: 1, spent: 0, cap: 5, note: "just started" });
+      renderGoals(); animateIn(body("goals")); openWin("goals");
+    }
+    DATA.tasks.unshift({ s: "running", t: text.replace(/^goal:\s*/i, ""), kind: mode === "Ask" ? "research" : "code", when: "now" });
+    renderActivity(true);
+    ask.value = "";
+  };
+  $("#send").addEventListener("click", send);
+  ask.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+}
+
+function wireNeeds() {
+  const f = $("#replyform"); if (!f) return;
+  f.addEventListener("submit", e => {
+    e.preventDefault();
+    const v = $("#reply").value.trim(); if (!v) { $("#reply").focus(); return; }
+    f.outerHTML = `<div class="sent"><svg class="ico"><use href="#i-check"/></svg><span>Sent. The NAS goal is back to work.</span></div>`;
+    const g = DATA.goals.find(x => x.id === "nas"); g.status = "active"; g.note = "budget received";
+    DATA.tasks.find(t => t.s === "waiting").s = "running";
+    renderGoals(); animateIn(body("goals")); renderActivity();
+    $("#w-needs h2").textContent = "Needs you (0)";
+    $("#w-needs").classList.remove("alert");
+  });
+}
+
+body("activity").addEventListener("click", e => {
+  const li = e.target.closest(".task"); if (!li) return;
+  $$(".task", body("activity")).forEach(x => x.setAttribute("aria-selected", x === li));
+});
+body("activity").addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === " ") { const li = e.target.closest(".task"); if (li) { e.preventDefault(); li.click(); } }
+});
+body("briefing").addEventListener("click", e => { const b = e.target.closest("[data-focus]"); if (b) openWin(b.dataset.focus); });
+
+/* ---------- boot ---------- */
+renderComposer(); renderBriefing(); renderNeeds(); renderGoals(); renderActivity(); renderSpend(); renderExecutors(); renderJarvis();
+wireComposer(); wireNeeds();
+layoutAll(); buildWinMenu(); tick(); setInterval(tick, 10000);
+focusWin($("#w-composer"));
+animateIn();
+// stagger window entrance
+wins.forEach((w, i) => w.style.animationDelay = reduced ? "0s" : i * 50 + "ms");
+
+/* voice orb: click cycles, Space held = listen then think/speak/sleep */
+let jt;
+const setJ = s => { clearTimeout(jt); setJarvis(s); };
+$("#w-jarvis").addEventListener("click", e => {
+  if (!e.target.closest("#orb")) return;
+  setJ(ORDER[(ORDER.indexOf($("#jv").dataset.state) + 1) % ORDER.length]);
+});
+const typing = e => e.target.closest("input,textarea");
+addEventListener("keydown", e => {
+  if (e.code !== "Space" || e.repeat || typing(e) || e.target.closest("button")) return;
+  e.preventDefault(); setJ("listening");
+});
+addEventListener("keyup", e => {
+  if (e.code !== "Space" || $("#jv").dataset.state !== "listening" || typing(e)) return;
+  setJ("thinking");
+  jt = setTimeout(() => { setJarvis("speaking"); jt = setTimeout(() => setJarvis("sleeping"), 2600); }, 1400);
+});
+</script>
+</body>
+</html>

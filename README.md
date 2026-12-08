@@ -31,6 +31,15 @@ haiku/sonnet (ChatGPT    (Google)     (desktop app  APIs: OpenAI,      (Playwrig
 - **One input box.** Type a question, a task, or a goal. *Auto* works out which one you meant
   (or pick it yourself) and also picks the kind of work: **ask**, **research** (web search with
   cited sources), **code** (an agent working in a folder) or **web** (it drives a real browser).
+- **Chat board with project dashboards.** A sidebar lists your projects; each one is a conversation
+  thread (hand off work, get results back inline, answer questions in place) plus an Overview tab
+  with its goals, spend and schedules. The central Dashboard shows every project, what needs you,
+  recurring tasks and the morning briefing.
+- **Hand off from anywhere.** `desk-agent ask`, an MCP server for Claude Code / Desktop, an
+  installable phone app that accepts shared text and links, and ntfy pushes with Approve / Reject /
+  Reply buttons. See [integrations/](integrations/README.md).
+- **Recurring tasks and approvals.** Cron-style schedules; autonomous steps that would send,
+  publish, deploy, delete or pay wait for your OK (Settings → Approvals).
 - **Model routing that saves tokens.** Every task gets a tier: `fast` → Haiku, `standard` →
   Sonnet, `deep` → Opus, or the equivalent on whichever executor runs it. Planning and browser
   steps use the cheapest option that will do. You can override the executor or tier on any task,
@@ -115,6 +124,8 @@ desk-agent ask "Add a --json flag to ./cli.py" --kind code      # answers its qu
 desk-agent goal "Get the test suite in ~/code/api to 100% passing" --budget 3
 desk-agent doctor                                               # check this machine
 desk-agent brief                                                # the morning briefing
+desk-agent ask - < notes.txt                                    # or --clip to append the clipboard
+desk-agent mcp                                                  # MCP server on stdio (for Claude Code / Desktop)
 desk-agent update                                               # pull the latest version (--check to only look)
 ```
 
@@ -234,6 +245,9 @@ All routes are JSON under `/api`. Live updates are on `WS /ws/events`.
 | `GET/POST /api/goals`, `GET/PATCH/DELETE /api/goals/{id}` | goals (+ tasks, timeline) |
 | `POST /api/goals/{id}/answer · pause · resume · cancel · step` | |
 | `GET/POST/PATCH/DELETE /api/memory` | memory (`?q=` search, `?kind=`); `/preview?q=`, `/export` |
+| `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/{id}`, `POST …/run` | recurring tasks (`cron`: 5 fields or `hourly/daily/weekdays/weekly`) |
+| `POST /mcp` | MCP over HTTP (JSON-RPC): `delegate`, `status`, `needs_you`, `answer` |
+| `POST /a/task/{id}/approve\|reject?sig=` · `GET/POST /reply/{task\|goal}/{id}?sig=` | signed links used by phone notifications (no token; expire in 3 days) |
 | `GET /api/budget`, `GET /api/briefing`, `POST /api/briefing/send` | spend by billing class and rate-limit state; the morning briefing |
 | `GET /api/update`, `POST /api/update/apply` | check for and install updates |
 | `GET /api/agents`, `POST /api/agents/{source}/{id}/message` | agent sessions (local + registered cloud) |
