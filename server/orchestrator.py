@@ -41,6 +41,13 @@ SYSTEMS = {
     ),
 }
 
+# With the full Claude Code harness every kind can use tools; the prompt says so instead of "just answer".
+FULL_SYSTEMS = {
+    "ask": ("You are working for the operator through their desk agent, with your full Claude Code toolset"
+            " (shell, files, web, MCP servers, skills, subagents). Do what is asked with whatever tools help;"
+            " for a plain question, just answer directly and concisely in markdown."),
+}
+
 WEB_HINTS = ("log in", "login", "sign in", "fill out", "fill in", "submit the form", "book a", "order ", "checkout",
              "click", "on the website", "in the browser", "open the site", "download from", "portal")
 CODE_HINTS = ("code", "repo", "refactor", "bug", "implement", "unit test", "function", "script", "commit",
@@ -241,7 +248,9 @@ class TaskOrchestrator:
             if providers._capped:
                 raise RuntimeError(f"daily budget reached for {' and '.join(sorted(providers._capped))} executors — raise it in Settings") from exc
             raise
-        cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" else "")
+        full = providers.full_harness(provider.name) and kind != "web"
+        # A full-harness run can write files on any kind of task: give it its own scratch folder, never desk's data dir.
+        cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" or full else "")
         await self.db.update_task(rt.id, status="running", started_at=time.time(), model=model, cwd=cwd,
                                   provider=provider.name, meta={**task["meta"], "ran_on": provider.name})
         await self.db.log_event(rt.id, "started", {"provider": provider.name, "model": model})
@@ -262,8 +271,8 @@ class TaskOrchestrator:
             return
 
         prompt = await self._prompt(task)
-        spec = providers.RunSpec(prompt=prompt, model=model, system=SYSTEMS.get(kind, ""),
-                                 tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR),
+        spec = providers.RunSpec(prompt=prompt, model=model, system=(FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")),
+                                 tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR), task=True,
                                  resume=task["session_id"], timeout=config.TASK_TIMEOUT_SECS,
                                  max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""))
         if spec.resume and task["provider"] and provider.name != task["provider"]:
@@ -273,7 +282,7 @@ class TaskOrchestrator:
             spec.prompt = task["goal"] + ("" if spec.cloud else CONTRACT)
         totals = {"cost": 0.0, "tin": 0, "tout": 0}
         ctx = WorkerContext(self, rt, task)
-        before = await asyncio.to_thread(artifacts.snapshot, cwd) if kind == "code" and cwd else None
+        before = await asyncio.to_thread(artifacts.snapshot, cwd) if (kind == "code" or full) and cwd else None
         attempt = limited = 0
         while attempt < 4:
             async with self.sem:

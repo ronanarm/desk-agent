@@ -922,6 +922,10 @@ async function settingsView(page){
       <label class="hint"><input type="checkbox" data-en="${esc(e.name)}" ${e.enabled?"checked":""}> enabled</label>
       <button class="btn sm" data-test="${esc(e.name)}" ${e.available?"":"disabled"}>Test</button>${e.name.startsWith("api:")?`<button class="btn sm danger" data-delapi="${esc(e.name.slice(4))}">Remove</button>`:""}</div>
     <div class="hint" style="margin-top:4px">${esc(e.detail)} · modes: ${e.modes.join(", ")}</div>
+    ${e.name==="claude"?`<label class="lbl" for="clAccess">Access for your tasks</label><select class="f" id="clAccess" style="width:100%">
+      <option value="full" ${(st.claude?.access||"full")==="full"?"selected":""}>Full: everything Claude Code has (your MCP servers, skills, plugins, CLAUDE.md, all tools)</option>
+      <option value="lean" ${st.claude?.access==="lean"?"selected":""}>Lean: no tools for quick answers, web-only research (fewer tokens)</option></select>
+      <p class="hint" style="margin:6px 0 0">Full runs unattended without permission prompts; sudo, force-push, rm -rf / and similar stay blocked, and risky goal steps still wait for your approval. Planning and voice always use the lean mode.</p>`:""}
     ${e.name!=="mock"?`<div class="models">${["fast","standard","deep"].map(t=>`<label class="hint">${t}<input class="f" data-model="${esc(e.name)}|${t}" value="${esc((e.models||{})[t]||"")}" placeholder="default"></label>`).join("")}</div>`:""}</div>`;
   $("#setBody").innerHTML=`
   <h2>Executors</h2><p class="hint" style="margin-top:-6px">Detected on this machine. Each task is routed to the first enabled executor (in preference order) that supports its kind; the tier picks the model.</p>
@@ -1016,7 +1020,7 @@ async function settingsView(page){
     const disabled=$$("[data-en]").filter(c=>!c.checked).map(c=>c.dataset.en);
     S.settings=await api("/api/settings",{method:"PUT",body:{routing:{preference:pref,disabled,kinds,models},
       budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value},
-      update:{mode:$("#updMode").value},approvals:{mode:$("#apMode").value},
+      update:{mode:$("#updMode").value},approvals:{mode:$("#apMode").value},...($("#clAccess")?{claude:{access:$("#clAccess").value}}:{}),
       briefing:{enabled:$("#brOn").checked,time:$("#brTime").value||"07:30",push:$("#brPush").checked,speak:$("#brSpeak").checked},
       operator:{name:$("#oName").value.trim(),about:$("#oAbout").value.trim()},
       projects:$("#oProj").value.split("\n").map(x=>x.trim()).filter(Boolean),

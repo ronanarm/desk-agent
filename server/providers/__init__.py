@@ -23,6 +23,14 @@ from .openai_api import PRESETS, OpenAIAPI
 KINDS = ("ask", "research", "code", "web", "plan")
 TIERS = ("fast", "standard", "deep")
 MODE_FOR_KIND = {"ask": "none", "plan": "none", "web": "none", "research": "research", "code": "agent"}
+
+
+def full_harness(name: str) -> bool:
+    """Whether operator tasks on this executor run with its whole harness (tools, MCP, skills)."""
+    if name != "claude":
+        return False
+    from .claude_cli import access
+    return access() == "full"
 # Executors whose per-call overhead is small enough for many short calls.
 LIGHT = ("mock", "claude", "api", "gemini", "codex")
 

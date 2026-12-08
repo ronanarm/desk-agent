@@ -44,6 +44,7 @@ class RunSpec:
     json_schema: Optional[dict] = None
     persist: bool = True  # keep the session so it can be resumed (follow-ups, answers)
     cloud: str = ""  # Claude Code cloud session id to message instead of running locally
+    task: bool = False  # an operator's task (may get the executor's full harness), not an internal planning call
 
 
 class Provider:
