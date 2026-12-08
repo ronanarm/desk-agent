@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import config, providers, settings_store
+from . import artifacts, config, providers, settings_store, spaces
 from .db import TERMINAL, Database
 from .events import EventHub
 from .providers.base import RunResult
@@ -273,6 +273,7 @@ class TaskOrchestrator:
             spec.prompt = task["goal"] + ("" if spec.cloud else CONTRACT)
         totals = {"cost": 0.0, "tin": 0, "tout": 0}
         ctx = WorkerContext(self, rt, task)
+        before = await asyncio.to_thread(artifacts.snapshot, cwd) if kind == "code" and cwd else None
         attempt = limited = 0
         while attempt < 4:
             async with self.sem:
@@ -308,8 +309,9 @@ class TaskOrchestrator:
             else:
                 spec.prompt = f"{prompt}\n\nYou asked: {question}\nOperator replied: {reply}"
         summary, report = split_summary(res.text)
+        files = artifacts.changed(before, await asyncio.to_thread(artifacts.snapshot, cwd)) if before is not None else []
         await self._complete(rt.id, task, summary, report, provider.name, res.model or model, res.session_id,
-                             totals["cost"], totals["tin"], totals["tout"], meta={"turns": res.meta.get("turns")})
+                             totals["cost"], totals["tin"], totals["tout"], meta={"turns": res.meta.get("turns"), "artifacts": files})
 
     async def _gated(self, task: dict) -> bool:
         """Autonomous work (goal steps, schedules) pauses for approval; your own requests never do."""
@@ -335,6 +337,8 @@ class TaskOrchestrator:
             parts.append(f"\nCONTEXT FROM MEMORY (may help, verify if critical):\n{mem}")
         if task["cwd"]:
             parts.append(f"\nWorking directory: {task['cwd']}")
+            if spaces.is_personal(task["cwd"]):
+                parts.append(await spaces.context(task["goal"]))
         return "\n".join(parts) + CONTRACT
 
     async def _complete(self, task_id: str, task: dict, summary: str, report: str, provider: str, model: str,

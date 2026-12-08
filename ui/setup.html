@@ -93,16 +93,19 @@
       <h2>Mail</h2>
       <p class="sub">IMAP + SMTP. Any number of accounts — Gmail, Fastmail, Proton bridge, self-hosted.</p>
       <div class="grid2">
-        <div><label>Label</label><input id="mLabel" placeholder="Personal" /></div>
-        <div><label>Email / user</label><input id="mUser" placeholder="me@example.com" /></div>
-        <div><label>IMAP host</label><input id="mImap" placeholder="imap.example.com" /></div>
-        <div><label>IMAP port</label><input id="mImapPort" value="993" /></div>
-        <div><label>SMTP host</label><input id="mSmtp" placeholder="smtp.example.com" /></div>
-        <div><label>SMTP port</label><input id="mSmtpPort" value="587" /></div>
+        <div><label>Email address</label><input id="mUser" placeholder="me@gmail.com" autocomplete="off" /></div>
+        <div><label>App password</label><input id="mPass" type="password" autocomplete="new-password" /></div>
       </div>
-      <label>Password / app password</label><input id="mPass" type="password" />
-      <div class="row"><button class="btn primary" id="mAdd">Add &amp; test</button></div>
-      <div class="hint">Gmail needs an App Password (2FA) — myaccount.google.com/apppasswords.</div>
+      <div class="hint" id="mNote">Enter your address; known providers fill in the servers for you.</div>
+      <details id="mAdv" style="margin-top:8px"><summary class="hint" style="cursor:pointer">Servers and label</summary>
+        <div class="grid2">
+          <div><label>Label</label><input id="mLabel" placeholder="Personal" /></div><div></div>
+          <div><label>IMAP host</label><input id="mImap" placeholder="imap.example.com" /></div>
+          <div><label>IMAP port</label><input id="mImapPort" value="993" /></div>
+          <div><label>SMTP host</label><input id="mSmtp" placeholder="smtp.example.com" /></div>
+          <div><label>SMTP port</label><input id="mSmtpPort" value="587" /></div>
+        </div></details>
+      <div class="row"><button class="btn primary" id="mAdd">Test &amp; add</button><span class="hint" id="mRes"></span></div>
       <div class="list" id="mList"></div>
     </section>
 
@@ -271,8 +274,16 @@ async function load(){
 
 $("opSave").onclick=async()=>{ await api("/operator",{method:"POST",body:JSON.stringify({name:$("opName").value,wake_word:$("opWake").value||"jarvis"})}); toast("Saved"); load(); };
 $("clSave").onclick=async()=>{ const r=await api("/claude",{method:"POST",body:JSON.stringify({mode:$("clMode").value,api_key:$("clKey").value})}); toast(r.ok?"Saved":"Failed"); $("clKey").value=""; load(); };
-$("mAdd").onclick=async()=>{ const body={label:$("mLabel").value,username:$("mUser").value,imap_host:$("mImap").value,imap_port:+$("mImapPort").value||993,smtp_host:$("mSmtp").value,smtp_port:+$("mSmtpPort").value||587,password:$("mPass").value};
-  const r=await api("/mail",{method:"POST",body:JSON.stringify(body)}); toast(r.ok?"Mail OK":("Mail: "+(r.test?.error||"failed"))); $("mPass").value=""; load(); };
+$("mUser").onchange=async()=>{const e=$("mUser").value.trim();if(!e.includes("@"))return;
+  const g=await api("/mail/guess?email="+encodeURIComponent(e));$("mImap").value=g.imap_host;$("mImapPort").value=g.imap_port;$("mSmtp").value=g.smtp_host;$("mSmtpPort").value=g.smtp_port;
+  if(!$("mLabel").value)$("mLabel").value=e;$("mNote").textContent=g.known?(g.note||"Servers filled in."):"Unknown provider: check the servers below.";if(!g.known)$("mAdv").open=true};
+const mailTry=async(force)=>{const body={label:$("mLabel").value,username:$("mUser").value.trim(),imap_host:$("mImap").value.trim(),imap_port:+$("mImapPort").value||993,smtp_host:$("mSmtp").value.trim(),smtp_port:+$("mSmtpPort").value||587,password:$("mPass").value};
+  $("mAdd").disabled=true;$("mRes").textContent="Testing… (up to 12 s)";
+  try{const r=await api("/mail"+(force?"?save_anyway=true":""),{method:"POST",body:JSON.stringify(body)}),t=r.test||{};
+    if(r.ok||force){$("mRes").textContent=r.ok?`Connected: ${t.messages} messages, ${t.unseen} unread (${t.ms} ms)${t.warning?". "+t.warning:""}`:"Saved without a working connection.";$("mPass").value="";load()}
+    else{$("mRes").innerHTML=esc(t.error||"Failed")+(t.warning?"<br>"+esc(t.warning):"")+` · <a href="#" id="mForce">save anyway</a>`;$("mForce").onclick=e=>{e.preventDefault();mailTry(true)}}}
+  catch(e){$("mRes").textContent=e.message}finally{$("mAdd").disabled=false}};
+$("mAdd").onclick=()=>mailTry(false);
 $("cAdd").onclick=async()=>{ const body={label:$("cLabel").value,url:$("cUrl").value,username:$("cUser").value,password:$("cPass").value};
   const r=await api("/calendar",{method:"POST",body:JSON.stringify(body)}); toast(r.ok?"Calendar OK":("Calendar: "+(r.test?.error||"failed"))); $("cPass").value=""; load(); };
 $("sAdd").onclick=async()=>{ const body={label:$("sLabel").value,user:$("sUser").value,host:$("sHost").value,port:+$("sPort").value||22,private_key:$("sKey").value};

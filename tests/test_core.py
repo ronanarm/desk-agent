@@ -547,3 +547,82 @@ def test_approval_gate_for_scheduled_risky_task(client):
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "failed")
     assert "not approved" in client.get(f"/api/tasks/{tid}").json()["summary"]
     client.delete(f"/api/schedules/{s['id']}")
+
+
+def test_artifacts_diff_and_resolve(tmp_path):
+    from server import artifacts
+
+    (tmp_path / "keep.txt").write_text("a")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "x.js").write_text("ignored")
+    before = artifacts.snapshot(str(tmp_path))
+    (tmp_path / "report.md").write_text("# hi")
+    (tmp_path / "keep.txt").write_text("changed!")
+    out = {a["path"]: a["status"] for a in artifacts.changed(before, artifacts.snapshot(str(tmp_path)))}
+    assert out == {"report.md": "new", "keep.txt": "edited"}
+    assert artifacts.resolve(str(tmp_path), "report.md") and not artifacts.resolve(str(tmp_path), "../etc/passwd")
+    (tmp_path / "link").symlink_to("/etc/hosts")
+    assert not artifacts.resolve(str(tmp_path), "link")
+
+
+def test_task_file_endpoint_and_projects(client, tmp_path):
+    t = client.post("/api/command", json={"text": "what is 5+5", "mode": "ask", "cwd": str(tmp_path)}).json()["task"]
+    (tmp_path / "out.md").write_text("# result")
+    r = client.get(f"/api/tasks/{t['id']}/files/out.md")
+    assert r.status_code == 200 and r.text == "# result" and "sandbox" in r.headers["content-security-policy"]
+    assert client.get(f"/api/tasks/{t['id']}/files/../x").status_code in (404, 405)
+    assert client.get(f"/api/tasks/{t['id']}/files/nope.md").status_code == 404
+    # projects
+    assert client.post("/api/projects", json={"path": str(tmp_path / "missing")}).status_code == 400
+    p = str(tmp_path / "made")
+    assert str(p) in client.post("/api/projects", json={"path": p, "create": True}).json()["projects"]
+    assert p not in client.delete("/api/projects", params={"path": p}).json()["projects"]
+
+
+def test_route_to_project_or_personal(client, tmp_path):
+    from server import spaces
+
+    proj = tmp_path / "desk-agent"
+    proj.mkdir()
+    client.post("/api/projects", json={"path": str(proj)})
+    try:
+        assert spaces.route("fix the flaky tests in desk agent")[0] == str(proj)
+        assert spaces.route(f"look at {proj}/server")[0] == str(proj)
+        assert spaces.route("how much did I spend on subscriptions last month?")[0] == str(spaces.personal_dir())
+        assert spaces.route("summarise my unread email")[0] == str(spaces.personal_dir())
+        assert spaces.route("explain vector clocks") == ("", "")
+        r = client.post("/api/command", json={"text": "what's on my calendar tomorrow", "mode": "ask", "route": True}).json()
+        assert r["routed"]["cwd"] == str(spaces.personal_dir()) and r["task"]["cwd"] == str(spaces.personal_dir())
+        assert client.get("/api/settings").json()["personal_dir"] == str(spaces.personal_dir())
+    finally:
+        client.delete("/api/projects", params={"path": str(proj)})
+
+
+def test_personal_context_and_files(client):
+    import asyncio
+    from server import spaces
+
+    d = spaces.personal_dir()
+    (d / "bank-march.csv").write_text("date,amount,desc\n2026-03-02,-12.99,Netflix\n")
+    ctx = asyncio.run(spaces.context("what did I spend on streaming in March?"))
+    assert "Netflix" in ctx and "bank-march.csv" in ctx and "MAIL: no accounts" not in ctx
+    assert "MAIL: no accounts" in asyncio.run(spaces.context("anything urgent in my inbox?"))
+    lst = client.get("/api/projects/files", params={"root": str(d)}).json()
+    assert any(e["name"] == "bank-march.csv" for e in lst["entries"])
+    assert "Netflix" in client.get("/api/projects/file", params={"root": str(d), "path": "bank-march.csv"}).text
+    assert client.get("/api/projects/files", params={"root": "/etc"}).status_code == 403
+    assert client.get("/api/projects/files", params={"root": str(d), "sub": ".."}).status_code == 404
+    assert client.get("/api/projects/file", params={"root": str(d), "path": "../config.json"}).status_code == 404
+
+
+def test_mail_guess_and_unreachable_fails_fast(monkeypatch):
+    import time as _t
+    from server.connectors import mail
+
+    assert mail.guess("me@gmail.com")["imap_host"] == "imap.gmail.com" and mail.guess("x@pm.me")["imap_port"] == 1143
+    assert mail.guess("me@example.org") == {"known": False, "imap_host": "imap.example.org", "imap_port": 993,
+                                            "smtp_host": "smtp.example.org", "smtp_port": 587, "note": ""}
+    monkeypatch.setattr(mail, "TIMEOUT", 1)
+    start = _t.time()
+    r = mail.test({"id": "t", "username": "a", "imap_host": "127.0.0.1", "imap_port": 9, "smtp_host": "127.0.0.1", "smtp_port": 9}, password="x")
+    assert not r["ok"] and "refused" in r["error"] and _t.time() - start < 3

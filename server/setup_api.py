@@ -25,7 +25,7 @@ class Operator(BaseModel):
 
 class MailIn(BaseModel):
     label: str = ""
-    imap_host: str
+    imap_host: str = ""
     imap_port: int = 993
     smtp_host: str = ""
     smtp_port: int = 587
@@ -119,24 +119,24 @@ async def set_operator(body: Operator) -> dict:
 
 
 # ---- mail ---------------------------------------------------------------
+@router.get("/mail/guess")
+async def guess_mail(email: str) -> dict:
+    return mail.guess(email)
+
+
 @router.post("/mail")
-async def add_mail(body: MailIn) -> dict:
-    if not body.imap_host or not body.username:
-        raise HTTPException(400, "imap_host and username are required")
-    account = settings_store.add_account(
-        "mail",
-        {
-            "label": body.label or body.username,
-            "imap_host": body.imap_host,
-            "imap_port": body.imap_port,
-            "smtp_host": body.smtp_host or body.imap_host.replace("imap.", "smtp."),
-            "smtp_port": body.smtp_port,
-            "username": body.username,
-            "password": body.password,
-        },
-    )
-    result = await asyncio.to_thread(mail.test, account)
-    return {"ok": result.get("ok", False), "account": {k: v for k, v in account.items() if "password" not in k}, "test": result}
+async def add_mail(body: MailIn, save_anyway: bool = False) -> dict:
+    if not body.username:
+        raise HTTPException(400, "enter the email address")
+    g = mail.guess(body.username)
+    account = {"id": "", "label": body.label or body.username, "username": body.username,
+               "imap_host": body.imap_host or g["imap_host"], "imap_port": body.imap_port or g["imap_port"],
+               "smtp_host": body.smtp_host or g["smtp_host"], "smtp_port": body.smtp_port or g["smtp_port"]}
+    result = await asyncio.to_thread(mail.test, account, body.password)  # test before storing anything
+    if not result["ok"] and not save_anyway:
+        return {"ok": False, "test": result, "account": account}
+    saved = settings_store.add_account("mail", {**{k: v for k, v in account.items() if k != "id"}, "password": body.password})
+    return {"ok": result["ok"], "account": {k: v for k, v in saved.items() if "password" not in k}, "test": result}
 
 
 @router.delete("/mail/{item_id}")
@@ -326,11 +326,13 @@ async def complete() -> dict:
 async def checks() -> dict:
     """Everything the wizard shows as a status list."""
     data = settings_store.get()
-    out: dict[str, Any] = {
-        "mail": [{"id": a["id"], "label": a.get("label"), **(await asyncio.to_thread(mail.test, a))} for a in data.get("mail", [])],
-        "calendar": [{"id": c["id"], "label": c.get("label"), **(await asyncio.to_thread(cal.test, c))} for c in data.get("calendar", [])],
-        "ssh": [{"id": s["id"], "label": s.get("label"), **(await asyncio.to_thread(sshkeys.test, s))} for s in data.get("ssh", [])],
-        "claude": await asyncio.to_thread(_claude_status),
-        "search": await _search_test(),
-    }
+    t = asyncio.to_thread
+    mail_r, cal_r, ssh_r, claude, search = await asyncio.gather(  # in parallel: each check is bounded by its own timeout
+        asyncio.gather(*(t(mail.test, a) for a in data.get("mail", []))),
+        asyncio.gather(*(t(cal.test, c) for c in data.get("calendar", []))),
+        asyncio.gather(*(t(sshkeys.test, x) for x in data.get("ssh", []))),
+        t(_claude_status), _search_test())
+    pick = lambda items, res: [{"id": i["id"], "label": i.get("label"), **r} for i, r in zip(items, res)]  # noqa: E731
+    out: dict[str, Any] = {"mail": pick(data.get("mail", []), mail_r), "calendar": pick(data.get("calendar", []), cal_r),
+                           "ssh": pick(data.get("ssh", []), ssh_r), "claude": claude, "search": search}
     return out
