@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, artifacts, briefing, config, links, mcp, providers, schedules, settings_store, spaces, update
+from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, providers, schedules, settings_store, spaces, update
 from . import claude_sessions
 from .claude_sessions import digest as claude_digest
 from .db import Database
@@ -44,6 +44,7 @@ class CommandIn(BaseModel):
     provider: str = ""
     cwd: str = ""
     route: bool = False  # pick the project / personal space from the text when no cwd is given
+    parent: str = ""  # continue a chat session: same folder, linked to the previous turn
 
 
 class TaskIn(BaseModel):
@@ -142,7 +143,7 @@ def auth_token() -> str:
     """DESK_TOKEN, or a generated one persisted in data/ when exposed beyond loopback."""
     if config.TOKEN:
         return config.TOKEN
-    if _loopback(config.HOST) and not public_url():
+    if _loopback(config.HOST) and not public_url() and not auth.configured():
         return ""
     path = config.DATA_DIR / "token"
     if not path.exists():
@@ -231,9 +232,9 @@ def _authorized(headers: Any, cookies: Any, query: Any) -> bool:
         return False
     if not TOKEN:
         return True
-    auth = headers.get("authorization", "")  # a proxy's Basic auth header must not shadow our token
-    supplied = (auth[7:].strip() if auth.startswith("Bearer ") else "") or cookies.get("desk_token", "") or query.get("token", "")
-    return bool(supplied) and hmac.compare_digest(supplied, TOKEN)
+    bearer = headers.get("authorization", "")  # a proxy's Basic auth header must not shadow our token
+    supplied = (bearer[7:].strip() if bearer.startswith("Bearer ") else "") or cookies.get("desk_token", "") or query.get("token", "")
+    return bool(supplied) and hmac.compare_digest(supplied, TOKEN) or auth.valid_session(cookies.get(auth.COOKIE, ""))
 
 
 @app.middleware("http")
@@ -242,7 +243,7 @@ async def auth_mw(request: Request, call_next):
     if path.startswith("/api/") or path in ("/", "/setup", "/mcp"):
         if not _same_origin(request.headers):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
-        if (path.startswith("/api/") or path == "/mcp") and path != "/api/auth" and not _authorized(request.headers, request.cookies, request.query_params):
+        if (path.startswith("/api/") or path == "/mcp") and path not in ("/api/auth", "/api/login") and not _authorized(request.headers, request.cookies, request.query_params):
             return JSONResponse({"detail": "token required"}, status_code=401)
     return await call_next(request)
 
@@ -253,7 +254,70 @@ async def auth_check(request: Request, response: Response) -> dict:
     if TOKEN and ok:  # lets pages that can't send headers (setup, snapshots) stay signed in
         secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
         response.set_cookie("desk_token", TOKEN, httponly=True, samesite="lax", secure=secure, max_age=90 * 86400)
-    return {"required": bool(TOKEN), "ok": ok}
+    return {"required": bool(TOKEN), "ok": ok, "mode": "password" if auth.configured() else "token"}
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+def _secure(request: Request) -> bool:
+    return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+
+
+@app.post("/api/login")
+async def login(body: LoginIn, request: Request, response: Response) -> dict:
+    client = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
+    if not auth.allow_attempt(client):
+        raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
+    if not auth.configured() or not await asyncio.to_thread(auth.check_password, body.username, body.password):
+        auth.failed(client)
+        raise HTTPException(401, "Wrong username or password")
+    response.set_cookie(auth.COOKIE, auth.make_session(auth.username()), httponly=True, samesite="lax",
+                        secure=_secure(request), max_age=auth.SESSION_DAYS * 86400)
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+async def logout(response: Response) -> dict:
+    response.delete_cookie(auth.COOKIE)
+    response.delete_cookie("desk_token")
+    return {"ok": True}
+
+
+class AccountIn(BaseModel):
+    username: str = ""
+    password: str = ""
+    current: str = ""
+
+
+@app.get("/api/account")
+async def account() -> dict:
+    return {"configured": auth.configured(), "username": auth.username()}
+
+
+@app.put("/api/account")
+async def set_account(body: AccountIn, request: Request, response: Response) -> dict:
+    if auth.configured() and not await asyncio.to_thread(auth.check_password, auth.username(), body.current):
+        raise HTTPException(403, "Current password is wrong")
+    user = body.username.strip() or auth.username()
+    if not user or len(body.password) < 8:
+        raise HTTPException(400, "Pick a username and a password of at least 8 characters")
+    await asyncio.to_thread(auth.set_credentials, user, body.password)
+    refresh_auth()
+    response.set_cookie(auth.COOKIE, auth.make_session(user), httponly=True, samesite="lax",
+                        secure=_secure(request), max_age=auth.SESSION_DAYS * 86400)
+    return {"configured": True, "username": user}
+
+
+@app.delete("/api/account")
+async def clear_account(current: str = "") -> dict:
+    if auth.configured() and not await asyncio.to_thread(auth.check_password, auth.username(), current):
+        raise HTTPException(403, "Current password is wrong")
+    auth.clear()
+    refresh_auth()
+    return {"configured": False, "username": ""}
 
 
 # ---- events -------------------------------------------------------------
@@ -305,7 +369,13 @@ async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: 
 
 @app.post("/api/command")
 async def command(body: CommandIn) -> dict:
-    return await _run_command(body.text, body.mode, body.kind, body.tier, body.provider, body.cwd, route=body.route)
+    meta, cwd = None, body.cwd
+    if body.parent:
+        prev = await db.get_task(body.parent)
+        if not prev:
+            raise HTTPException(404, "no such task")
+        meta, cwd = {"parent": prev["id"]}, cwd or prev["cwd"]
+    return await _run_command(body.text, body.mode, body.kind, body.tier, body.provider, cwd, meta=meta, route=body.route and not body.parent)
 
 
 # ---- tasks --------------------------------------------------------------

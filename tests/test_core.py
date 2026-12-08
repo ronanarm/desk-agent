@@ -164,7 +164,7 @@ def test_token_required_when_set(client, monkeypatch):
     monkeypatch.setattr(m, "TOKEN", "s3cret")
     assert client.get("/api/tasks").status_code == 401
     assert client.get("/api/tasks", headers={"Authorization": "Bearer s3cret"}).status_code == 200
-    assert client.get("/api/auth").json() == {"required": True, "ok": False}
+    assert client.get("/api/auth").json() == {"required": True, "ok": False, "mode": "token"}
 
 
 def test_cloud_session_registration_and_message(client):
@@ -626,3 +626,42 @@ def test_mail_guess_and_unreachable_fails_fast(monkeypatch):
     start = _t.time()
     r = mail.test({"id": "t", "username": "a", "imap_host": "127.0.0.1", "imap_port": 9, "smtp_host": "127.0.0.1", "smtp_port": 9}, password="x")
     assert not r["ok"] and "refused" in r["error"] and _t.time() - start < 3
+
+
+def test_password_login(client):
+    from server.main import app
+
+    r = client.put("/api/account", json={"username": "ronan", "password": "short"})
+    assert r.status_code == 400
+    assert client.put("/api/account", json={"username": "ronan", "password": "correct horse"}).json()["configured"]
+    try:
+        assert client.get("/api/tasks").status_code == 200  # the caller got a session cookie
+        anon = TestClient(app, base_url="http://localhost:8088")  # no `with`: a second lifespan would close the shared DB
+        if True:
+            assert anon.get("/api/tasks").status_code == 401
+            assert anon.get("/api/auth").json() == {"required": True, "ok": False, "mode": "password"}
+            assert anon.post("/api/login", json={"username": "ronan", "password": "nope"}).status_code == 401
+            assert anon.post("/api/login", json={"username": "Ronan", "password": "correct horse"}).status_code == 200
+            assert anon.get("/api/tasks").status_code == 200
+            anon.post("/api/logout")
+            anon.cookies.clear()
+            assert anon.get("/api/tasks").status_code == 401
+        assert client.put("/api/account", json={"password": "another one!", "current": "wrong"}).status_code == 403
+    finally:
+        assert client.request("DELETE", "/api/account", params={"current": "correct horse"}).status_code == 200
+    assert client.get("/api/auth").json()["required"] is False
+
+
+def test_login_rate_limit():
+    from server import auth
+
+    for _ in range(8):
+        assert auth.allow_attempt("1.2.3.4")
+        auth.failed("1.2.3.4")
+    assert not auth.allow_attempt("1.2.3.4")
+
+
+def test_parent_links_chat_turns(client, tmp_path):
+    first = client.post("/api/command", json={"text": "what is 6+6", "mode": "ask", "cwd": str(tmp_path)}).json()["task"]
+    nxt = client.post("/api/command", json={"text": "and doubled?", "mode": "ask", "parent": first["id"]}).json()["task"]
+    assert nxt["meta"]["parent"] == first["id"] and nxt["cwd"] == str(tmp_path)
