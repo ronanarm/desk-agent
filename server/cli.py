@@ -140,6 +140,7 @@ def main() -> None:
     g = sub.add_parser("goal", help="start a long-running goal")
     g.add_argument("text", nargs="+")
     g.add_argument("--budget", type=float)
+    sub.add_parser("passwd", help="set the dashboard username and password (works even when locked out)")
     sub.add_parser("mcp", help="MCP server on stdio, for Claude Code / Desktop (proxies to the running desk)")
     sub.add_parser("brief", help="print the morning briefing")
     u = sub.add_parser("update", help="update desk-agent to the latest version")
@@ -153,6 +154,17 @@ def main() -> None:
         serve(args)
     elif args.cmd == "doctor":
         doctor(args)
+    elif args.cmd == "passwd":
+        import getpass
+
+        from server import auth
+
+        user = input(f"Username [{auth.username() or 'admin'}]: ").strip() or auth.username() or "admin"
+        pw = getpass.getpass("New password (8+ characters): ")
+        if len(pw) < 8 or pw != getpass.getpass("Again: "):
+            sys.exit("Passwords must match and be at least 8 characters.")
+        auth.set_credentials(user, pw)
+        print("Saved. Restart desk-agent if it is running so it requires sign-in.")
     elif args.cmd == "mcp":
         _mcp_stdio()
     elif args.cmd == "ask":

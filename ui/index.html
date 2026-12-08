@@ -238,6 +238,11 @@ h2{font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;color:var
 .blank{text-align:center;padding:12vh 0 4vh}.blank h1{font-size:28px}
 .pn1 .n{font-weight:600}
 .schadd{margin-top:10px}
+.login{width:min(340px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:26px;box-shadow:var(--shadow)}
+.login .f{width:100%}
+.sttl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:19px}
+select.f.sm{padding:4px 8px;font-size:12.5px;border-radius:99px}
+.u[data-sess]{cursor:pointer}
 .crumbs{font-size:13px;margin-bottom:10px;color:var(--faint)}
 .flist{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
 .frow{display:grid;grid-template-columns:18px minmax(0,1fr) 80px 70px;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;color:var(--fg);padding:9px 14px;cursor:pointer;font-size:13.5px}
@@ -287,6 +292,7 @@ a.btn{text-decoration:none;color:var(--fg)}
     <button class="nav-item on" data-view="home">Dashboard <span class="n" id="nAttn" hidden></span></button>
     <div class="navsec">Spaces</div>
     <div id="projNav"></div>
+    <div id="recentNav"></div>
     <div class="navsec">Workspace</div>
     <button class="nav-item" data-view="goals">Goals <span class="n blue" id="nGoals" hidden></span></button>
     <button class="nav-item" data-view="tasks">Tasks <span class="n blue" id="nRun" hidden></span></button>
@@ -308,11 +314,15 @@ a.btn{text-decoration:none;color:var(--fg)}
 <div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="vorb" id="vorb" hidden><div class="vcap"><div class="vs"><span id="vState">off</span><span class="spacer"></span><button class="btn sm ghost" id="vOff" title="Turn voice off">✕</button></div>
   <div class="vl" id="vLog"></div><input class="f" id="vText" placeholder="…or type to Jarvis" /></div><button class="orb" id="orb" title="Click to talk"></button></div>
-<div class="overlay" id="login"><div class="set" style="width:340px">
-  <h4>Access token</h4><p class="hint">This desk is exposed beyond localhost. Paste the token printed in the server log (or <span class="mono">data/token</span>).</p>
-  <input class="f" id="tok" type="password" style="width:100%" placeholder="token" />
-  <div class="row" style="margin-top:10px"><button class="btn primary" id="tokGo">Unlock</button></div>
-</div></div>
+<div class="overlay" id="login"><form class="login" id="loginForm" autocomplete="on">
+  <div class="brand" style="justify-content:center;padding:0 0 18px"><div class="logo"></div>desk</div>
+  <div id="lgPw"><label class="lbl" for="lgUser">Username</label><input class="f" id="lgUser" name="username" autocomplete="username" required>
+    <label class="lbl" for="lgPass">Password</label><input class="f" id="lgPass" name="password" type="password" autocomplete="current-password" required></div>
+  <div id="lgTok" hidden><label class="lbl" for="tok">Access token</label><input class="f" id="tok" type="password" autocomplete="off" placeholder="from data/token or the server log"></div>
+  <div class="merr" id="lgErr"></div>
+  <button class="btn primary" id="tokGo" style="width:100%;padding:9px">Sign in</button>
+  <button type="button" class="link" id="lgSwap" style="margin:14px auto 0;display:block">Use an access token instead</button>
+</form></div>
 
 <script>
 "use strict";
@@ -332,7 +342,7 @@ function token(){return localStorage.getItem("desk_token")||""}
 async function api(path,opts={}){
   const headers={"Content-Type":"application/json"};if(token())headers.Authorization="Bearer "+token();
   const r=await fetch(path,{...opts,headers:{...headers,...(opts.headers||{})},body:opts.body&&typeof opts.body!=="string"?JSON.stringify(opts.body):opts.body});
-  if(r.status===401){$("#login").classList.add("on");throw new Error("token required")}
+  if(r.status===401){showLogin(S.loginMode||"token");throw new Error("sign-in required")}
   const data=r.headers.get("content-type")?.includes("json")?await r.json():await r.text();
   if(!r.ok)throw new Error(data?.detail||r.statusText);
   return data;
@@ -374,7 +384,7 @@ function connect(){
   const proto=location.protocol==="https:"?"wss":"ws";
   const ws=new WebSocket(`${proto}://${location.host}/ws/events${token()?"?token="+encodeURIComponent(token()):""}`);S.ws=ws;
   ws.onopen=()=>{$("#conn").textContent="live";ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
-  ws.onclose=e=>{clearInterval(ws._ping);$("#conn").textContent="reconnecting…";if(e.code===4401){$("#login").classList.add("on");return}setTimeout(connect,1500)};
+  ws.onclose=e=>{clearInterval(ws._ping);$("#conn").textContent="reconnecting…";if(e.code===4401){showLogin(S.loginMode||"token");return}setTimeout(connect,1500)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
     if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);render()}
     else if(m.type==="task"){S.tasks[m.task.id]=m.task;if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
@@ -509,7 +519,7 @@ function msgTask(t){
     :`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div></div>`;
   else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.summary||t.status)}</div><button class="link" data-open-task="${t.id}">Details</button>`;
   else body=`<div class="md">${md(t.summary||"Done.")}</div>${artChips(t)}${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
-  return `<div class="u" data-open-task="${t.id}">${esc(t.goal)}</div><div class="a">${head}${body}</div>`;
+  return `<div class="u" ${S.view==="session"?"":`data-sess="${rootOf(t).id}" title="Open this conversation"`}>${esc(t.goal)}</div><div class="a">${head}${body}</div>`;
 }
 const msgGoal=g=>`<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div><div class="a"><div class="mh">Goal · the director is on it</div>${goalCard(g,{answer:true})}</div>`;
 function chatHtml(p){
@@ -580,6 +590,55 @@ async function loadFiles(p,sub){
 }
 const projFileUrl=(root,path,dl)=>`/api/projects/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}${dl?"&download=1":""}`;
 
+/* ---------- chat sessions (like a Claude Code conversation) ---------- */
+const parentOf=t=>(t.meta||{}).parent;
+function rootOf(t){let x=t,seen=0;while(parentOf(x)&&S.tasks[parentOf(x)]&&seen++<200)x=S.tasks[parentOf(x)];return x}
+const sessTurns=id=>Object.values(S.tasks).filter(t=>!t.goal_id&&rootOf(t).id===id).sort((a,b)=>a.created_at-b.created_at);
+const recentSessions=()=>tasks().filter(t=>!t.goal_id&&!parentOf(t)).slice(0,12);
+function recentNav(){const R=recentSessions();$("#recentNav").innerHTML=R.length?`<div class="navsec">Recent</div>`+R.map(r=>{const T=sessTurns(r.id),last=T[T.length-1]||r;
+  return `<button class="nav-item pn ${S.view==="session"&&S.sess===r.id?"on":""}" data-sess="${r.id}" title="${esc(r.goal.slice(0,200))}"><span class="dot ${dotFor(last.status)==="ok"?"":dotFor(last.status)}"></span><span class="pnm">${esc((r.title||r.goal).slice(0,48))}</span></button>`}).join(""):""}
+const spaceOpts=sel=>[["auto","Auto"],...spaces().map(p=>[p,pname(p)]),["","General"]].map(([v,l])=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(l)}</option>`).join("");
+function sessComposer(ph,first){return `<div class="composer"><textarea id="scmd" rows="${first?2:1}" placeholder="${esc(ph)}"></textarea>
+  <div class="crow"><div class="seg" id="smode">${["auto","ask","task","goal"].map(m=>`<button data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div>
+  ${first?`<select class="f sm" id="sSpace" title="Where this chat lives">${spaceOpts(S.newSpace??"auto")}</select>`:""}<span class="spacer"></span><button class="send" id="ssend" title="Send">↑</button></div></div>`}
+function sessionView(page,full){
+  if(!full&&$("#sthread")){sessRefresh();return}
+  page.className="page";
+  if(S.sess==="new"){
+    page.innerHTML=`<div class="blank" style="padding-top:18vh"><h1>What can I do for you?</h1><p class="sub">Starts a new conversation. Auto picks the project, or Personal for mail, calendar and money.</p></div>${sessComposer("Ask, delegate, or set a goal",true)}`;
+  }else{
+    const r=S.tasks[S.sess];
+    if(!r){page.innerHTML=`<div class="empty">This chat isn't loaded. It may be older than the last 100 tasks.</div>`;return}
+    const ch=sessHtml();
+    page.innerHTML=`<div class="phead"><div style="min-width:0"><h1 class="sttl">${esc(r.title||r.goal)}</h1><div class="hint"><button class="link" data-proj="${esc(projOf(r.cwd))}">${esc(pname(projOf(r.cwd)))}</button>${r.cwd?` · <span class="mono">${esc(r.cwd)}</span>`:""}</div></div></div>
+      <div class="thread" id="sthread">${ch}</div><div class="dock">${sessComposer("Reply…",false)}</div>`;
+    $("#sthread")._h=ch;
+  }
+  const c=$("#scmd");
+  c.addEventListener("input",()=>{c.style.height="auto";c.style.height=Math.min(260,c.scrollHeight)+"px"});
+  c.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendSession()}});
+  $("#ssend").onclick=sendSession;
+  if($("#sSpace"))$("#sSpace").onchange=e=>S.newSpace=e.target.value;
+  $$("#smode button").forEach(b=>b.onclick=()=>{S.mode=b.dataset.mode;$$("#smode button").forEach(x=>x.classList.toggle("on",x===b))});
+  scrollEnd();c.focus();
+}
+const sessHtml=()=>sessTurns(S.sess).map(t=>msgTask(t)).join("");
+function sessRefresh(){const th=$("#sthread");if(!th)return;const a=document.activeElement;if(th.contains(a)&&a.matches("input,textarea"))return;
+  const h=sessHtml();if(th._h!==h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;th.innerHTML=h;th._h=h;if(near)scrollEnd()}}
+async function sendSession(){
+  const c=$("#scmd"),text=c.value.trim();if(!text)return;$("#ssend").disabled=true;
+  try{let r;
+    if(S.sess==="new"){const sp=S.newSpace??"auto";r=await post("/api/command",{text,mode:S.mode,route:sp==="auto",cwd:sp==="auto"?"":sp})}
+    else{const T=sessTurns(S.sess),last=T[T.length-1];
+      r=last&&last.status==="completed"&&last.session_id&&S.mode!=="goal"?{task:await post(`/api/tasks/${last.id}/followup`,{text})}:await post("/api/command",{text,mode:S.mode,parent:last.id})}
+    c.value="";c.style.height="auto";
+    if(r.goal){S.goals[r.goal.id]=r.goal;toast("Goal created: the director is on it");return openGoal(r.goal.id)}
+    S.tasks[r.task.id]=r.task;
+    if(S.sess==="new"){if(r.routed?.why)toast(`→ ${pname(projOf(r.task.cwd))} (${r.routed.why})`);return setView("session",r.task.id)}
+    render();scrollEnd();
+  }catch(e){toast(e.message)}finally{if($("#ssend"))$("#ssend").disabled=false}
+}
+
 /* ---------- recurring tasks ---------- */
 const CRON_LABEL={"0 * * * *":"Hourly","0 9 * * *":"Daily 09:00","0 9 * * 1-5":"Weekdays 09:00","0 9 * * 1":"Mondays 09:00"};
 function schedHtml(p){
@@ -599,21 +658,22 @@ async function reloadScheds(p){
 const schedScope=()=>S.view==="project"?S.proj:null;
 
 /* ---------- views ---------- */
-const VIEWS={home,project:projectView,goals:goalsView,tasks:tasksView,agents:agentsView,memory:memoryView,settings:settingsView};
-function setView(v,proj=""){if(v!=="project"||proj!==S.proj)S.fsub="";S.view=v;S.proj=v==="project"?proj:"";$$(".nav-item[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===v));
-  const h=v==="project"?"p/"+encodeURIComponent(S.proj):v;if(location.hash.slice(1)!==h)history.replaceState(null,"","#"+h);$("#main").scrollTop=0;render(true)}
-function fromHash(){const h=location.hash.slice(1);return h.startsWith("p/")?["project",decodeURIComponent(h.slice(2))]:VIEWS[h]&&h!=="project"?[h,""]:null}
-window.addEventListener("hashchange",()=>{const r=fromHash();if(r&&(r[0]!==S.view||r[1]!==S.proj))setView(...r)});
+const VIEWS={home,project:projectView,session:sessionView,goals:goalsView,tasks:tasksView,agents:agentsView,memory:memoryView,settings:settingsView};
+function setView(v,proj=""){if(v!=="project"||proj!==S.proj)S.fsub="";S.view=v;S.proj=v==="project"?proj:"";S.sess=v==="session"?proj:"";$$(".nav-item[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===v));
+  const h=v==="project"?"p/"+encodeURIComponent(S.proj):v==="session"?"s/"+S.sess:v;if(location.hash.slice(1)!==h)history.replaceState(null,"","#"+h);$("#main").scrollTop=0;render(true)}
+function fromHash(){const h=location.hash.slice(1);return h.startsWith("p/")?["project",decodeURIComponent(h.slice(2))]:h.startsWith("s/")?["session",h.slice(2)]:VIEWS[h]&&!["project","session"].includes(h)?[h,""]:null}
+window.addEventListener("hashchange",()=>{const r=fromHash();if(r&&(r[0]!==S.view||r[1]!==(S.view==="session"?S.sess:S.proj)))setView(...r)});
 function render(full){
   const attn=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length;
   const run=tasks().filter(t=>t.status==="running").length, ag=goals().filter(g=>g.status==="active").length;
-  const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);n("#nRun",run);n("#nGoals",ag);projNav();
+  const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);n("#nRun",run);n("#nGoals",ag);projNav();recentNav();
   document.title=attn?`(${attn}) Desk Agent`:"Desk Agent";
   const page=$("#page");if(full)page.className="page";
   if(!full&&page.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select"))return softRender();
   VIEWS[S.view](page,full);
 }
-function softRender(){if(S.view==="project")projRefresh();if($("#live")&&S.view==="home")homeRefresh();const tl=$("#taskList");if(tl&&S.view==="tasks")tl.innerHTML=taskListHtml();const gl=$("#goalList");if(gl&&S.view==="goals")gl.innerHTML=goalListHtml()}
+const swapIn=(el,html)=>{if(!el)return;const a=document.activeElement;if(el.contains(a)&&a.matches("input,textarea,select"))return;if(el._h!==html){el.innerHTML=html;el._h=html}};
+function softRender(){if(S.view==="project")projRefresh();if(S.view==="session")sessRefresh();if($("#live")&&S.view==="home")homeRefresh();if(S.view==="tasks")swapIn($("#taskList"),taskListHtml());if(S.view==="goals")swapIn($("#goalList"),goalListHtml())}
 
 function home(page,full){
   if(!full&&$("#composer")){homeRefresh();return}
@@ -656,7 +716,7 @@ async function loadBrief(){
 const homeData=()=>{const T=tasks(),G=goals();return{T,G,
   attnT:T.filter(t=>t.status==="waiting_for_human"),attnG:G.filter(g=>["blocked","paused"].includes(g.status)),
   activeG:G.filter(g=>g.status==="active"),run:T.filter(t=>["running","queued"].includes(t.status)&&!t.goal_id)}};
-function homeRefresh(){$("#stats").innerHTML=homeStats();$("#live").innerHTML=homeLive();$("#side").innerHTML=homeSide()}
+function homeRefresh(){swapIn($("#stats"),homeStats());swapIn($("#live"),homeLive());swapIn($("#side"),homeSide())}
 function statsHtml(T,G,c3,c4){
   const cell=(k,v,d,c="")=>`<div class="stat ${c}"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
   const run=T.filter(t=>t.status==="running"),aG=G.filter(g=>g.status==="active"),nT=T.filter(t=>t.status==="waiting_for_human").length,nG=G.filter(g=>["blocked","paused"].includes(g.status)).length,needs=nT+nG;
@@ -691,13 +751,13 @@ async function send(){
   try{const r=await post("/api/command",body);cmd.value="";cmd.style.height="auto";
     if(r.goal)S.goals[r.goal.id]=r.goal;else S.tasks[r.task.id]=r.task;
     const dest=projOf(r.goal?r.goal.workspace:r.task.cwd);
-    toast(`→ ${pname(dest)}${r.routed?.why?` (${r.routed.why})`:""}`);S.ptab="chat";setView("project",dest);
+    toast(`→ ${pname(dest)}${r.routed?.why?` (${r.routed.why})`:""}`);if(r.goal){S.ptab="chat";setView("project",dest)}else setView("session",r.task.id);
   }catch(e){toast(e.message)}finally{$("#send").disabled=false}
 }
 
 function goalListHtml(){const G=goals();return G.length?G.map(g=>goalCard(g,{answer:true})).join(""):`<div class="empty">No goals yet.</div>`}
 function goalsView(page,full){
-  if(!full&&$("#goalList")){$("#goalList").innerHTML=goalListHtml();return}
+  if(!full&&$("#goalList")){swapIn($("#goalList"),goalListHtml());return}
   const b=S.settings?.budget||{};
   page.innerHTML=`<h1>Goals</h1><p class="sub">Long-running objectives. A cheap director model plans, delegates to the right executor and model, reviews results, and keeps going — overnight if needed — until done, blocked, or out of budget.</p>
   <div class="set"><h4>New goal</h4>
@@ -718,7 +778,7 @@ let taskFilter="all";
 function taskListHtml(){let T=tasks();if(taskFilter==="active")T=T.filter(t=>ACTIVE.includes(t.status));else if(taskFilter!=="all")T=T.filter(t=>t.status===taskFilter);
   return T.length?T.map(t=>taskCard(t,{answer:true})).join(""):`<div class="empty">No tasks.</div>`}
 function tasksView(page,full){
-  if(!full&&$("#taskList")){$("#taskList").innerHTML=taskListHtml();return}
+  if(!full&&$("#taskList")){swapIn($("#taskList"),taskListHtml());return}
   page.innerHTML=`<h1>Tasks</h1><p class="sub">Every delegated unit of work, from you or a goal's director.</p>
   <div class="seg" id="tf">${["all","active","completed","failed"].map(f=>`<button data-f="${f}" class="${taskFilter===f?"on":""}">${f}</button>`).join("")}</div>
   <div class="cards" id="taskList" style="margin-top:14px">${taskListHtml()}</div>`;
@@ -824,6 +884,7 @@ async function settingsView(page){
   <h2>Notifications</h2><div class="set"><div class="row"><button class="btn" id="nPerm">Enable desktop notifications</button>
     <input class="f" id="nUrl" placeholder="ntfy server (https://ntfy.sh)" value="${esc(st.notify?.ntfy_url||"")}" style="flex:1"><input class="f" id="nTopic" placeholder="ntfy topic" value="${esc(st.notify?.ntfy_topic||"")}"><button class="btn" id="nTest">Test</button></div>
     <p class="hint">ntfy pushes to your phone when a goal finishes or needs you — handy for overnight runs.</p></div>
+  <h2>Account</h2><div class="set" id="acct"><div class="empty">Loading…</div></div>
   <h2>Approvals</h2><div class="set"><div class="row"><select class="f" id="apMode">${[["risky","Ask before risky steps (send, publish, deploy, delete, pay)"],["all","Ask before every autonomous step"],["off","Never ask"]].map(([k,l])=>`<option value="${k}" ${(st.approvals?.mode||"risky")===k?"selected":""}>${l}</option>`).join("")}</select></div>
     <p class="hint">Applies to goal steps and scheduled tasks. What you ask for directly never waits. On your phone, Approve / Reject buttons arrive with the ntfy notification once desk has a public URL.</p></div>
   <h2>Connect your tools</h2><div class="set"><p class="hint" style="margin-top:0">Let Claude Code or Claude Desktop hand work to desk (tools: delegate, status, needs_you, answer).</p>
@@ -831,6 +892,17 @@ async function settingsView(page){
     <p class="hint">Remote, over HTTP: <span class="mono">${esc(location.origin)}/mcp</span> with header <span class="mono">Authorization: Bearer &lt;token&gt;</span>. On your phone: open this page, then Share → Add to Home Screen; sharing text or links to desk from any app drops them in the composer.</p></div>
   <h2>Connectors</h2><div class="set"><p class="hint" style="margin-top:0">Mail (IMAP/SMTP), calendars (ICS) and SSH targets live in the connector wizard.</p><a class="btn" href="/setup">Open connectors →</a></div>
   <div class="row" style="margin-top:16px;position:sticky;bottom:12px"><span class="spacer"></span><button class="btn primary" id="saveAll">Save settings</button></div>`;
+  const drawAcct=async()=>{const a=await api("/api/account"),box=$("#acct");if(!box)return;
+    box.innerHTML=`<p class="hint" style="margin-top:0">${a.configured?`Signed in as <b>${esc(a.username)}</b>. Anyone opening this dashboard must sign in.`:"Set a username and password to sign in instead of pasting a token. The token keeps working for the CLI and MCP."}</p>
+      <div class="grid2"><div><label class="lbl">Username</label><input class="f" id="acUser" style="width:100%" value="${esc(a.username)}" autocomplete="username"></div>
+      <div><label class="lbl">New password</label><input class="f" id="acPass" type="password" style="width:100%" autocomplete="new-password" placeholder="8+ characters"></div>
+      ${a.configured?`<div><label class="lbl">Current password</label><input class="f" id="acCur" type="password" style="width:100%" autocomplete="current-password"></div>`:""}</div>
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="acSave">${a.configured?"Change password":"Turn on password sign-in"}</button>
+      ${a.configured?`<button class="btn" id="acOut">Sign out</button><button class="btn danger" id="acOff">Turn off password sign-in</button>`:""}<span class="hint" id="acMsg"></span></div>`;
+    $("#acSave").onclick=async()=>{try{await api("/api/account",{method:"PUT",body:{username:$("#acUser").value.trim(),password:$("#acPass").value,current:$("#acCur")?.value||""}});toast("Saved");drawAcct()}catch(e){$("#acMsg").textContent=e.message}};
+    if($("#acOut"))$("#acOut").onclick=async()=>{await post("/api/logout");localStorage.removeItem("desk_token");location.reload()};
+    if($("#acOff"))$("#acOff").onclick=async()=>{try{await api("/api/account?current="+encodeURIComponent($("#acCur").value),{method:"DELETE"});toast("Password sign-in off");drawAcct()}catch(e){$("#acMsg").textContent=e.message}}};
+  drawAcct().catch(()=>{});
   const drawPref=()=>{$("#prefList").innerHTML=pref.map((p,i)=>`<div class="row" style="padding:4px 0"><span class="mono" style="width:24px;color:var(--faint)">${i+1}</span><span style="flex:1">${esc(p)}</span>
     <button class="btn sm ghost" data-up="${i}" ${i?"":"disabled"}>↑</button><button class="btn sm ghost" data-dn="${i}" ${i<pref.length-1?"":"disabled"}>↓</button></div>`).join("");
     $$("[data-up]").forEach(b=>b.onclick=()=>{const i=+b.dataset.up;[pref[i-1],pref[i]]=[pref[i],pref[i-1]];drawPref()});
@@ -1013,7 +1085,8 @@ document.addEventListener("click",async e=>{
   if(t.closest("[data-stop]")&&!t.closest("button"))return;
   const v=t.closest("[data-view]");if(v)return setView(v.dataset.view);
   const pj=t.closest("[data-proj]");if(pj)return setView("project",pj.dataset.proj);
-  if(t.closest("#newChat")){if(S.view!=="home")setView("home");return setTimeout(()=>$("#cmd")?.focus(),0)}
+  if(t.closest("#newChat"))return setView("session","new");
+  const ss=t.closest("[data-sess]");if(ss)return setView("session",ss.dataset.sess);
   const pd=t.closest("[data-pdir]");if(pd){S.fsub=pd.dataset.pdir;return loadFiles(S.proj,S.fsub)}
   const pf=t.closest("[data-pf]");if(pf)return openProjFile(S.proj,pf.dataset.pf);
   const fp=t.closest("[data-fillp]");if(fp){const c=$("#pcmd");c.value=fp.dataset.fillp;c.focus();return}
@@ -1039,12 +1112,18 @@ document.addEventListener("click",async e=>{
 document.addEventListener("change",e=>{if(e.target.id==="sWhen")$("#sCron").hidden=e.target.value!=="custom"});
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){if($("#modal").classList.contains("on"))return closeModal();if(S.drawer)closeDrawer()}
-  if(e.key==="/"&&!e.target.matches("input,textarea,select")){e.preventDefault();if(S.view!=="home"&&S.view!=="project")setView("home");setTimeout(()=>($("#cmd")||$("#pcmd"))?.focus(),0)}
+  if(e.key==="/"&&!e.target.matches("input,textarea,select")){e.preventDefault();if(!["home","project","session"].includes(S.view))setView("home");setTimeout(()=>($("#cmd")||$("#pcmd")||$("#scmd"))?.focus(),0)}
   if(e.key==="Enter"&&e.target.matches("[data-answer-task],[data-answer-goal],[data-agent]")){const b=e.target.parentElement.querySelector("button");b?.click()}
 });
 $("#scrim").onclick=closeDrawer;
 $("#theme").onclick=()=>{const n=document.documentElement.dataset.theme==="light"?"dark":"light";document.documentElement.dataset.theme=n;localStorage.setItem("desk_theme",n)};
-$("#tokGo").onclick=()=>{localStorage.setItem("desk_token",$("#tok").value.trim());location.reload()};
+function showLogin(mode){const pw=mode==="password"&&!S.useToken;$("#lgPw").hidden=!pw;$("#lgTok").hidden=pw;$("#lgSwap").hidden=mode!=="password";
+  $("#lgSwap").textContent=pw?"Use an access token instead":"Sign in with your password";$("#login").classList.add("on");S.loginMode=mode;setTimeout(()=>(pw?$("#lgUser"):$("#tok")).focus(),0)}
+$("#lgSwap").onclick=()=>{S.useToken=!S.useToken;showLogin(S.loginMode)};
+$("#loginForm").onsubmit=async e=>{e.preventDefault();$("#lgErr").textContent="";
+  if(!$("#lgTok").hidden){localStorage.setItem("desk_token",$("#tok").value.trim());return location.reload()}
+  const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:$("#lgUser").value,password:$("#lgPass").value})});
+  if(r.ok)return location.reload();$("#lgErr").textContent=(await r.json().catch(()=>({}))).detail||"Sign-in failed"};
 
 async function refreshExecs(){
   try{const h=await api("/api/health");S.health=h;
@@ -1057,13 +1136,13 @@ async function refreshExecs(){
 }
 (async function boot(){
   document.documentElement.dataset.theme=localStorage.getItem("desk_theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
-  try{const a=await (await fetch("/api/auth"+(token()?"?token="+encodeURIComponent(token()):""))).json();if(a.required&&!a.ok){$("#login").classList.add("on");return}}catch{}
+  try{const a=await (await fetch("/api/auth"+(token()?"?token="+encodeURIComponent(token()):""))).json();S.loginMode=a.mode;if(a.required&&!a.ok){showLogin(a.mode);return}}catch{}
   try{S.settings=await api("/api/settings")}catch{}
   await refreshExecs();setInterval(refreshExecs,30000);
   const q=new URLSearchParams(location.search),shared=["title","text","url"].map(k=>q.get(k)).filter(Boolean).join("\n");
   if(shared)history.replaceState(null,"","/"+location.hash);
-  const r=fromHash();if(r){S.view=r[0];S.proj=r[1]}if(shared)S.view="home";
-  setView(S.view,S.proj);connect();
+  const r=fromHash();if(shared)S.view="home";
+  r&&!shared?setView(...r):setView(S.view);connect();
   if(shared)setTimeout(()=>{const c=$("#cmd");if(c){c.value=shared;c.focus()}},60);
   if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
   if(S.settings?.voice?.autostart)navigator.permissions?.query({name:"microphone"}).then(p=>p.state==="granted"&&voiceStart()).catch(()=>{});
