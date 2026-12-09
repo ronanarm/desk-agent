@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from loguru import logger
 
-from . import config, providers, settings_store, spaces
+from . import config, projects_home, providers, settings_store, spaces
 from .db import TERMINAL, Database
 from .events import EventHub
 from .orchestrator import TaskOrchestrator, recall_block
@@ -235,6 +235,20 @@ class Director:
                 await self.db.update_goal(goal_id, meta=meta, next_run_at=time.time() + 60 * 2 ** errors)
                 await self._publish(goal_id)
 
+    async def _home_for(self, g: dict) -> str:
+        """A goal about to write code gets one permanent, git-tracked project folder, so every task builds
+        on the same files instead of each starting over in its own scratch folder."""
+        try:
+            folder = str(await asyncio.to_thread(projects_home.new_folder, g["title"]))
+        except OSError as exc:
+            await self.db.log_event(g["id"], "director_error", {"error": f"couldn't create a project folder: {exc}"})
+            return ""
+        have = settings_store.get().get("projects", [])
+        settings_store.update({"projects": [*have, folder]})
+        await self.db.update_goal(g["id"], workspace=folder)
+        await self.db.log_event(g["id"], "workspace", {"thought": f"created the project folder {folder}"})
+        return folder
+
     async def _check_workspace(self, g: dict) -> bool:
         """A missing workspace makes every code task fail to start; fix it up or ask, without a planner call."""
         folder, cands = await asyncio.to_thread(spaces.resolve_folder, g["workspace"])
@@ -350,6 +364,8 @@ class Director:
         fields["next_run_at"] = time.time() + 3600  # safety net; completions kick the next step
         await self.db.update_goal(gid, **fields)
         submitted, problems = 0, []
+        if not g["workspace"] and any(t.get("kind") == "code" for t in new_tasks):
+            g["workspace"] = await self._home_for(g)
         for t in new_tasks:
             try:
                 await self.orch.submit(

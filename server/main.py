@@ -22,7 +22,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, providers, schedules, settings_store, spaces, update
-from . import claude_sessions, desk_context
+from . import claude_sessions, desk_context, projects_home
 from .claude_sessions import digest as claude_digest
 from .db import Database
 from .director import Director
@@ -167,7 +167,7 @@ async def lifespan(app: FastAPI):
     await orch.start()
     await director.start()
     bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(update.loop(db, hub)),
-          asyncio.create_task(schedules.loop(db, _run_schedule))]
+          asyncio.create_task(schedules.loop(db, _run_schedule)), asyncio.create_task(projects_home.loop(db))]
     logger.info(f"desk-agent {__version__} on http://{config.HOST}:{config.PORT}")
     if TOKEN:
         logger.info(f"API token required — {'DESK_TOKEN' if config.TOKEN else config.DATA_DIR / 'token'}")
@@ -645,7 +645,9 @@ async def get_settings() -> dict:
 
 @app.put("/api/settings")
 async def put_settings(body: dict) -> dict:
-    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update", "approvals")}
+    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update", "approvals", "projects_root")}
+    if "projects_root" in allowed:
+        allowed["projects_root"] = str(allowed["projects_root"] or "").strip()
     access = ((body or {}).get("claude") or {}).get("access") if isinstance((body or {}).get("claude"), dict) else None
     if access in ("full", "lean"):  # only the access level; login mode and keys go through the setup wizard
         allowed["claude"] = {"access": access}
@@ -909,6 +911,73 @@ async def add_project(body: ProjectIn) -> dict:
         folder.mkdir(parents=True, exist_ok=True)
     have = settings_store.get().get("projects", [])
     return _set_projects(have if raw in have else [*have, raw])
+
+
+class NewProjectIn(BaseModel):
+    name: str
+    replace: str = ""  # a project whose folder is missing: point it here instead of adding a new one
+
+
+class KeepIn(BaseModel):
+    name: str = ""
+    replace: str = ""
+
+
+@app.post("/api/projects/new")
+async def new_project(body: NewProjectIn) -> dict:
+    """Make a fresh, git-tracked folder under the projects root and add it (or repoint a lost project)."""
+    if not body.name.strip():
+        raise HTTPException(400, "give the project a name")
+    try:
+        folder = await asyncio.to_thread(projects_home.new_folder, body.name)
+    except OSError as exc:
+        raise HTTPException(400, f"couldn't create the folder: {exc}") from exc
+    out = await _adopt(str(folder), body.replace)
+    return {**out, "path": str(folder)}
+
+
+async def _adopt(folder: str, replace: str = "") -> dict:
+    have = settings_store.get().get("projects", [])
+    if replace and replace in have:
+        return await relocate_project(RelocateIn(old=replace, new=folder))
+    return _set_projects(have if folder in have else [*have, folder])
+
+
+@app.get("/api/scratch")
+async def list_scratch() -> dict:
+    """Scratch folders tasks left work in (files or commits), newest first, with the task that made them."""
+    items = await asyncio.to_thread(projects_home.scratch)
+    out = []
+    for it in items:
+        t = await db.get_task(it["id"])
+        g = await db.get_goal(t["goal_id"]) if t and t["goal_id"] else None
+        out.append(projects_home.describe(it, t, g))
+    return {"root": str(projects_home.root()), "scratch_root": str(projects_home.scratch_root()), "items": out}
+
+
+@app.post("/api/scratch/{ident}/keep")
+async def keep_scratch(ident: str, body: KeepIn) -> dict:
+    """Move a scratch folder's work into the projects root as a project; its chats follow it."""
+    try:
+        src, dest = await asyncio.to_thread(projects_home.keep, ident, body.name)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(400, f"couldn't move it: {exc}") from exc
+    # the clone inside first, then the scratch folder itself, as tasks recorded it and resolved
+    for old in dict.fromkeys([str(src), str(projects_home.scratch_root() / ident), str(projects_home.scratch_dir_path(ident))]):
+        await db.move_folder(old, str(dest))
+    out = await _adopt(str(dest), body.replace)
+    return {**out, "path": str(dest)}
+
+
+@app.delete("/api/scratch/{ident}")
+async def discard_scratch(ident: str) -> dict:
+    try:
+        await asyncio.to_thread(projects_home.discard, ident)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"ok": True}
 
 
 class RelocateIn(BaseModel):

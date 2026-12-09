@@ -139,6 +139,14 @@ desk-agent update                                               # pull the lates
 | "Log in to my utility portal and download the latest bill" | **web**: the browser worker, which asks you to take over for logins |
 | "Keep an eye on the Python 3.15 release and summarise changes when it lands" | **goal**: the director plans, waits and checks back on a schedule |
 
+**Where work lives.** New projects get a git-tracked folder under `~/Projects` (Settings → Projects,
+or `DESK_PROJECTS_ROOT`): use **Create folder** in *New project*. A goal that starts writing code without a
+project gets one there too, so its tasks build on the same files. Tasks without a project work in a
+scratch folder of their own under `workdirs/`. Empty ones are removed after 3 days. Ones with work in them
+(files, commits, an agent's clone) are never deleted automatically: Settings → Projects lists them with
+**Keep as project** and **Discard**. A project whose folder went missing offers to recover matching
+scratch work, point it at the right folder, or start a fresh one.
+
 Questions about desk itself ("how is the arcasia speedup going?") work from any chat: every task
 you start gets a live summary of your goals, tasks and projects, with full detail on whatever the
 question names (typos included). With full access, Claude Code also gets desk's MCP tools
