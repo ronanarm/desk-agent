@@ -665,3 +665,22 @@ def test_parent_links_chat_turns(client, tmp_path):
     first = client.post("/api/command", json={"text": "what is 6+6", "mode": "ask", "cwd": str(tmp_path)}).json()["task"]
     nxt = client.post("/api/command", json={"text": "and doubled?", "mode": "ask", "parent": first["id"]}).json()["task"]
     assert nxt["meta"]["parent"] == first["id"] and nxt["cwd"] == str(tmp_path)
+
+
+def test_claude_mcp_opt_in(client):
+    from server import settings_store
+    from server.providers import claude_cli
+    from server.providers.base import RunSpec
+
+    p = claude_cli.ClaudeCLI()
+    spec = lambda tools: RunSpec(prompt="hi", tools=tools, cwd="/tmp")  # noqa: E731
+    assert "--strict-mcp-config" in p.command(spec("agent"))
+    settings_store.update({"mcp": {"allow": ["claude.ai Scrols"]}})
+    try:
+        agent, ask = p.command(spec("agent")), p.command(spec("none"))
+        assert "--strict-mcp-config" not in agent and "mcp__claude_ai_Scrols" in agent
+        assert "--strict-mcp-config" in ask and not any(a.startswith("mcp__") for a in ask)
+    finally:
+        settings_store.update({"mcp": {"allow": []}})
+    m = claude_cli.LIST_RE.match("claude.ai Scrols: https://app.scrols.com/api/mcp - ✔ Connected")
+    assert m[1] == "claude.ai Scrols" and m[3] == "✔"

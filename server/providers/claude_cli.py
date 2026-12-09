@@ -6,6 +6,9 @@ Claude Code good at code) and deny destructive shell patterns outright.
 """
 from __future__ import annotations
 
+import asyncio
+import re
+from pathlib import Path
 from typing import Optional
 
 from server import config, settings_store
@@ -19,6 +22,31 @@ DENY = [
 ]
 RESEARCH_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
 AGENT_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "TodoWrite", "WebSearch", "WebFetch", "Task"]
+LIST_RE = re.compile(r"^(.+?): (.+) - (\S)\s+(.+)$")
+
+
+def mcp_rules() -> list[str]:
+    """Permission rules for the MCP servers the operator enabled. Everything else stays off:
+    headless runs can't prompt, so an allowed server's tools run without asking."""
+    allow = (settings_store.get().get("mcp") or {}).get("allow") or []
+    return ["mcp__" + re.sub(r"[^A-Za-z0-9_-]", "_", n) for n in allow]
+
+
+async def list_servers(binary: str) -> list[dict]:
+    """`claude mcp list`: every server Claude Code knows (user, project and claude.ai connectors)."""
+    proc = await asyncio.create_subprocess_exec(binary, "mcp", "list", cwd=str(Path.home()),
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 60)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise
+    servers = []
+    for line in out.decode(errors="replace").splitlines():
+        m = LIST_RE.match(line.strip())
+        if m:
+            servers.append({"name": m[1], "target": m[2], "ok": m[3] == "✔", "status": m[4]})
+    return servers
 
 
 class ClaudeCLI(Provider):
@@ -37,8 +65,10 @@ class ClaudeCLI(Provider):
     def command(self, spec: RunSpec) -> list[str]:
         if spec.cloud:
             return [self.binary(), "-p", "--output-format", "stream-json", "--verbose", "--cloud", spec.cloud, "--", spec.prompt]
-        cmd = [self.binary(), "-p", "--output-format", "stream-json", "--verbose",
-               "--max-turns", str(spec.max_turns), "--strict-mcp-config"]
+        cmd = [self.binary(), "-p", "--output-format", "stream-json", "--verbose", "--max-turns", str(spec.max_turns)]
+        mcp = mcp_rules() if spec.tools != "none" else []
+        if not mcp:
+            cmd.append("--strict-mcp-config")
         if spec.model:
             cmd += ["--model", spec.model]
         if spec.tools == "none":
@@ -48,12 +78,12 @@ class ClaudeCLI(Provider):
             if spec.system:
                 cmd += ["--system-prompt", spec.system]
         elif spec.tools == "research":
-            cmd += ["--tools", ",".join(RESEARCH_TOOLS), "--allowedTools", *RESEARCH_TOOLS,
-                    "--setting-sources", "", "--permission-mode", "default"]
+            cmd += ["--tools", ",".join(RESEARCH_TOOLS), "--allowedTools", *RESEARCH_TOOLS, *mcp,
+                    "--setting-sources", "user" if mcp else "", "--permission-mode", "default"]
             if spec.system:
                 cmd += ["--system-prompt", spec.system]
         else:
-            cmd += ["--allowedTools", *AGENT_TOOLS, "--disallowedTools", *DENY,
+            cmd += ["--allowedTools", *AGENT_TOOLS, *mcp, "--disallowedTools", *DENY,
                     "--permission-mode", "acceptEdits", "--setting-sources", "project,local"]
             if spec.system:
                 cmd += ["--append-system-prompt", spec.system]

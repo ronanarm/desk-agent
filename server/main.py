@@ -637,7 +637,7 @@ async def get_settings() -> dict:
 
 @app.put("/api/settings")
 async def put_settings(body: dict) -> dict:
-    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update", "approvals")}
+    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update", "approvals", "mcp")}
     if "routing" in allowed and isinstance(allowed["routing"], dict):
         # lists replace rather than merge
         r = settings_store.get()["routing"]
@@ -647,6 +647,21 @@ async def put_settings(body: dict) -> dict:
     settings_store.update(allowed)
     providers.invalidate()
     return settings_store.public()
+
+
+@app.get("/api/mcp-servers")
+async def mcp_servers() -> dict:
+    from server.providers import claude_cli
+
+    binary = providers.registry()["claude"].binary()
+    if not binary:
+        return {"servers": [], "error": "Claude Code isn't installed"}
+    try:
+        servers = await claude_cli.list_servers(binary)
+    except Exception as e:
+        return {"servers": [], "error": f"claude mcp list failed: {e}"}
+    allow = set((settings_store.get().get("mcp") or {}).get("allow") or [])
+    return {"servers": [dict(s, enabled=s["name"] in allow) for s in servers]}
 
 
 @app.post("/api/apis")
