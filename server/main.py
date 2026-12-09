@@ -13,13 +13,14 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, Optional
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, providers, schedules, settings_store, spaces, update
+from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update
 from . import claude_sessions
 from .claude_sessions import digest as claude_digest
 from .db import Database
@@ -240,6 +241,8 @@ def _authorized(headers: Any, cookies: Any, query: Any) -> bool:
 @app.middleware("http")
 async def auth_mw(request: Request, call_next):
     path = request.url.path
+    if path == mcp_oauth.CALLBACK_PATH:  # arrives cross-site from the provider; the one-time `state` is the credential
+        return await call_next(request)
     if path.startswith("/api/") or path in ("/", "/setup", "/mcp"):
         if not _same_origin(request.headers):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
@@ -653,15 +656,80 @@ async def put_settings(body: dict) -> dict:
 async def mcp_servers() -> dict:
     from server.providers import claude_cli
 
+    out: dict = {"servers": [], "managed": [mcp_oauth.view(s) for s in mcp_oauth.listing()]}
     binary = providers.registry()["claude"].binary()
     if not binary:
-        return {"servers": [], "error": "Claude Code isn't installed"}
+        return {**out, "error": "Claude Code isn't installed"}
     try:
         servers = await claude_cli.list_servers(binary)
     except Exception as e:
-        return {"servers": [], "error": f"claude mcp list failed: {e}"}
+        return {**out, "error": f"claude mcp list failed: {e}"}
     allow = set((settings_store.get().get("mcp") or {}).get("allow") or [])
-    return {"servers": [dict(s, enabled=s["name"] in allow) for s in servers]}
+    return {**out, "servers": [dict(s, enabled=s["name"] in allow) for s in servers]}
+
+
+class McpServerIn(BaseModel):
+    name: str = ""
+    url: str
+    auth: str = "oauth"
+    header_name: str = "Authorization"
+    header_value: str = ""
+
+
+def _base(request: Request) -> str:
+    return public_url() or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', request.url.netloc)}"
+
+
+@app.get("/api/mcp/servers")
+async def mcp_list() -> dict:
+    return {"managed": [mcp_oauth.view(s) for s in mcp_oauth.listing()]}
+
+
+@app.post("/api/mcp/servers")
+async def mcp_add(body: McpServerIn) -> dict:
+    try:
+        return mcp_oauth.view(mcp_oauth.add(body.name, body.url, body.auth, body.header_name, body.header_value))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/mcp/servers/{sid}/connect")
+async def mcp_connect(sid: str, request: Request) -> dict:
+    try:
+        return {"url": await mcp_oauth.start(sid, _base(request))}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Couldn't reach the server: {e}")
+
+
+@app.put("/api/mcp/servers/{sid}")
+async def mcp_toggle(sid: str, body: dict) -> dict:
+    if not mcp_oauth.set_enabled(sid, bool(body.get("enabled"))):
+        raise HTTPException(404, "No such server")
+    return {"ok": True}
+
+
+@app.delete("/api/mcp/servers/{sid}")
+async def mcp_remove(sid: str) -> dict:
+    if not mcp_oauth.remove(sid):
+        raise HTTPException(404, "No such server")
+    return {"ok": True}
+
+
+@app.get(mcp_oauth.CALLBACK_PATH)
+async def mcp_callback(state: str = "", code: str = "", error: str = "") -> HTMLResponse:
+    try:
+        if error or not code:
+            raise ValueError(error or "No authorization code returned")
+        name = (await mcp_oauth.finish(state, code))["name"]
+        msg, ok = f"Connected {name}.", True
+    except (ValueError, httpx.HTTPError) as e:
+        msg, ok = f"Couldn't connect: {e}", False
+    return HTMLResponse(f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">
+<title>desk</title><body style="font:16px system-ui;max-width:420px;margin:18vh auto;padding:0 20px;text-align:center">
+<p>{html.escape(msg)}</p><p><a href="/#settings">Back to desk</a></p>
+{'<script>setTimeout(()=>location.href="/#settings",1200)</script>' if ok else ''}""", status_code=200 if ok else 400)
 
 
 @app.post("/api/apis")

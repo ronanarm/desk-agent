@@ -51,7 +51,7 @@ DEFAULTS: dict[str, Any] = {
     "update": {"mode": "notify"},  # off | notify | auto (apply when idle)
     "briefing": {"enabled": True, "time": "07:30", "push": True, "speak": True, "last": ""},
     "approvals": {"mode": "risky"},  # autonomous tasks (goal steps, schedules): off | risky (send/deploy/delete/pay...) | all
-    "mcp": {"allow": []},  # Claude Code MCP servers desk tasks may use (by `claude mcp list` name)
+    "mcp": {"allow": [], "servers": []},  # allow: Claude Code's own MCP servers (by `claude mcp list` name); servers: desk-managed remote ones
     "notify": {"browser": True, "ntfy_url": "", "ntfy_topic": ""},
     # Hands-free loop: "hey jarvis" wakes it; after a reply it listens briefly without the wake word.
     "voice": {"voice": "bm_george", "speed": 1.0, "address": "sir", "wake": True, "threshold": 0.5,
