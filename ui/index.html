@@ -480,7 +480,7 @@ function md(src){
 function connect(){
   const proto=location.protocol==="https:"?"wss":"ws";
   const ws=new WebSocket(`${proto}://${location.host}/ws/events${token()?"?token="+encodeURIComponent(token()):""}`);S.ws=ws;
-  ws.onopen=()=>{$("#conn").textContent="live";ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
+  ws.onopen=()=>{$("#conn").textContent="live";if(S.pageBuild)refreshExecs();ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
   ws.onclose=e=>{clearInterval(ws._ping);$("#conn").textContent="reconnecting…";if(e.code===4401){showLogin(S.loginMode||"token");return}setTimeout(connect,1500)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
     if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);render()}
@@ -1168,7 +1168,7 @@ function pttSet(on){if(!V.ws||V.ptt===on)return;if(on){V.out?.resume();V.ptt=tru
   else setTimeout(()=>{V.ptt=false;vSend({type:"ptt",on:false})},300)}  // short tail so the last word isn't clipped
 const typing=t=>t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable);
 addEventListener("keydown",e=>{if(e.code!==pttKey()||e.repeat||!V.ws||e.metaKey||e.ctrlKey&&e.code!=="ControlRight")return;
-  if(typing(e.target)&&["Space","Backquote"].includes(e.code))return;if(e.target.tagName==="BUTTON"&&e.code==="Space")return;e.preventDefault();pttSet(true)});
+  if(typing(e.target)&&!["F9","ControlRight"].includes(e.code))return;if(e.target.tagName==="BUTTON"&&e.code==="Space")return;e.preventDefault();pttSet(true)});
 addEventListener("keyup",e=>{if(e.code===pttKey()&&V.ptt){e.preventDefault();pttSet(false)}});
 addEventListener("blur",()=>V.ptt&&pttSet(false));
 function vSend(o){V.ws?.readyState===1&&V.ws.send(JSON.stringify(o))}
@@ -1282,12 +1282,18 @@ $("#loginForm").onsubmit=async e=>{e.preventDefault();$("#lgErr").textContent=""
   const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:$("#lgUser").value,password:$("#lgPass").value})});
   if(r.ok)return location.reload();$("#lgErr").textContent=(await r.json().catch(()=>({}))).detail||"Sign-in failed"};
 
+// A phone keeps a home-screen app open for days, so after desk updates it would go on running the old
+// page. When the server's build changes, reload as soon as you're not typing (drafts are saved locally).
+function reloadWhenIdle(){if(reloadWhenIdle.on)return;reloadWhenIdle.on=1;
+  const go=()=>{if(editing(document.body))return setTimeout(go,1500);location.reload()};
+  if(editing(document.body))toast("Desk was updated. The page reloads when you finish typing.");go()}
 async function refreshExecs(){
   try{const h=await api("/api/health");S.health=h;
     S.execs=(await api("/api/executors")).executors;
     $("#execs").innerHTML=S.execs.map(e=>`<span class="ex" title="${esc(e.detail)}"><span class="dot ${e.available&&e.enabled?"ok":""}"></span>${esc(e.name)}</span>`).join("");
     api("/api/update").then(u=>{S.update=u;$("#updPill").hidden=!u.available;$("#updPill").title=`${u.current} → ${u.latest}`}).catch(()=>{});
     const sp=h.spent||{};$("#spend").textContent=`${money(sp.api)} API · ≈${money(sp.subscription)} plan · ${h.stats.today_tasks} tasks`;
+    if(h.build){S.pageBuild=S.pageBuild||h.build;if(h.build!==S.pageBuild)reloadWhenIdle()}
     $("#conn").title=`desk ${h.version}${h.build?" · "+h.build:""}`;if(!$("#build"))$("#conn").insertAdjacentHTML("afterend",`<div class="hint" id="build"></div>`);$("#build").textContent=$("#conn").title;
     $("#spend").title=(h.capped?.length?`Daily cap reached: ${h.capped.join(", ")}. `:"")+(h.cooling?.length?`Rate-limited, skipped for now: ${h.cooling.join(", ")}`:"");
   }catch{}
@@ -1297,6 +1303,7 @@ async function refreshExecs(){
   try{const a=await (await fetch("/api/auth"+(token()?"?token="+encodeURIComponent(token()):""))).json();S.loginMode=a.mode;if(a.required&&!a.ok){showLogin(a.mode);return}}catch{}
   try{S.settings=await api("/api/settings")}catch{}
   await refreshExecs();setInterval(refreshExecs,30000);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refreshExecs()});
   const q=new URLSearchParams(location.search),shared=["title","text","url"].map(k=>q.get(k)).filter(Boolean).join("\n");
   if(shared)history.replaceState(null,"","/"+location.hash);
   const r=fromHash();if(shared)S.view="home";
