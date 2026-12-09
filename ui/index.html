@@ -555,16 +555,23 @@ $("#modal").addEventListener("mousedown",e=>{if(e.target.id==="modal")closeModal
 async function addProjectModal(){
   navOpen(false);
   showModal(`<h3>New project</h3><p class="hint" style="margin:0 0 14px">A project is a folder. Code tasks run inside it, and files they create show up in its chat.</p>
-    <label class="lbl" for="mpPath">Folder</label><input class="f" id="mpPath" placeholder="~/code/my-app" autocomplete="off" spellcheck="false">
+    <label class="lbl" for="mpName">Start fresh</label>
+    <div class="row"><input class="f" id="mpName" placeholder="Project name" autocomplete="off" style="flex:1;min-width:160px"><button class="btn primary" id="mpMake">Create folder</button></div>
+    <p class="hint" style="margin:6px 0 16px">Makes <span class="mono">${esc((S.settings?.projects_root_path||"~/Projects").replace(/\/$/,""))}/&lt;name&gt;</span>, tracked with git so nothing is lost.</p>
+    <label class="lbl" for="mpPath">Or use a folder you already have</label><input class="f" id="mpPath" placeholder="~/code/my-app" autocomplete="off" spellcheck="false">
     <div class="chips" id="mpSug"></div>
     <label class="hint chk"><input type="checkbox" id="mpCreate"> Create the folder if it doesn't exist</label>
     <div class="merr" id="mpErr"></div>
-    <div class="mfoot"><button class="btn" id="mpCancel">Cancel</button><button class="btn primary" id="mpAdd">Add project</button></div>`);
+    <div class="mfoot"><button class="btn" id="mpCancel">Cancel</button><button class="btn" id="mpAdd">Add this folder</button></div>`);
   const inp=$("#mpPath"),go=async()=>{const path=inp.value.trim();if(!path){$("#mpErr").textContent="Enter a folder path";return}
     $("#mpAdd").disabled=true;
     try{S.settings=await post("/api/projects",{path,create:$("#mpCreate").checked});closeModal();setView("project",path)}
     catch(e){$("#mpErr").textContent=e.message;$("#mpAdd").disabled=false}};
-  inp.focus();onEnter(inp,go);$("#mpAdd").onclick=go;$("#mpCancel").onclick=closeModal;
+  const make=async()=>{const name=$("#mpName").value.trim();if(!name){$("#mpErr").textContent="Give the project a name";return}
+    $("#mpMake").disabled=true;
+    try{const r=await post("/api/projects/new",{name});S.settings=r;closeModal();toast(`Created ${r.path}`);setView("project",r.path)}
+    catch(e){$("#mpErr").textContent=e.message;$("#mpMake").disabled=false}};
+  autoFocus($("#mpName"));onEnter($("#mpName"),make);$("#mpMake").onclick=make;onEnter(inp,go);$("#mpAdd").onclick=go;$("#mpCancel").onclick=closeModal;
   api("/api/projects/suggest").then(r=>{if(r.folders.length&&$("#mpSug"))$("#mpSug").innerHTML=`<span class="hint" style="width:100%">Recently used with Claude Code</span>`+r.folders.map(f=>`<button class="chip" data-fill="${esc(f)}">${esc(f)}</button>`).join("")}).catch(()=>{});
 }
 function removeProjectModal(p){
@@ -691,13 +698,37 @@ function missBanner(p){const box=$("#pmiss");if(!box||S.proj!==p)return;const c=
     <p class="hint mono" style="margin:4px 0 8px">${esc(p)}</p>
     <p class="hint" style="margin:0 0 10px">Messages here still run, in a scratch folder, and the agent is asked to find the project. Point the project at its real folder to fix it for good; its chats, goals and schedules move with it.</p>
     ${c.length?`<div class="chips" style="margin-bottom:8px">${c.map(f=>`<button class="chip" data-reloc="${esc(f)}">Use ${esc(f)}</button>`).join("")}</div>`:""}
-    <div class="row"><input class="f" id="relocPath" placeholder="Correct folder, e.g. ~/code/${esc(pname(p))}" autocomplete="off" spellcheck="false" style="flex:1;min-width:180px"><button class="btn primary" id="relocGo">Use this folder</button></div></div>`;
+    <div class="chips" id="relocRescue" style="margin-bottom:8px"></div>
+    <div class="row"><input class="f" id="relocPath" placeholder="Correct folder, e.g. ~/code/${esc(pname(p))}" autocomplete="off" spellcheck="false" style="flex:1;min-width:180px"><button class="btn primary" id="relocGo">Use this folder</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="relocNew">Start a fresh folder for ${esc(pname(p))}</button></div></div>`;
   const go=async v=>{v=(v||"").trim();if(!v)return toast("Enter the folder path");
     try{const before=S.settings.projects||[];S.settings=await post("/api/projects/relocate",{old:p,new:v});
       const moved=(S.settings.projects||[]).find(x=>!before.includes(x))||v;S.missing={...S.missing,[p]:undefined};toast("Project moved");setView("project",moved)}
     catch(e){toast(e.message)}};
   box.querySelectorAll("[data-reloc]").forEach(b=>b.onclick=()=>go(b.dataset.reloc));$("#relocGo").onclick=()=>go($("#relocPath").value);onEnter($("#relocPath"),()=>go($("#relocPath").value));
+  const adopt=async(url,body,msg)=>{try{const r=await post(url,body);S.settings=r;S.missing={...S.missing,[p]:undefined};toast(msg+r.path);setView("project",r.path)}catch(e){toast(e.message)}};
+  $("#relocNew").onclick=()=>adopt("/api/projects/new",{name:pname(p),replace:p},"Created ");
+  // work an agent left in a scratch folder for this project (a clone, a branch): one tap brings it back
+  api("/api/scratch").then(r=>{const name=pname(p).toLowerCase(),el=$("#relocRescue");if(!el)return;
+    const hits=r.items.filter(i=>i.goal?.workspace===p||[i.task?.title,...i.repos.map(x=>x.path.split("/").pop()+" "+x.remote)].some(x=>(x||"").toLowerCase().includes(name)));
+    el.innerHTML=hits.slice(0,4).map(i=>`<button class="chip" data-rescue="${esc(i.id)}">Recover ${esc(scratchLabel(i))}</button>`).join("");
+    el.querySelectorAll("[data-rescue]").forEach(b=>b.onclick=()=>adopt(`/api/scratch/${b.dataset.rescue}/keep`,{name:pname(p),replace:p},"Recovered into "))}).catch(()=>{});
 }
+const scratchLabel=i=>{const r=i.repos[0];return (r?r.path.split("/").pop():i.task?.title||i.id).slice(0,48)+(r?.branch?` · ${r.branch}`:"")+` · ${ago(i.mtime)}`};
+const bytes=n=>n>1e9?(n/1e9).toFixed(1)+" GB":n>1e6?(n/1e6).toFixed(1)+" MB":Math.max(1,Math.round(n/1e3))+" kB";
+async function loadScratch(){const box=$("#scratchList");if(!box)return;
+  try{const r=await api("/api/scratch");if(!$("#scratchList"))return;
+    box.innerHTML=r.items.length?`<div class="cards">${r.items.map(i=>{const rp=i.repos[0];return `<div class="card" style="cursor:default">
+      <div class="ct"><div class="ttl">${esc(i.task?.title||i.id)}</div><span class="hint">${ago(i.mtime)}</span></div>
+      <div class="meta"><span>${i.files} files · ${bytes(i.bytes)}</span>${rp?`<span>${esc(rp.path.split("/").pop())}${rp.branch?" · "+esc(rp.branch):""}</span><span>“${esc(rp.last)}”</span>${rp.dirty?`<span>${rp.dirty} uncommitted</span>`:""}`:""}${i.goal?`<span>◎ ${esc(i.goal.title.slice(0,40))}</span>`:""}</div>
+      <div class="hint mono" style="margin:4px 0">${esc(i.path)}</div>
+      <div class="row"><button class="btn sm primary" data-keep="${esc(i.id)}" data-name="${esc(rp?rp.path.split("/").pop():(i.task?.title||i.id).slice(0,40))}">Keep as project</button><button class="btn sm ghost" data-discard="${esc(i.id)}">Discard</button></div></div>`}).join("")}</div>`
+      :`<p class="hint" style="margin:0">No work left in scratch folders.</p>`;
+    box.querySelectorAll("[data-keep]").forEach(b=>b.onclick=async()=>{const name=prompt("Project name",b.dataset.name);if(name===null)return;
+      try{const r=await post(`/api/scratch/${b.dataset.keep}/keep`,{name});S.settings=r;toast(`Kept in ${r.path}`);projNav();loadScratch()}catch(e){toast(e.message)}});
+    box.querySelectorAll("[data-discard]").forEach(b=>b.onclick=async()=>{if(!confirm("Delete this scratch folder and everything in it?"))return;
+      try{await api(`/api/scratch/${b.dataset.discard}`,{method:"DELETE"});toast("Discarded");loadScratch()}catch(e){toast(e.message)}});
+  }catch(e){box.innerHTML=`<p class="hint">${esc(e.message)}</p>`}}
 // What happened to a folder that wasn't there, said once when the task starts.
 function folderNotice(t){const m=(t&&t.meta)||{};if(m.missing_cwd)toast(`${m.missing_cwd} isn't on this machine, so this runs in a scratch folder.`);else if(m.moved_from)toast(`${m.moved_from} wasn't found; using ${t.cwd}.`)}
 
@@ -1010,6 +1041,10 @@ async function settingsView(page){
   <h2>About you</h2><div class="set"><label class="lbl">Name</label><input class="f" id="oName" value="${esc(st.operator?.name||"")}" style="width:100%">
     <label class="lbl">Context every task should know (kept short — it is sent with each task)</label><textarea class="f" id="oAbout" rows="3" placeholder="Role, timezone, tools you use, how you like answers…">${esc(st.operator?.about||"")}</textarea>
     <label class="lbl">Project folders (one per line) — offered as working folders for code tasks</label><textarea class="f" id="oProj" rows="3" placeholder="~/code/app">${esc((st.projects||[]).join("\n"))}</textarea></div>
+  <h2>Projects</h2><div class="set"><label class="lbl" for="pRoot">Projects folder</label>
+    <input class="f" id="pRoot" value="${esc(st.projects_root||"")}" placeholder="${esc(st.projects_root_path||"~/Projects")}" autocomplete="off" spellcheck="false" style="width:100%">
+    <p class="hint">New projects, and goals that start writing code, get a git-tracked folder here. Tasks without a project work in a scratch folder of their own: empty ones are removed after 3 days, and anything with work in it stays until you keep or discard it below.</p>
+    <div id="scratchList"><div class="empty">Looking for work in scratch folders…</div></div></div>
   <h2>Voice</h2><div class="set"><p class="hint" style="margin-top:0">Say <b>“Hey Jarvis”</b>, then your request. Wake word, speech recognition (Whisper) and the voice (Kokoro) all run on this machine; only the request itself goes to your cheapest executor. ${esc(vs.detail)}${vs.available?` · speech: ${esc(vs.tts)}`:""}</p>
     <div class="row"><label class="hint">Voice <select class="f" id="vVoice">${VOICES.map(v=>`<option ${v===vc.voice?"selected":""}>${v}</option>`).join("")}</select></label>
       <label class="hint">Speed <input class="f" id="vSpeed" type="number" step="0.05" min="0.6" max="1.6" value="${vc.speed??1}" style="width:70px"></label>
@@ -1085,13 +1120,14 @@ async function settingsView(page){
       update:{mode:$("#updMode").value},approvals:{mode:$("#apMode").value},...($("#clAccess")?{claude:{access:$("#clAccess").value}}:{}),
       briefing:{enabled:$("#brOn").checked,time:$("#brTime").value||"07:30",push:$("#brPush").checked,speak:$("#brSpeak").checked},
       operator:{name:$("#oName").value.trim(),about:$("#oAbout").value.trim()},
-      projects:$("#oProj").value.split("\n").map(x=>x.trim()).filter(Boolean),
+      projects:$("#oProj").value.split("\n").map(x=>x.trim()).filter(Boolean),projects_root:$("#pRoot").value.trim(),
       notify:{ntfy_url:$("#nUrl").value.trim(),ntfy_topic:$("#nTopic").value.trim()},
       voice:{ptt_key:$("#vPtt").value,voice:$("#vVoice").value,speed:+$("#vSpeed").value||1,address:$("#vAddr").value.trim()||"sir",threshold:+(1-$("#vThr").value).toFixed(2),
         ...Object.fromEntries($$("[data-vflag]").map(c=>[c.dataset.vflag,c.checked]))}}});
     if(show)toast("Saved");refreshExecs();
   };
   $("#saveAll").onclick=()=>save().catch(e=>toast(e.message));
+  loadScratch();
 }
 
 /* ---------- drawer ---------- */

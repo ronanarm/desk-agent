@@ -1,5 +1,6 @@
 import json
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -872,3 +873,67 @@ def test_missing_project_folder_recovers(client, tmp_path):
     assert client.get(f"/api/tasks/{t['id']}").json()["cwd"] == ""  # it ran in scratch; nothing to move
     moved = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["workspace"] == str(new) and x)
     assert moved["status"] != "blocked"  # the goal that asked where the folder went carries on
+
+
+def test_new_project_folder_and_scratch_rescue(client, tmp_path):
+    import os
+    import subprocess
+
+    from server import config, projects_home
+
+    root = projects_home.root()
+    out = client.post("/api/projects/new", json={"name": "My Game!"}).json()
+    made = out["path"]
+    assert made == str(root / "My-Game") and (root / "My-Game" / ".git").is_dir() and made in out["projects"]
+    assert client.post("/api/projects/new", json={"name": "My Game!"}).json()["path"] == str(root / "My-Game-2")
+    # a project whose folder vanished gets a fresh one in its place
+    from server import settings_store
+    lost = str(tmp_path / "gone" / "arcasia")
+    settings_store.update({"projects": [*settings_store.get()["projects"], lost]})
+    out = client.post("/api/projects/new", json={"name": "arcasia", "replace": lost}).json()
+    assert out["path"] in out["projects"] and lost not in out["projects"]
+
+    # work an agent left in a scratch folder: a clone with a commit on a branch
+    t = client.post("/api/command", json={"text": "CODE_TASK clone it", "mode": "task", "kind": "code"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{t['id']}").json()["status"] == "completed")
+    scratch = config.WORKDIR_ROOT / t["id"]
+    clone = scratch / "pixelart-ui-kit"
+    clone.mkdir(parents=True, exist_ok=True)
+    git = lambda *a: subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=clone, check=True, capture_output=True)
+    git("init", "-q", "-b", "perf/web-baseline")
+    (clone / "main.gd").write_text("extends Node")
+    git("add", ".")
+    git("commit", "-qm", "baseline")
+    items = client.get("/api/scratch").json()["items"]
+    mine = next(i for i in items if i["id"] == t["id"])
+    assert mine["task"]["id"] == t["id"] and mine["repos"][0]["branch"] == "perf/web-baseline" and mine["repos"][0]["last"] == "baseline"
+    out = client.post(f"/api/scratch/{t['id']}/keep", json={"name": "arcasia-recovered"}).json()
+    dest = Path(out["path"])
+    assert dest == root / "arcasia-recovered" and (dest / "main.gd").exists() and str(dest) in out["projects"]
+    assert not scratch.exists()  # only scaffolding was left, so it went
+    assert client.get(f"/api/tasks/{t['id']}").json()["cwd"] == str(dest)  # the chat follows the work
+    assert client.post("/api/scratch/nope/keep", json={}).status_code == 404
+
+    # cleanup: empty scratch folders go, anything with work stays, running tasks are left alone
+    empty, work, busy = (config.WORKDIR_ROOT / n for n in ("e1", "w1", "b1"))
+    for d in (empty, work, busy):
+        d.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+    (work / "notes.md").write_text("keep me")
+    old = time.time() - 10 * 86400
+    for d in (empty, work, busy):
+        for p in [*d.rglob("*"), d]:
+            os.utime(p, (old, old))
+    assert projects_home.prune({"b1"}) >= 1
+    assert not empty.exists() and work.exists() and busy.exists()
+
+
+def test_goal_that_writes_code_gets_a_project_folder(client):
+    from server import projects_home
+
+    g = client.post("/api/goals", json={"objective": "CODE_TASK build a tiny cli", "max_usd": 1}).json()
+    assert not g["workspace"]
+    t = wait_for(lambda: next((x for x in client.get("/api/tasks").json()["tasks"] if x["goal_id"] == g["id"]), None))
+    g = client.get(f"/api/goals/{g['id']}").json()
+    assert g["workspace"].startswith(str(projects_home.root())) and t["cwd"] == g["workspace"]
+    assert g["workspace"] in client.get("/api/settings").json()["projects"]

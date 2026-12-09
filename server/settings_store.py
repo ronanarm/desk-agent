@@ -41,6 +41,7 @@ DEFAULTS: dict[str, Any] = {
     # subscription usage (Claude plan, Codex…) per rolling 24 h, 0 = no cap. goal_usd is real money only.
     "budget": {"daily_usd": 25.0, "sub_daily_usd": 0.0, "goal_usd": 5.0, "goal_max_tasks": 40},
     "projects": [],
+    "projects_root": "",  # empty: DESK_PROJECTS_ROOT, ~/Projects by default
     "cloud_sessions": [],
     "mail": [],
     "calendar": [],
@@ -105,6 +106,9 @@ def public() -> dict:
     from server import spaces  # imports this module
 
     data["personal_dir"] = str(spaces.personal_dir())
+    from server import projects_home
+
+    data["projects_root_path"] = str(projects_home.root())
     return data
 
 

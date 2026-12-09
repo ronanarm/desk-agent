@@ -30,6 +30,7 @@ UPDATE_REPO = _env("DESK_UPDATE_REPO", "ronanarm/desk-agent")
 
 # ---- paths --------------------------------------------------------------
 DATA_DIR = Path(_env("DESK_DATA_DIR", str(BASE_DIR / "data"))).expanduser()
+PROJECTS_ROOT = _env("DESK_PROJECTS_ROOT", "~/Projects")  # where new projects get their folder (Settings can change it)
 WORKDIR_ROOT = Path(_env("DESK_WORKDIR_ROOT", str(BASE_DIR / "workdirs"))).expanduser()
 BROWSER_PROFILE = Path(_env("DESK_BROWSER_PROFILE", str(BASE_DIR / "browser_profile"))).expanduser()
 DB_PATH = DATA_DIR / "desk.db"
