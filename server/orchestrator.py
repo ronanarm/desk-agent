@@ -111,6 +111,12 @@ def split_summary(text: str) -> tuple[str, str]:
     return " ".join(first.split())[:400], text
 
 
+def add_qa(meta: dict, question: str, answer: str, by: str) -> dict:
+    """Keep a goal's or task's questions and their answers (latest 20) so the chat can show them."""
+    qa = [*(meta.get("qa") or []), {"q": question[:500], "a": answer[:800], "by": by, "at": time.time()}][-20:]
+    return {**meta, "qa": qa}
+
+
 def extract_question(text: str) -> str:
     m = re.match(r"\s*\**QUESTION:?\**:?\s*(.+)", text or "", re.S | re.I)
     return " ".join(m.group(1).split())[:500] if m else ""
@@ -202,10 +208,15 @@ class TaskOrchestrator:
         rt = self._rt.get(task_id)
         if not rt or rt.reply is None:
             raise KeyError("task is not waiting for a human")
+        task = await self.db.get_task(task_id) or {}
         rt.reply_value = reply
         rt.reply.set()
         await self.db.log_event(task_id, "human_reply", {"reply": reply[:500]})
-        return await self.db.update_task(task_id, answer=reply, question="")  # type: ignore[return-value]
+        # Not "waiting" any more as far as anyone looking is concerned, and the exchange stays in the chat.
+        meta = add_qa(task.get("meta") or {}, task.get("question") or "", reply, "you")
+        out = await self.db.update_task(task_id, answer=reply, question="", status="running", meta=meta)
+        await self._publish(task_id)
+        return out  # type: ignore[return-value]
 
     async def cancel(self, task_id: str) -> dict:
         rt = self._rt.get(task_id)
@@ -505,6 +516,9 @@ class WorkerContext:
                 raise asyncio.CancelledError()
             if ans:
                 await db.log_event(self.rt.id, "auto_answered", {"q": question[:500], "a": ans[:800], "kind": kind})
+                fresh = await db.get_task(self.rt.id) or self.task
+                await db.update_task(self.rt.id, meta=add_qa(fresh["meta"] or {}, question, ans, "director"))
+                await self._orch._publish(self.rt.id)
                 await self.progress(f"director answered: {ans[:150]}")
                 return ans
         self.rt.reply = asyncio.Event()
