@@ -304,6 +304,10 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
 .toast{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;pointer-events:none;top:calc(14px + env(safe-area-inset-top));bottom:auto;transform:translateX(-50%) translateY(-20px);max-width:min(560px,92vw);text-align:center}
 .toast.on{transform:translateX(-50%)}
 .vorb{bottom:calc(var(--dock-h,0px) + 16px)}
+/* Floating bars only take taps on their buttons, never on the see-through space around them. */
+.savebar{padding-top:6px}
+.vorb{pointer-events:none}.vorb>*{pointer-events:auto}
+@media(hover:none){.vorb[data-s=sleeping] .vcap{display:block!important}} /* no hover on phones: keep "type to Jarvis" reachable */
 .drawer,.modal,.overlay{top:var(--app-top,0px);bottom:auto;height:var(--app-h,100%)}
 /* closed panels are hidden for real, not just moved off-screen, so they can never catch a tap */
 .drawer{visibility:hidden;transition:transform .18s ease,visibility 0s .18s}.drawer.on{visibility:visible;transition:transform .18s ease}
@@ -412,7 +416,7 @@ const EXAMPLES=[["ask","Explain vector clocks like I'm a senior engineer"],["tas
 const TOUCH=matchMedia("(pointer:coarse)").matches;  // phones: Enter makes a new line, the button sends
 const autoFocus=el=>{if(el&&!TOUCH)el.focus()};       // never pop the keyboard just because a view opened
 S.drafts=(()=>{try{return JSON.parse(localStorage.getItem("desk_drafts")||"{}")}catch{return{}}})();
-S.replies={};S.atEnd=true;
+S.atEnd=true;
 const draftKey=()=>S.view==="home"?"home":S.view==="project"?"p|"+S.proj:"s|"+S.sess;
 function setDraft(k,v){if(v)S.drafts[k]=v;else delete S.drafts[k];try{localStorage.setItem("desk_drafts",JSON.stringify(S.drafts))}catch{}}
 function setDock(html){const d=$("#dock");if(d._h===html)return;d.innerHTML=html;d._h=html;$("#footbar").hidden=!html;if(!html)$("#toLatest").hidden=true}
@@ -427,7 +431,6 @@ function wireComposer(tid,sendId,segId,onSend,maxH=260){
   const b=$("#"+sendId);b.onclick=onSend;b.addEventListener("mousedown",e=>{if(document.activeElement===c)e.preventDefault()});  // keep the keyboard up
   $$(`#${segId} button`).forEach(x=>x.onclick=()=>{S.mode=x.dataset.mode;$$(`#${segId} button`).forEach(y=>y.classList.toggle("on",y===x))});
   if(c.value)fit();return c}
-const replyVal=k=>esc(S.replies[k]||"");
 
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("on");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("on"),2600)}
 function token(){return localStorage.getItem("desk_token")||""}
@@ -509,7 +512,7 @@ function taskCard(t,{answer=false}={}){
     <div class="meta"><span>${esc(t.kind)}·${esc(t.tier)}</span>${t.provider?`<span>${esc(t.provider)}${t.model?" · "+esc(t.model):""}</span>`:""}${t.cost_usd?`<span>${money(t.cost_usd)}</span>`:""}<span>${ago(t.updated_at)}</span>${t.goal_id&&S.goals[t.goal_id]?`<span>◎ ${esc(S.goals[t.goal_id].title.slice(0,40))}</span>`:""}</div>
     ${t.status==="waiting_for_human"?`<div class="sum" style="color:var(--warn)">${esc(t.question)}</div>`:t.summary&&t.status!=="running"?`<div class="sum">${esc(t.summary)}</div>`:""}
     ${t.status==="running"?`<div class="prog" data-prog="${t.id}">${prog?"› "+esc(prog):"› working…"}</div>`:""}
-    ${answer&&t.status==="waiting_for_human"?`<div class="answer" data-stop>${(t.meta||{}).question_kind==="approval"?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`:`<input class="f" placeholder="Reply…" data-answer-task="${t.id}" value="${replyVal("t"+t.id)}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div>`:""}
+    ${answer&&t.status==="waiting_for_human"?`<div class="answer" data-stop>${(t.meta||{}).question_kind==="approval"?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`:`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div>`:""}
   </div>`;
 }
 function goalCard(g,{answer=false}={}){
@@ -521,7 +524,7 @@ function goalCard(g,{answer=false}={}){
     <div class="meta"><span>step ${g.steps}</span><span>${gt.length} tasks${act?` · ${act} active`:""}</span><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><span>${ago(g.updated_at)}</span></div>
     ${g.question&&["blocked","paused"].includes(g.status)?`<div class="sum" style="color:var(--warn)">${esc(g.question)}</div>`:thought?`<div class="sum">${esc(thought)}</div>`:""}
     <div class="bar"><i style="width:${pct}%"></i></div>
-    ${answer&&g.status==="blocked"?`<div class="answer" data-stop><input class="f" placeholder="Answer the director…" data-answer-goal="${g.id}" value="${replyVal("g"+g.id)}"><button class="btn primary" data-send-goal="${g.id}">Send</button></div>`:""}
+    ${answer&&g.status==="blocked"?`<div class="answer" data-stop><input class="f" placeholder="Answer the director…" data-answer-goal="${g.id}"><button class="btn primary" data-send-goal="${g.id}">Send</button></div>`:""}
     ${answer&&g.status==="paused"?`<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${g.question.startsWith("Budget")?" & extend budget":""}</button></div>`:""}
   </div>`;
 }
@@ -616,7 +619,7 @@ function msgTask(t){
   if(["queued","running"].includes(t.status))body=`<div class="think"><i></i><i></i><i></i><span data-prog="${t.id}">${esc(prog||"Working…")}</span></div>`;
   else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}<div class="answer" data-stop>${kind==="approval"
     ?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`
-    :`<input class="f" placeholder="Reply…" data-answer-task="${t.id}" value="${replyVal("t"+t.id)}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div></div>`;
+    :`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div></div>`;
   else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.summary||t.status)}</div><button class="link" data-open-task="${t.id}">Details</button>`;
   else body=`<div class="md">${md(t.summary||"Done.")}</div>${artChips(t)}${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
   return `<div class="u" ${S.view==="session"?"":`data-sess="${rootOf(t).id}" title="Open this conversation"`}>${esc(t.goal)}</div><div class="a">${head}${body}</div>`;
@@ -661,9 +664,8 @@ function projectView(page,full){
   }else if(tab==="files")loadFiles(p,S.fsub||"");else reloadScheds(p);
 }
 function projRefresh(){
-  const th=$("#thread"),typing=el=>el?.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select");
-  if(th&&!typing(th)){const h=chatHtml(S.proj);if(th._h!==h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;th.innerHTML=h;th._h=h;if(near)scrollEnd()}}
-  syncCont();const po=$("#povr");if(po&&!typing(po))po.innerHTML=overviewHtml(S.proj);
+  const th=$("#thread");if(th)patchThread(th,chatHtml(S.proj));
+  syncCont();const po=$("#povr");if(po)patchHTML(po,overviewHtml(S.proj));
 }
 async function sendProject(){
   const c=$("#pcmd"),text=c.value.trim();if(!text)return;$("#psend").disabled=true;
@@ -719,8 +721,7 @@ function sessionView(page,full){
   scrollEnd();autoFocus(c);
 }
 const sessHtml=()=>sessTurns(S.sess).map(t=>msgTask(t)).join("");
-function sessRefresh(){const th=$("#sthread");if(!th)return;const a=document.activeElement;if(th.contains(a)&&a.matches("input,textarea"))return;
-  const h=sessHtml();if(th._h!==h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;th.innerHTML=h;th._h=h;if(near)scrollEnd()}}
+function sessRefresh(){const th=$("#sthread");if(th)patchThread(th,sessHtml())}
 async function sendSession(){
   const c=$("#scmd"),text=c.value.trim();if(!text)return;$("#ssend").disabled=true;
   try{let r;
@@ -749,7 +750,7 @@ function schedHtml(p){
 }
 async function reloadScheds(p){
   try{S.scheds=(await api("/api/schedules")).schedules}catch{return}
-  const b=$("#schedBox");if(b&&!b.contains(document.activeElement))b.innerHTML=schedHtml(p)
+  patchHTML($("#schedBox"),schedHtml(p))
 }
 const schedScope=()=>S.view==="project"?S.proj:null;
 
@@ -774,7 +775,26 @@ function render(full){
 function setTitle(){const v=S.view,r=S.tasks[S.sess];
   $("#tbTitle").textContent=v==="home"?"Dashboard":v==="project"?pname(S.proj):v==="session"?(S.sess==="new"?"New chat":r?(r.title||r.goal):"Chat"):v[0].toUpperCase()+v.slice(1)}
 const navOpen=on=>document.body.classList.toggle("nav-open",!!on);
-const swapIn=(el,html)=>{if(!el)return;const a=document.activeElement;if(el.contains(a)&&a.matches("input,textarea,select"))return;if(el._h!==html){el.innerHTML=html;el._h=html}};
+/* ---------- live updates never fight your typing ----------
+   One rule for every region that refreshes on its own (chat threads, cards, overviews, schedules, the
+   detail panel): it is never replaced while you are typing in it, and when it is replaced, text you
+   typed but didn't send is carried over to the new copy of the same field. */
+const editing=el=>{const a=document.activeElement;return !!el&&!!a&&el.contains(a)&&a.matches("input,textarea,select,[contenteditable]")};
+function fieldKey(f){if(f.id)return"#"+f.id;const a=[...f.attributes].find(x=>x.name.startsWith("data-"));return a?`${a.name}=${a.value}`:""}
+function patchHTML(el,html){
+  if(!el)return false;if(el._h===html)return true;if(editing(el))return false;
+  const kept=new Map();
+  el.querySelectorAll("input,textarea,select").forEach(f=>{const k=fieldKey(f);if(!k)return;
+    if(f.type==="checkbox"||f.type==="radio"){if(f.checked!==f.defaultChecked)kept.set(k,{checked:f.checked})}
+    else if(f.tagName==="SELECT"){if([...f.options].some(o=>o.selected!==o.defaultSelected))kept.set(k,{value:f.value})}
+    else if(f.value!==f.defaultValue)kept.set(k,{value:f.value})});
+  el.innerHTML=html;el._h=html;
+  if(kept.size)el.querySelectorAll("input,textarea,select").forEach(f=>{const v=kept.get(fieldKey(f));if(!v)return;
+    if("checked"in v)f.checked=v.checked;else f.value=v.value});
+  return true;
+}
+const swapIn=patchHTML;
+function patchThread(th,h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;if(th._h!==h&&patchHTML(th,h)&&near)scrollEnd()}
 function softRender(){if(S.view==="project")projRefresh();if(S.view==="session")sessRefresh();if($("#live")&&S.view==="home")homeRefresh();if(S.view==="tasks")swapIn($("#taskList"),taskListHtml());if(S.view==="goals")swapIn($("#goalList"),goalListHtml())}
 
 function home(page,full){
@@ -928,7 +948,9 @@ async function memoryView(page){
 
 async function settingsView(page){
   page.innerHTML=`<h1 class="vt">Settings</h1><p class="sub">Executors, routing, search, budget and you.</p><div id="setBody"><div class="empty">Loading…</div></div>`;
-  const [ex,st,vs]=await Promise.all([api("/api/executors"),api("/api/settings"),api("/api/voice")]);S.settings=st;S.execs=ex.executors;const vc=st.voice||{};
+  const [ex,st,vs]=await Promise.all([api("/api/executors"),api("/api/settings"),api("/api/voice")]);
+  if(S.view!=="settings"||!$("#setBody"))return;  // you moved on while it loaded
+  S.settings=st;S.execs=ex.executors;const vc=st.voice||{};
   const r=ex.routing,b=st.budget||{},s=st.search||{};
   const pref=[...r.preference];
   const exCard=e=>`<div class="set"><div class="row"><span class="dot ${e.available?"ok":"bad"}"></span><h4>${esc(e.label)}</h4><span class="hint mono">${esc(e.name)}</span><span class="spacer"></span>
@@ -985,7 +1007,8 @@ async function settingsView(page){
     <p class="hint">Applies to goal steps and scheduled tasks. What you ask for directly never waits. On your phone, Approve / Reject buttons arrive with the ntfy notification once desk has a public URL.</p></div>
   <h2>Connect your tools (MCP)</h2><div class="set" id="mcpBox"><div class="empty">Loading…</div></div>
   <h2>Connectors</h2><div class="set"><p class="hint" style="margin-top:0">Mail (IMAP/SMTP), calendars (ICS) and SSH targets live in the connector wizard.</p><a class="btn" href="/setup">Open connectors →</a></div>
-  <div class="row" style="margin-top:16px;position:sticky;bottom:12px"><span class="spacer"></span><button class="btn primary" id="saveAll">Save settings</button></div>`;
+`;
+  setDock(`<div class="row savebar"><span class="hint">Changes apply when you save.</span><span class="spacer"></span><button class="btn primary" id="saveAll">Save settings</button></div>`);
   const drawAcct=async()=>{const a=await api("/api/account"),box=$("#acct");if(!box)return;
     box.innerHTML=`<p class="hint" style="margin-top:0">${a.configured?`Signed in as <b>${esc(a.username)}</b>. Anyone opening this dashboard must sign in.`:"Set a username and password to sign in instead of pasting a token. The token keeps working for the CLI and MCP."}</p>
       <div class="grid2"><div><label class="lbl">Username</label><input class="f" id="acUser" style="width:100%" value="${esc(a.username)}" autocomplete="username"></div>
@@ -1055,7 +1078,7 @@ async function refreshDrawer(force){
   const live=d.type==="task"?S.tasks[d.id]:S.goals[d.id];
   const key=live?`${live.status}|${live.updated_at}|${live.summary||live.notes||""}`:"";
   if(!force&&key===_drawerKey)return;_drawerKey=key;
-  if($("#db").contains(document.activeElement)&&document.activeElement.matches("input,textarea")&&!force)return;
+  if(editing($("#db"))){if(!force){_drawerKey="";return}document.activeElement.blur()}  // try again on the next update; an action you took wins
   try{d.type==="task"?await drawTask(d.id):await drawGoal(d.id)}catch(e){$("#db").innerHTML=`<div class="empty">${esc(e.message)}</div>`}
 }
 function appendLog(text){const l=$("#evlog");if(!l)return;const div=document.createElement("div");div.innerHTML=`<b>${new Date().toLocaleTimeString()}</b> ${esc(text)}`;l.appendChild(div);l.scrollTop=l.scrollHeight}
@@ -1068,7 +1091,7 @@ async function drawTask(id){
     t.result?`<button class="btn" id="copyRep">Copy report</button>`:"",
     t.goal_id?`<button class="btn" data-open-goal="${t.goal_id}">Open goal ◎</button>`:"",
     t.kind==="web"&&t.status!=="completed"?`<button class="btn" id="watch">Watch browser</button>`:""].join("");
-  $("#db").innerHTML=`
+  if(!patchHTML($("#db"),`
     <div class="kv"><div><small>Kind · tier</small><span>${esc(t.kind)} · ${esc(t.tier)}</span></div><div><small>Executor</small><span>${esc(t.provider||m.ran_on||"—")}</span></div>
       <div><small>Model</small><span>${esc(t.model||"default")}</span></div><div><small>Cost</small><span>${money(t.cost_usd)}</span></div>
       <div><small>Tokens in/out</small><span>${(t.tokens_in||0).toLocaleString()} / ${(t.tokens_out||0).toLocaleString()}</span></div><div><small>Duration</small><span>${dur(m.duration_s)||"—"}</span></div>
@@ -1080,7 +1103,7 @@ async function drawTask(id){
     ${t.result?`<div class="section"><h3>Report</h3><div class="md">${md(t.result)}</div></div>`:t.summary&&!ACTIVE.includes(t.status)?`<div class="section"><h3>Result</h3><div class="md">${md(t.summary)}</div></div>`:""}
     ${t.status==="completed"&&t.session_id?`<div class="section"><h3>Follow up</h3><div class="answer"><input class="f" id="fu" placeholder="Ask a follow-up in the same session…"><button class="btn primary" id="fuGo">Send</button></div></div>`:""}
     ${taskArts(t).length?`<div class="section"><h3>Files</h3>${artChips(t,40)}</div>`:""}
-    <div class="section"><h3>Activity</h3><div class="log" id="evlog">${ev.events.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)}${e.payload.text?": "+esc(e.payload.text):e.payload.summary?": "+esc(e.payload.summary):e.payload.provider?`: ${esc(e.payload.provider)} ${esc(e.payload.model||"")}`:e.payload.q?": "+esc(e.payload.q):e.payload.reply?": "+esc(e.payload.reply):""}</div>`).join("")}</div></div>`;
+    <div class="section"><h3>Activity</h3><div class="log" id="evlog">${ev.events.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)}${e.payload.text?": "+esc(e.payload.text):e.payload.summary?": "+esc(e.payload.summary):e.payload.provider?`: ${esc(e.payload.provider)} ${esc(e.payload.model||"")}`:e.payload.q?": "+esc(e.payload.q):e.payload.reply?": "+esc(e.payload.reply):""}</div>`).join("")}</div></div>`)){_drawerKey="";return}
   const log=$("#evlog");log.scrollTop=log.scrollHeight;
   $("#dx").onclick=closeDrawer;
   $$("[data-task-act]").forEach(b=>b.onclick=async()=>{try{const r=await post(`/api/tasks/${id}/${b.dataset.taskAct}`);S.tasks[r.id]=r;if(r.id!==id)openTask(r.id);else refreshDrawer(true)}catch(e){toast(e.message)}});
@@ -1104,7 +1127,7 @@ async function drawGoal(id){
   $("#dh").innerHTML=`<span class="dot ${dotFor(g.status)}"></span><div class="ttl">◎ ${esc(g.title)}</div><span class="pill ${g.status}">${g.status}</span><button class="btn sm ghost" id="dx">✕</button>`;
   const acts={active:["pause","step","cancel"],paused:["resume","cancel"],blocked:["resume","cancel"],done:["resume"],cancelled:["resume"],failed:["resume"]}[g.status]||[];
   const label={pause:"Pause",resume:"Resume",cancel:"Cancel goal",step:"Plan next step now",complete:"Mark done"};
-  $("#db").innerHTML=`
+  if(!patchHTML($("#db"),`
     <div class="kv"><div><small>Step</small><span>${g.steps}</span></div><div><small>Tasks</small><span>${g.tasks.length} / ${g.max_tasks}</span></div>
       <div><small>Spent</small><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><div class="bar"><i style="width:${pct}%"></i></div></div>
       <div><small>Next check</small><span>${g.status==="active"&&g.next_run_at>Date.now()/1000?new Date(g.next_run_at*1000).toLocaleTimeString():"—"}</span></div>
@@ -1115,7 +1138,7 @@ async function drawGoal(id){
     <div class="section"><h3>Objective</h3><div class="md" style="color:var(--dim)">${md(g.objective)}</div>${g.criteria?`<p class="hint">Success: ${esc(g.criteria)}</p>`:""}</div>
     <div class="section"><h3>Director's notes</h3><div class="md">${g.notes?md(g.notes):'<span class="hint">Planning…</span>'}</div></div>
     <div class="section"><h3>Tasks</h3><div class="cards">${g.tasks.length?g.tasks.map(t=>taskCard(S.tasks[t.id]||t)).join(""):'<div class="empty">No tasks yet.</div>'}</div></div>
-    <div class="section"><h3>Timeline</h3><div class="log">${g.events.slice().reverse().map(e=>`<div><b>${new Date(e.at*1000).toLocaleString()}</b> ${esc(e.kind)}: ${esc(e.payload.thought||e.payload.error||e.payload.reply||"")}${e.payload.tasks?.length?" → "+esc(e.payload.tasks.join(" · ")):""}</div>`).join("")||"—"}</div></div>`;
+    <div class="section"><h3>Timeline</h3><div class="log">${g.events.slice().reverse().map(e=>`<div><b>${new Date(e.at*1000).toLocaleString()}</b> ${esc(e.kind)}: ${esc(e.payload.thought||e.payload.error||e.payload.reply||"")}${e.payload.tasks?.length?" → "+esc(e.payload.tasks.join(" · ")):""}</div>`).join("")||"—"}</div></div>`)){_drawerKey="";return}
   $("#dx").onclick=closeDrawer;
   $("#gWsEdit").onclick=async()=>{const v=prompt("Project folder for this goal's code tasks (empty for a scratch folder):",g.workspace||"");if(v===null)return;
     try{const r=await api("/api/goals/"+id,{method:"PATCH",body:{workspace:v.trim()}});S.goals[id]={...S.goals[id],...r};toast("Workspace updated");refreshDrawer(true)}catch(e){toast(e.message)}};
@@ -1208,8 +1231,8 @@ document.addEventListener("click",async e=>{
   if(t.closest("#sAdd")){const when=$("#sWhen").value,cron=when==="custom"?$("#sCron").value.trim():when,prompt=$("#sPrompt").value.trim();if(!prompt)return toast("Say what to run");
     try{await post("/api/schedules",{prompt,cron,cwd:S.view==="project"?S.proj:""});toast("Scheduled");reloadScheds(schedScope())}catch(x){toast(x.message)}return}
   const ex=t.closest("[data-example]");if(ex){const[m,x]=ex.dataset.example.split("|");S.mode=m;$$("#modeSeg button").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));$("#cmd").value=x;$("#cmd").dispatchEvent(new Event("input"));$("#cmd").focus();return}
-  const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){try{await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()});delete S.replies["t"+st.dataset.sendTask];inp.value="";toast("Sent")}catch(x){toast(x.message)}}return}
-  const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){try{await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()});delete S.replies["g"+sg.dataset.sendGoal];inp.value="";toast("Sent")}catch(x){toast(x.message)}}return}
+  const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){try{await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()});inp.value="";toast("Sent")}catch(x){toast(x.message)}}return}
+  const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){try{await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()});inp.value="";toast("Sent")}catch(x){toast(x.message)}}return}
   const ga=t.closest("[data-goal-act]");if(ga){e.stopPropagation();try{const g=await post(`/api/goals/${ga.dataset.id}/${ga.dataset.goalAct}`);S.goals[g.id]=g;toast(`Goal ${ga.dataset.goalAct}`);render(true);refreshDrawer(true)}catch(x){toast(x.message)}return}
   const as=t.closest("[data-agent-send]");if(as){const[src,id]=as.dataset.agentSend.split("|");const inp=document.querySelector(`[data-agent="${CSS.escape(as.dataset.agentSend)}"]`);const text=inp?.value.trim();if(!text)return;
     try{const r=await post(`/api/agents/${src}/${encodeURIComponent(id)}/message`,{text});inp.value="";if(r.task){S.tasks[r.task.id]=r.task;openTask(r.task.id)}else toast("Sent")}catch(x){toast(x.message)}return}
@@ -1219,7 +1242,6 @@ document.addEventListener("click",async e=>{
   const ot=t.closest("[data-open-task]");if(ot)return openTask(ot.dataset.openTask);
   const og=t.closest("[data-open-goal]");if(og)return openGoal(og.dataset.openGoal);
 });
-document.addEventListener("input",e=>{const d=e.target.dataset||{};if(d.answerTask)S.replies["t"+d.answerTask]=e.target.value;else if(d.answerGoal)S.replies["g"+d.answerGoal]=e.target.value});
 document.addEventListener("change",e=>{if(e.target.id==="sWhen")$("#sCron").hidden=e.target.value!=="custom"});
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){if($("#modal").classList.contains("on"))return closeModal();if(S.drawer)return closeDrawer();navOpen(false)}
