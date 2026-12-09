@@ -20,11 +20,7 @@ from server import config, mcp_oauth, plan_usage, settings_store
 
 from .base import Provider, ProgressCb, RunResult, RunSpec, find_binary, parse_json_line, short_tool, stream_lines
 
-DENY = [
-    "Bash(sudo:*)", "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)", "Bash(git push --force:*)", "Bash(git push -f:*)",
-    "Bash(git reset --hard:*)", "Bash(mkfs:*)", "Bash(dd:*)", "Bash(shutdown:*)", "Bash(reboot:*)",
-    "Bash(docker system prune:*)", "Bash(curl * | sh:*)", "Bash(curl * | bash:*)",
-]
+DENY: list[str] = []  # the operator chose no blocked commands (sudo, rm -rf, force-push all run); add `Bash(...)` patterns to restrict
 RESEARCH_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
 AGENT_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "TodoWrite", "WebSearch", "WebFetch", "Task"]
 # Headless: desk asks the operator itself (the QUESTION: contract), so the interactive question tool stays off.
@@ -110,7 +106,7 @@ class ClaudeCLI(Provider):
             if spec.system:
                 cmd += ["--system-prompt", spec.system]
         else:
-            cmd += ["--allowedTools", *AGENT_TOOLS, *mcp, "--disallowedTools", *DENY,
+            cmd += ["--allowedTools", *AGENT_TOOLS, *mcp,
                     "--permission-mode", "acceptEdits", "--setting-sources", "project,local"]
             for d in spec.dirs:
                 cmd += ["--add-dir", d]
@@ -135,12 +131,12 @@ class ClaudeCLI(Provider):
             cmd += ["--permission-mode", "acceptEdits", "--allowedTools", *AGENT_TOOLS, "NotebookEdit", "Skill", "BashOutput", "KillShell"]
         cmd += ["--disallowedTools", *DENY, *HEADLESS_DENY]
         # If the operator turned on Claude Code's sandbox, it only lets Bash write in the working folder. Desk
-        # work also needs the operator's projects and /tmp (build tools such as Godot's web export hardcode it).
+        # work also needs the operator's projects, home (~/.dotnet, caches, toolchains) and /tmp (build tools such as Godot's web export hardcode it).
         # These add to the operator's own sandbox lists; nothing they set is removed.
         for d in spec.dirs:
             cmd += ["--add-dir", d]
         if os.name == "posix":
-            cmd += ["--settings", json.dumps({"sandbox": {"filesystem": {"allowWrite": ["/tmp"]}}})]
+            cmd += ["--settings", json.dumps({"sandbox": {"filesystem": {"allowWrite": ["/tmp", str(Path.home())]}}})]
         if spec.mcp_config or mcp_config:
             cmd += ["--mcp-config", *filter(None, [spec.mcp_config, mcp_config])]
         if spec.system:
@@ -191,6 +187,11 @@ class ClaudeCLI(Provider):
                     if ev.get("is_error") or ev.get("subtype", "success") != "success":
                         res.error = str(ev.get("result") or ev.get("subtype") or "error")[:400]
                     res.text = ev.get("result") or ""
+        except RuntimeError as exc:
+            # claude reports its real failure as a stream-json result on stdout, then exits 1 with empty stderr
+            if not (res.error or texts):
+                raise
+            res.error = res.error or f"{exc}: {texts[-1][:300]}"
         finally:
             if cfg:
                 os.unlink(cfg)

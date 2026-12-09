@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Optional
 
 from server import config
@@ -43,7 +44,7 @@ class CodexCLI(Provider):
             cmd += ["-s", "workspace-write" if spec.tools == "agent" else "read-only"]
             if spec.tools == "agent":  # unattended: never stop for an approval nobody can give
                 cmd += ["-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=true",
-                        "-c", f"sandbox_workspace_write.writable_roots={json.dumps([*spec.dirs, '/tmp'])}"]
+                        "-c", f"sandbox_workspace_write.writable_roots={json.dumps([*spec.dirs, '/tmp', str(Path.home())])}"]
             if spec.cwd:
                 cmd += ["-C", spec.cwd]
             if not spec.persist:

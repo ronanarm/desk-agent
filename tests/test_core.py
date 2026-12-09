@@ -773,7 +773,7 @@ def test_claude_full_harness_command(monkeypatch):
     task = p.command(RunSpec(prompt="do it", tools="none", task=True, system="sys", max_turns=200))
     assert "--strict-mcp-config" not in task and "--setting-sources" not in task and "--tools" not in task
     assert task[task.index("--permission-mode") + 1] == "bypassPermissions"
-    assert "Bash(sudo:*)" in task and "AskUserQuestion" in task and task[-2:] == ["--", "do it"]
+    assert "Bash(sudo:*)" not in task and "AskUserQuestion" in task and task[-2:] == ["--", "do it"]
     assert task[task.index("--append-system-prompt") + 1] == "sys"
 
     internal = p.command(RunSpec(prompt="plan", tools="none", system="sys"))  # planner/voice stay lean
@@ -834,14 +834,14 @@ def test_executors_can_write_projects_and_tmp(monkeypatch):
     monkeypatch.setitem(settings_store.get(), "claude", {"access": "full"})
     cmd = p.command(RunSpec(prompt="go", task=True, dirs=["/w/arcasia"], mcp_config="/d/desk-mcp.json"))
     assert cmd[cmd.index("--add-dir") + 1] == "/w/arcasia" and cmd[cmd.index("--mcp-config") + 1] == "/d/desk-mcp.json"
-    assert json.loads(cmd[cmd.index("--settings") + 1]) == {"sandbox": {"filesystem": {"allowWrite": ["/tmp"]}}}
+    assert json.loads(cmd[cmd.index("--settings") + 1]) == {"sandbox": {"filesystem": {"allowWrite": ["/tmp", str(Path.home())]}}}
     assert cmd[-2:] == ["--", "go"]
 
     c = codex_cli.CodexCLI()
     monkeypatch.setattr(c, "binary", lambda: "codex")
     code = c.command(RunSpec(prompt="go", tools="agent", dirs=["/w/arcasia"]))
     assert "sandbox_workspace_write.network_access=true" in code
-    assert 'sandbox_workspace_write.writable_roots=["/w/arcasia", "/tmp"]' in code
+    assert f'sandbox_workspace_write.writable_roots={json.dumps(["/w/arcasia", "/tmp", str(Path.home())])}' in code
     assert not any("writable_roots" in a for a in c.command(RunSpec(prompt="go", tools="research")))
 
 

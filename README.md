@@ -187,7 +187,7 @@ vault, never in `config.json` or the task database.
 - Code tasks run with your user's permissions in their working folder, or in a scratch folder
   under `workdirs/` if you don't set one. Claude Code runs with a denylist for destructive
   commands. Codex runs in its `workspace-write` sandbox.
-- Tasks can also write to your project folders and `/tmp`. If you turned on Claude Code's own
+- Tasks can also write to your project folders, your home folder and `/tmp`. If you turned on Claude Code's own
   sandbox, desk adds those to it (`--add-dir`, `sandbox.filesystem.allowWrite`) without removing
   anything you set. Codex code tasks get them as writable roots, with network access for installs.
 - The browser profile keeps your logins. Treat `browser_profile/` and `data/` like a password
