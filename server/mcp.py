@@ -35,6 +35,9 @@ TOOLS = [
 ]
 
 
+READ_ONLY = ("status", "needs_you", "recent")
+
+
 def _text(s: str, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": s}], "isError": error}
 
@@ -52,8 +55,13 @@ async def _call(name: str, a: dict, api: Any) -> dict:
                 return _text(json.dumps({"type": "task", "id": t["id"], "status": t["status"], "title": t["title"], "summary": t["summary"],
                                          "question": t["question"], "result": (t["result"] or "")[:4000]}))
             if g := await db.get_goal(ident):
-                return _text(json.dumps({"type": "goal", "id": g["id"], "status": g["status"], "title": g["title"], "question": g["question"],
-                                         "steps": g["steps"], "spent_usd": round(g["spent_usd"], 2), "report": (g["report"] or g["notes"])[:4000]}))
+                tasks = await db.list_tasks(12, goal_id=g["id"], light=True)
+                return _text(json.dumps({"type": "goal", "id": g["id"], "status": g["status"], "title": g["title"], "objective": g["objective"][:1000],
+                                         "workspace": g["workspace"], "question": g["question"], "steps": g["steps"],
+                                         "spent_usd": round(g["spent_usd"], 2), "max_usd": g["max_usd"],
+                                         "last_thought": (g["meta"] or {}).get("last_thought", ""), "notes": g["notes"][:2000],
+                                         "report": g["report"][:4000],
+                                         "tasks": [{"id": t["id"], "status": t["status"], "title": t["title"], "summary": (t["summary"] or "")[:300]} for t in tasks]}))
             return _text(f"No task or goal {ident}", True)
         goals = [g for g in await db.list_goals() if g["status"] in ("active", "blocked", "paused")]
         tasks = await db.tasks_with_status("queued", "running", "waiting_for_human")
@@ -110,7 +118,7 @@ async def _call(name: str, a: dict, api: Any) -> dict:
     return _text(f"unknown tool {name}", True)
 
 
-async def handle(msg: dict, api: Any) -> dict | None:
+async def handle(msg: dict, api: Any, read_only: bool = False) -> dict | None:
     """One JSON-RPC message in, one response out (None for notifications)."""
     mid, method = msg.get("id"), msg.get("method", "")
     if mid is None:
@@ -122,9 +130,11 @@ async def handle(msg: dict, api: Any) -> dict | None:
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": [t for t in TOOLS if not read_only or t["name"] in READ_ONLY]})
     if method == "tools/call":
         p = msg.get("params") or {}
+        if read_only and p.get("name") not in READ_ONLY:
+            return ok(_text(f"{p.get('name')} is not available here: this connection is read-only", True))
         try:
             return ok(await _call(p.get("name", ""), p.get("arguments") or {}, api))
         except ValueError as exc:

@@ -9,6 +9,7 @@ token-saving modes for tasks too.
 """
 from __future__ import annotations
 
+import json
 import os
 from typing import Optional
 
@@ -78,6 +79,8 @@ class ClaudeCLI(Provider):
         else:
             cmd += ["--allowedTools", *AGENT_TOOLS, "--disallowedTools", *DENY,
                     "--permission-mode", "acceptEdits", "--setting-sources", "project,local"]
+            for d in spec.dirs:
+                cmd += ["--add-dir", d]
             if spec.system:
                 cmd += ["--append-system-prompt", spec.system]
         if spec.resume:
@@ -98,6 +101,15 @@ class ClaudeCLI(Provider):
         else:  # root: Claude Code won't bypass, so pre-approve the core tools instead
             cmd += ["--permission-mode", "acceptEdits", "--allowedTools", *AGENT_TOOLS, "NotebookEdit", "Skill", "BashOutput", "KillShell"]
         cmd += ["--disallowedTools", *DENY, *HEADLESS_DENY]
+        # If the operator turned on Claude Code's sandbox, it only lets Bash write in the working folder. Desk
+        # work also needs the operator's projects and /tmp (build tools such as Godot's web export hardcode it).
+        # These add to the operator's own sandbox lists; nothing they set is removed.
+        for d in spec.dirs:
+            cmd += ["--add-dir", d]
+        if os.name == "posix":
+            cmd += ["--settings", json.dumps({"sandbox": {"filesystem": {"allowWrite": ["/tmp"]}}})]
+        if spec.mcp_config:
+            cmd += ["--mcp-config", spec.mcp_config]
         if spec.system:
             cmd += ["--append-system-prompt", spec.system]
         if spec.resume:

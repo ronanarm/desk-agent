@@ -7,6 +7,8 @@ from typing import Optional
 
 from .base import Provider, ProgressCb, RunResult, RunSpec
 
+SEEN: list[RunSpec] = []  # the last runs, so tests can check what a task was given
+
 
 class MockProvider(Provider):
     name = "mock"
@@ -18,10 +20,12 @@ class MockProvider(Provider):
         return True, "offline test provider"
 
     async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:
+        SEEN.append(spec)
+        del SEEN[:-50]
         await asyncio.sleep(0.05)
         if progress:
             await progress("thinking")
-        p = spec.prompt
+        p = spec.prompt.split("\n\nDESK STATE")[0]  # trigger words count in the task itself, not in desk's snapshot of other tasks
         if "ASK_ME" in p and not spec.resume:
             return RunResult(text="QUESTION: Which colour should I use?", session_id="mock-1", model="mock")
         if "FAIL_ME" in p:

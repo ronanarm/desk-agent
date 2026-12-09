@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import artifacts, config, providers, settings_store, spaces
+from . import artifacts, config, desk_context, providers, settings_store, spaces
 from .db import TERMINAL, Database
 from .events import EventHub
 from .providers.base import RunResult
@@ -26,26 +26,37 @@ CONTRACT = (
     "\n\nWhen finished, end with a line starting 'SUMMARY:' and at most 60 words for the operator."
     "\nIf you genuinely cannot continue without the operator, reply with only 'QUESTION: <one question>'."
 )
+# Environment trouble is part of the job, not a reason to stop.
+SNAGS = ("Fix environment snags yourself before calling anything a blocker: a tool that needs a writable temp"
+         " or output folder (set TMPDIR, pass an output path inside the project, or create the folder), a missing"
+         " tool or package (install it locally), a read-only location (work in the project folder or a copy and"
+         " say where). Report a blocker only after real attempts, and say exactly what the operator must change.")
 SYSTEMS = {
-    "ask": "You are a precise, knowledgeable assistant. Answer directly and concisely in markdown.",
+    "ask": ("You are the operator's assistant inside their desk agent. Answer directly and concisely in markdown."
+            " DESK STATE in the prompt is live data about their goals, tasks and projects: use it for questions about them."),
     "research": (
         "You are a research analyst. Search the web, read primary sources, cross-check claims and write a"
         " tight report: key findings first, then detail, with inline source links. Prefer recent,"
         " authoritative sources and say what you could not verify."
     ),
     "code": (
-        "You are a coding agent working for the operator's desk agent. Stay inside the working directory,"
+        "You are a coding agent working for the operator's desk agent. Work in the working directory (or the"
+        " project folder the task names),"
         " make the change, run the cheapest check that proves it works, and do not ask for confirmation"
         " on ordinary edits or test runs. Never run destructive or outward-facing commands (deleting data,"
         " force-pushing, deploying, sending messages) unless the objective explicitly says so."
+        " " + SNAGS
     ),
 }
 
 # With the full Claude Code harness every kind can use tools; the prompt says so instead of "just answer".
 FULL_SYSTEMS = {
     "ask": ("You are working for the operator through their desk agent, with your full Claude Code toolset"
-            " (shell, files, web, MCP servers, skills, subagents). Do what is asked with whatever tools help;"
-            " for a plain question, just answer directly and concisely in markdown."),
+            " (shell, files, web search and fetch, MCP servers, skills, subagents). DESK STATE in the prompt is"
+            " live data about their goals, tasks and projects; the desk MCP tools (status, recent, needs_you) give"
+            " more detail by id, and the project folders are yours to read. Find things out instead of saying you"
+            " can't verify them: check desk, read the project (git log, files, reports), search the web."
+            " Answer concisely in markdown. " + SNAGS),
 }
 
 WEB_HINTS = ("log in", "login", "sign in", "fill out", "fill in", "submit the form", "book a", "order ", "checkout",
@@ -271,10 +282,14 @@ class TaskOrchestrator:
             return
 
         prompt = await self._prompt(task)
+        goal = await self.db.get_goal(task["goal_id"]) if task["goal_id"] else None
+        dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or ""])
+                if d and d != cwd and Path(d).is_dir()]
         spec = providers.RunSpec(prompt=prompt, model=model, system=(FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")),
                                  tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR), task=True,
                                  resume=task["session_id"], timeout=config.TASK_TIMEOUT_SECS,
-                                 max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""))
+                                 max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""),
+                                 dirs=dirs if (full or kind == "code") else [], mcp_config=desk_context.mcp_config() if full else "")
         if spec.resume and task["provider"] and provider.name != task["provider"]:
             spec.resume = ""  # session belongs to another executor that is unavailable now; start fresh
         if spec.resume or spec.cloud:
@@ -348,7 +363,9 @@ class TaskOrchestrator:
             parts.append(f"\nWorking directory: {task['cwd']}")
             if spaces.is_personal(task["cwd"]):
                 parts.append(await spaces.context(task["goal"]))
-        return "\n".join(parts) + CONTRACT
+        if not task["goal_id"]:  # the operator's own question: it may well be about desk's goals and tasks
+            parts.append(await desk_context.snapshot(self.db, task["goal"]))
+        return "\n".join(p for p in parts if p) + CONTRACT
 
     async def _complete(self, task_id: str, task: dict, summary: str, report: str, provider: str, model: str,
                         session_id: str = "", cost: float = 0.0, tin: int = 0, tout: int = 0,

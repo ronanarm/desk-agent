@@ -1,6 +1,7 @@
 """OpenAI Codex CLI (`codex exec`) — uses the ChatGPT subscription login. Also found inside ChatGPT.app."""
 from __future__ import annotations
 
+import json
 from typing import Optional
 
 from server import config
@@ -40,6 +41,9 @@ class CodexCLI(Provider):
             cmd += ["-c", 'web_search="live"']  # `--search` is a TUI-only flag
         if not spec.resume:
             cmd += ["-s", "workspace-write" if spec.tools == "agent" else "read-only"]
+            if spec.tools == "agent":
+                cmd += ["-c", "sandbox_workspace_write.network_access=true",
+                        "-c", f"sandbox_workspace_write.writable_roots={json.dumps([*spec.dirs, '/tmp'])}"]
             if spec.cwd:
                 cmd += ["-C", spec.cwd]
             if not spec.persist:

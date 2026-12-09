@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -786,3 +787,52 @@ def test_claude_access_setting(client):
     s = client.put("/api/settings", json={"claude": {"access": "bogus"}}).json()["claude"]
     assert s["access"] == "lean" and s["mode"] == "subscription"  # login mode can't be changed from here
     client.put("/api/settings", json={"claude": {"access": "full"}})
+
+
+def test_general_question_gets_desk_state_and_tools(client, tmp_path):
+    """"A question in General about a goal, even misspelled, reaches the executor with that goal's details."""
+    from server.providers import mock
+
+    proj = tmp_path / "glimmerline"
+    proj.mkdir()
+    g = client.post("/api/goals", json={"objective": "Make glimmerline load quicker on cheap phones", "workspace": str(proj), "max_usd": 1}).json()
+    # research tasks of a goal run in its project folder too, not a scratch folder
+    t = wait_for(lambda: next((x for x in client.get("/api/tasks").json()["tasks"] if x["goal_id"] == g["id"]), None))
+    assert t["kind"] == "research" and t["cwd"] == str(proj)
+    wait_for(lambda: client.get(f"/api/goals/{g['id']}").json()["status"] in ("done", "blocked", "paused"), 15)
+
+    q = client.post("/api/command", json={"text": "what is the status of the glimerline work?", "mode": "ask"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{q['id']}").json()["status"] == "completed")
+    spec = next(s for s in reversed(mock.SEEN) if s.prompt.startswith("what is the status of the glimerline"))
+    assert "DESK STATE" in spec.prompt and f"GOAL {g['id']}" in spec.prompt  # matched despite the typo
+    assert "Make glimmerline load quicker" in spec.prompt and str(proj) in spec.prompt and "research it" in spec.prompt
+
+
+def test_mcp_read_only_scope(client):
+    rpc = lambda m, p=None: client.post("/mcp?scope=read", json={"jsonrpc": "2.0", "id": 1, "method": m, "params": p or {}}).json()["result"]
+    assert {t["name"] for t in rpc("tools/list")["tools"]} == {"status", "needs_you", "recent"}
+    assert rpc("tools/call", {"name": "delegate", "arguments": {"text": "x"}})["isError"]
+    assert not rpc("tools/call", {"name": "status", "arguments": {}})["isError"]
+    assert len(client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()["result"]["tools"]) > 3
+
+
+def test_executors_can_write_projects_and_tmp(monkeypatch):
+    from server import settings_store
+    from server.providers import claude_cli, codex_cli
+    from server.providers.base import RunSpec
+
+    p = claude_cli.ClaudeCLI()
+    monkeypatch.setattr(p, "binary", lambda: "claude")
+    monkeypatch.setattr(claude_cli, "can_bypass", lambda: True)
+    monkeypatch.setitem(settings_store.get(), "claude", {"access": "full"})
+    cmd = p.command(RunSpec(prompt="go", task=True, dirs=["/w/arcasia"], mcp_config="/d/desk-mcp.json"))
+    assert cmd[cmd.index("--add-dir") + 1] == "/w/arcasia" and cmd[cmd.index("--mcp-config") + 1] == "/d/desk-mcp.json"
+    assert json.loads(cmd[cmd.index("--settings") + 1]) == {"sandbox": {"filesystem": {"allowWrite": ["/tmp"]}}}
+    assert cmd[-2:] == ["--", "go"]
+
+    c = codex_cli.CodexCLI()
+    monkeypatch.setattr(c, "binary", lambda: "codex")
+    code = c.command(RunSpec(prompt="go", tools="agent", dirs=["/w/arcasia"]))
+    assert "sandbox_workspace_write.network_access=true" in code
+    assert 'sandbox_workspace_write.writable_roots=["/w/arcasia", "/tmp"]' in code
+    assert not any("writable_roots" in a for a in c.command(RunSpec(prompt="go", tools="research")))
