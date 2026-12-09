@@ -39,7 +39,8 @@ DEFAULTS: dict[str, Any] = {
     "apis": [],
     # daily_usd caps real metered API spend; sub_daily_usd caps the list-price value of flat-rate
     # subscription usage (Claude plan, Codex…) per rolling 24 h, 0 = no cap. goal_usd is real money only.
-    "budget": {"daily_usd": 25.0, "sub_daily_usd": 0.0, "goal_usd": 5.0, "goal_max_tasks": 40},
+    # weekly_day_pct: the most of Claude's weekly plan limit runs may use in any 24 hours (0 = no limit)
+    "budget": {"daily_usd": 25.0, "sub_daily_usd": 0.0, "goal_usd": 5.0, "goal_max_tasks": 40, "weekly_day_pct": 20.0},
     "projects": [],
     "projects_root": "",  # empty: DESK_PROJECTS_ROOT, ~/Projects by default
     "cloud_sessions": [],

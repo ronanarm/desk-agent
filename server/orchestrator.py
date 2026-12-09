@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import artifacts, config, desk_context, providers, settings_store, spaces
+from . import artifacts, config, desk_context, plan_usage, providers, settings_store, spaces
 from .db import TERMINAL, Database
 from .events import EventHub
 from .providers.base import RunResult
@@ -30,7 +30,8 @@ CONTRACT = (
 SNAGS = ("Fix environment snags yourself before calling anything a blocker: a tool that needs a writable temp"
          " or output folder (set TMPDIR, pass an output path inside the project, or create the folder), a missing"
          " tool or package (install it locally), a read-only location (work in the project folder or a copy and"
-         " say where). Report a blocker only after real attempts, and say exactly what the operator must change.")
+         " say where). Keep results and changed files in the project folder, never only in a temp folder (temp gets"
+         " wiped). Report a blocker only after real attempts, and say exactly what the operator must change.")
 SYSTEMS = {
     "ask": ("You are the operator's assistant inside their desk agent. Answer directly and concisely in markdown."
             " DESK STATE in the prompt is live data about their goals, tasks and projects: use it for questions about them."),
@@ -128,6 +129,7 @@ class TaskOrchestrator:
         self.on_done: list[DoneCb] = []
         self._rt: dict[str, Runtime] = {}
         self.sem = asyncio.Semaphore(config.MAX_PARALLEL)
+        self._plan_held = False
         self.stopping = False
 
     # ---- lifecycle ------------------------------------------------------
@@ -266,6 +268,10 @@ class TaskOrchestrator:
         try:
             provider, model = providers.route(kind, tier, task["provider"])
         except providers.NoProvider as exc:
+            held, why, until = plan_usage.blocked()
+            if held:
+                raise RuntimeError(f"Claude is held back: {why}. It's free again at {time.strftime('%a %H:%M', time.localtime(until))}"
+                                   " (change the daily share in Settings → Budget)") from exc
             if providers._capped:
                 raise RuntimeError(f"daily budget reached for {' and '.join(sorted(providers._capped))} executors — raise it in Settings") from exc
             raise
@@ -293,7 +299,8 @@ class TaskOrchestrator:
 
         prompt = await self._prompt(task)
         goal = await self.db.get_goal(task["goal_id"]) if task["goal_id"] else None
-        dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or ""])
+        earlier = [t["cwd"] for t in await self.db.list_tasks(60, goal_id=goal["id"], light=True)] if goal else []
+        dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or "", *earlier])
                 if d and d != cwd and Path(d).is_dir()]
         spec = providers.RunSpec(prompt=prompt, model=model, system=(FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")),
                                  tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR), task=True,
@@ -362,6 +369,10 @@ class TaskOrchestrator:
         if providers._capped - before:
             names = " and ".join(sorted(providers._capped - before))
             await self._attention(f"Daily spend cap reached for {names} executors. New work on them is paused.", None)
+        held, why, until = plan_usage.blocked()
+        if held and not self._plan_held:
+            await self._attention(f"Claude paused: {why}. Resumes {time.strftime('%a %H:%M', time.localtime(until))}.", None)
+        self._plan_held = held
 
     async def _prompt(self, task: dict) -> str:
         """The task plus only the memory it needs: pinned profile facts + a few relevant recalls."""

@@ -229,10 +229,16 @@ class Database:
         return {r[0] for r in rows}
 
     async def goal_totals(self, goal_id: str) -> tuple[float, int]:
-        """Real money (metered API) and task count; subscription runs are capped separately."""
-        r = await self._one("SELECT COALESCE(SUM(CASE WHEN billing IN ('subscription','free') THEN 0 ELSE cost_usd END),0) AS usd,"
+        """What a goal's tasks cost: metered API money plus the list-price value of plan runs, and the count."""
+        api, plan, n = await self.goal_spend(goal_id)
+        return api + plan, n
+
+    async def goal_spend(self, goal_id: str) -> tuple[float, float, int]:
+        """(metered API $, list-price $ of subscription runs, task count)."""
+        r = await self._one("SELECT COALESCE(SUM(CASE WHEN billing IN ('subscription','free') THEN 0 ELSE cost_usd END),0) AS api,"
+                            " COALESCE(SUM(CASE WHEN billing='subscription' THEN cost_usd ELSE 0 END),0) AS plan,"
                             " COUNT(*) AS n FROM tasks WHERE goal_id=?", (goal_id,))
-        return float(r["usd"]), int(r["n"])
+        return float(r["api"]), float(r["plan"]), int(r["n"])
 
     async def spent_today(self) -> dict:
         """Last 24 h: {'api': real $, 'subscription': list-price value of flat-rate usage}. Untagged old rows count as api."""

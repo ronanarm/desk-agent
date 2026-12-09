@@ -13,7 +13,7 @@ import json
 import os
 from typing import Optional
 
-from server import config, settings_store
+from server import config, plan_usage, settings_store
 
 from .base import Provider, ProgressCb, RunResult, RunSpec, find_binary, parse_json_line, short_tool, stream_lines
 
@@ -130,6 +130,9 @@ class ClaudeCLI(Provider):
                     texts.append(line)
                 continue
             t = ev.get("type")
+            if t == "rate_limit_event":
+                plan_usage.record(ev)
+                continue
             if t == "system" and ev.get("session_id"):
                 res.session_id = ev["session_id"]
                 res.model = ev.get("model") or res.model
