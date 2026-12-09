@@ -836,3 +836,39 @@ def test_executors_can_write_projects_and_tmp(monkeypatch):
     assert "sandbox_workspace_write.network_access=true" in code
     assert 'sandbox_workspace_write.writable_roots=["/w/arcasia", "/tmp"]' in code
     assert not any("writable_roots" in a for a in c.command(RunSpec(prompt="go", tools="research")))
+
+
+def test_missing_project_folder_recovers(client, tmp_path):
+    """A project folder that moved or never existed here must not make every message fail."""
+    from server.providers import mock
+
+    gone = "/nonexistent/zz/arcasia"
+    r = client.post("/api/command", json={"text": "how is the speedup going?", "mode": "ask", "cwd": gone}).json()["task"]
+    assert r["cwd"] == "" and r["meta"]["missing_cwd"] == gone
+    wait_for(lambda: client.get(f"/api/tasks/{r['id']}").json()["status"] == "completed")
+    spec = next(s for s in reversed(mock.SEEN) if s.prompt.startswith("how is the speedup going?"))
+    assert f"the project folder {gone}, which doesn't exist" in spec.prompt
+
+    real = tmp_path / "code" / "arcasia"
+    real.mkdir(parents=True)
+    client.post("/api/projects", json={"path": str(real)})
+    r = client.post("/api/command", json={"text": "what is 3+3", "mode": "ask", "cwd": gone}).json()["task"]
+    assert r["cwd"] == str(real.resolve()) and r["meta"]["moved_from"] == gone  # the one folder with that name
+
+    # a stale project: listed as missing, then pointed at its real folder, chats and all
+    stale = str(tmp_path / "old" / "lumen")
+    from server import settings_store
+    settings_store.update({"projects": [*settings_store.get()["projects"], stale]})
+    new = tmp_path / "new" / "lumen"
+    new.mkdir(parents=True)
+    t = client.post("/api/command", json={"text": "what is 4+4", "mode": "ask", "cwd": stale}).json()["task"]
+    g = client.post("/api/goals", json={"objective": "CODE_TASK tidy lumen", "workspace": stale, "max_usd": 1}).json()
+    wait_for(lambda: client.get(f"/api/goals/{g['id']}").json()["status"] == "blocked")
+    assert {m["path"] for m in client.get("/api/projects/missing").json()["missing"]} >= {stale}
+    assert client.post("/api/projects/relocate", json={"old": stale, "new": str(tmp_path / "nope")}).status_code == 400
+    out = client.post("/api/projects/relocate", json={"old": stale, "new": str(new)}).json()
+    assert str(new) in out["projects"] and stale not in out["projects"]
+    assert stale not in {m["path"] for m in client.get("/api/projects/missing").json()["missing"]}
+    assert client.get(f"/api/tasks/{t['id']}").json()["cwd"] == ""  # it ran in scratch; nothing to move
+    moved = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["workspace"] == str(new) and x)
+    assert moved["status"] != "blocked"  # the goal that asked where the folder went carries on

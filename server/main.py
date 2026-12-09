@@ -911,6 +911,42 @@ async def add_project(body: ProjectIn) -> dict:
     return _set_projects(have if raw in have else [*have, raw])
 
 
+class RelocateIn(BaseModel):
+    old: str
+    new: str
+
+
+@app.get("/api/projects/missing")
+async def missing_projects() -> dict:
+    """Projects whose folder isn't on this machine, with same-named folders that might be it."""
+    out = []
+    for p in settings_store.get().get("projects", []):
+        if not Path(p).expanduser().is_dir():
+            _, cands = await asyncio.to_thread(spaces.resolve_folder, p)
+            out.append({"path": p, "candidates": cands[:6]})
+    return {"missing": out}
+
+
+@app.post("/api/projects/relocate")
+async def relocate_project(body: RelocateIn) -> dict:
+    """Point a project at its real folder; its chats, goals and schedules follow."""
+    new = Path(body.new.strip()).expanduser()
+    if not new.is_dir():
+        raise HTTPException(400, f"{new} does not exist")
+    have = settings_store.get().get("projects", [])
+    if body.old not in have:
+        raise HTTPException(404, "no such project")
+    old_full = str(Path(body.old).expanduser())
+    await db.move_folder(old_full, str(new))
+    if body.old != old_full:
+        await db.move_folder(body.old, str(new))
+    out = _set_projects(list(dict.fromkeys(str(new) if p == body.old else p for p in have)))
+    for g in await db.list_goals():  # goals that stopped to ask where this folder went carry on
+        if g["status"] == "blocked" and "workspace_candidates" in (g["meta"] or {}) and g["workspace"] == str(new):
+            await director.answer(g["id"], str(new))
+    return out
+
+
 @app.delete("/api/projects")
 async def remove_project(path: str) -> dict:
     return _set_projects([p for p in settings_store.get().get("projects", []) if p != path])
