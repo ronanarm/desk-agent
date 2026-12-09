@@ -658,6 +658,10 @@ def test_task_file_endpoint_and_projects(client, tmp_path):
     p = str(tmp_path / "made")
     assert str(p) in client.post("/api/projects", json={"path": p, "create": True}).json()["projects"]
     assert p not in client.delete("/api/projects", params={"path": p}).json()["projects"]
+    # folder suggestions for the New project dialog (once crashed: a route shadowed the claude_sessions module)
+    r = client.get("/api/projects/suggest")
+    assert r.status_code == 200 and isinstance(r.json()["folders"], list)
+    assert client.get("/api/claude-sessions").status_code == 200
 
 
 def test_route_to_project_or_personal(client, tmp_path):

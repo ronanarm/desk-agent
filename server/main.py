@@ -626,7 +626,7 @@ async def message_agent(source: str, agent_id: str, body: TextIn) -> dict:
 
 
 @app.get("/api/claude-sessions")
-async def claude_sessions(days: float = 7, limit: int = 20) -> dict:
+async def claude_sessions_digest(days: float = 7, limit: int = 20) -> dict:
     return {"days": days, "digest": await asyncio.to_thread(claude_digest, days, limit, 4000)}
 
 
