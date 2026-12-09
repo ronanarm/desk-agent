@@ -1216,3 +1216,24 @@ def test_plan_usage_from_unified_windows_and_usage_text():
     assert [e["rate_limit_info"]["rateLimitType"] for e in ev] == ["five_hour", "seven_day"]
     assert ev[0]["rate_limit_info"]["utilization"] == 0.45 and ev[1]["rate_limit_info"]["resetsAt"] == 1797256800
     plan_usage.reset_for_tests()
+
+
+def test_claude_uses_real_plan_percent_not_dollar_cap(monkeypatch):
+    from server import plan_usage, providers, settings_store
+
+    plan_usage.reset_for_tests()
+    monkeypatch.setitem(settings_store.get(), "budget", {**settings_store.get()["budget"], "weekly_day_pct": 0, "weekly_stop_pct": 90})
+    only = {k: v for k, v in providers.registry().items() if k == "claude"}
+    monkeypatch.setattr(providers, "registry", lambda: only)
+    monkeypatch.setattr(providers, "available", lambda p: (True, ""))
+    monkeypatch.setattr(providers, "_capped", frozenset({"subscription"}))
+    now = time.time()
+    rec = lambda u: plan_usage.record({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "rate_limit_type": "seven_day", "utilization": u, "resets_at": now + 86400}}, now=now)
+    assert not providers.plan_known()
+    with pytest.raises(providers.NoProvider):
+        providers.route("code", "standard", "claude")  # no reading yet: the $ cap still applies
+    rec(0.40)
+    assert providers.route("code", "standard", "claude")[0].name == "claude" and not plan_usage.blocked(now)[0]
+    rec(0.93)
+    assert plan_usage.blocked(now)[0] and "93%" in plan_usage.blocked(now)[1]
+    plan_usage.reset_for_tests()

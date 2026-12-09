@@ -110,12 +110,20 @@ def day_share_limit() -> float:
     return max(0.0, min(100.0, pct)) / 100.0
 
 
+def known() -> bool:
+    return any(w.get("utilization") is not None for w in _load()["windows"].values())
+
+
 def blocked(now: Optional[float] = None) -> tuple[bool, str, float]:
     """(hold Claude back?, why, until when)."""
     now = now or time.time()
     for kind, w in _load()["windows"].items():
         if w.get("status") == "rejected" and (w.get("resets_at") or 0) > now:
             return True, f"Claude's {label(kind)} limit is used up", w["resets_at"]
+    stop = _num((settings_store.get().get("budget") or {}).get("weekly_stop_pct")) or 0.0
+    wk = _load()["windows"].get("seven_day") or {}
+    if stop and (wk.get("utilization") or 0) * 100 >= stop and (wk.get("resets_at") or 0) > now:
+        return True, f"the weekly limit is {wk['utilization'] * 100:.0f}% used (you stop Claude at {stop:.0f}%)", wk["resets_at"]
     limit, used = day_share_limit(), used_last_day(now)
     if limit and used is not None and used >= limit:
         hist = _load()["history"]
@@ -141,7 +149,7 @@ def summary(now: Optional[float] = None) -> dict:
     hold, why, until = blocked(now)
     return {"windows": {k: {**w, "label": label(k)} for k, w in st["windows"].items()},
             "used_last_day": used_last_day(now), "day_limit": day_share_limit(),
-            "blocked": hold, "why": why, "until": until, "known": any(w.get("utilization") is not None for w in st["windows"].values())}
+            "blocked": hold, "why": why, "until": until, "known": known()}
 
 
 def reset_for_tests() -> None:

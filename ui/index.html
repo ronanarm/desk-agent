@@ -1126,12 +1126,13 @@ async function settingsView(page){
     <p class="hint">Auto uses SearXNG if a URL is set, then a Brave key, else DuckDuckGo (no key). Claude and Codex research tasks also use their own built-in web search.</p></div>
   <h2>Budget</h2><div class="set"><div class="row">
     <label class="hint">Daily API cap $ <input class="f" id="bDay" type="number" step="1" min="0" value="${b.daily_usd??25}" style="width:90px"></label>
-    <label class="hint">Daily plan cap $ (list price, 0 = off) <input class="f" id="bSub" type="number" step="5" min="0" value="${b.sub_daily_usd??0}" style="width:90px"></label>
+    <label class="hint">Daily plan cap $ (list price, 0 = off; ignored for Claude, which uses its real %) <input class="f" id="bSub" type="number" step="5" min="0" value="${b.sub_daily_usd??0}" style="width:90px"></label>
     <label class="hint">Weekly API cap $ (0 = off) <input class="f" id="bDayW" type="number" step="5" min="0" value="${b.weekly_usd??0}" style="width:90px"></label>
-    <label class="hint">Weekly plan cap $ (list price, 0 = off) <input class="f" id="bSubW" type="number" step="5" min="0" value="${b.sub_weekly_usd??0}" style="width:90px"></label>
+    <label class="hint">Weekly plan cap $ (list price, 0 = off; ignored for Claude) <input class="f" id="bSubW" type="number" step="5" min="0" value="${b.sub_weekly_usd??0}" style="width:90px"></label>
     <label class="hint">Default per-goal $ <input class="f" id="bGoal" type="number" step="0.5" min="0" value="${b.goal_usd??5}" style="width:90px"></label>
     <label class="hint">Default max tasks per goal <input class="f" id="bTasks" type="number" min="1" value="${b.goal_max_tasks??40}" style="width:90px"></label>
-    <label class="hint">Most of Claude's weekly limit in one day % (0 = off) <input class="f" id="bWeek" type="number" step="5" min="0" max="100" value="${b.weekly_day_pct??20}" style="width:90px"></label></div>
+    <label class="hint">Most of Claude's weekly limit in one day % (0 = off) <input class="f" id="bWeek" type="number" step="5" min="0" max="100" value="${b.weekly_day_pct??20}" style="width:90px"></label>
+    <label class="hint">Stop Claude at weekly % used (0 = off) <input class="f" id="bStop" type="number" step="5" min="0" max="100" value="${b.weekly_stop_pct??90}" style="width:90px"></label></div>
     <div id="planBox" class="planbox"></div>
     <p class="hint">The API cap counts real metered spend (API keys, OpenAI-compatible endpoints) and also bounds each goal's budget. Subscription executors (Claude plan, Codex, Gemini) cost nothing extra, so the plan cap is optional: it measures their list-price value to keep overnight goals from burning through your plan's limits. At a cap, work moves to the other class; if nothing is left it pauses and you get a notification. An executor that hits a plan rate limit is skipped for ~30 min automatically.</p>
     <p class="hint" id="bLive"></p></div>
@@ -1239,7 +1240,7 @@ async function settingsView(page){
     const kinds={};$$("[data-kind]").forEach(s=>kinds[s.dataset.kind]=s.value);
     const disabled=$$("[data-en]").filter(c=>!c.checked).map(c=>c.dataset.en);
     S.settings=await api("/api/settings",{method:"PUT",body:{routing:{preference:pref,disabled,kinds,models},
-      budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,weekly_usd:+$("#bDayW").value,sub_weekly_usd:+$("#bSubW").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value,weekly_day_pct:+$("#bWeek").value},
+      budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,weekly_usd:+$("#bDayW").value,sub_weekly_usd:+$("#bSubW").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value,weekly_day_pct:+$("#bWeek").value,weekly_stop_pct:+$("#bStop").value},
       update:{mode:$("#updMode").value},approvals:{mode:$("#apMode").value},...($("#clAccess")?{claude:{access:$("#clAccess").value}}:{}),
       briefing:{enabled:$("#brOn").checked,time:$("#brTime").value||"07:30",push:$("#brPush").checked,speak:$("#brSpeak").checked},
       operator:{name:$("#oName").value.trim(),about:$("#oAbout").value.trim()},

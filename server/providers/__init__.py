@@ -102,6 +102,13 @@ def set_capped(classes: frozenset) -> None:
     _capped = classes
 
 
+def plan_known() -> bool:
+    """Claude reports its real plan usage, so that, not a list-price guess, decides whether it may run."""
+    from server import plan_usage
+
+    return plan_usage.known()
+
+
 def plan_held() -> bool:
     from server import plan_usage
 
@@ -144,7 +151,7 @@ def route(kind: str, tier: str = "standard", prefer: str = "") -> tuple[Provider
         p = reg.get(name)
         if not p or name in disabled and name != prefer or mode not in p.modes:
             continue
-        if not available(p)[0] or name in cooling() or billing(name) in capped:
+        if not available(p)[0] or name in cooling() or billing(name) in capped and not (name == "claude" and plan_known()):
             continue
         if name == "claude" and billing(name) == "subscription" and plan_held():
             continue
