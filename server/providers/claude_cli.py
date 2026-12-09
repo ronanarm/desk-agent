@@ -9,11 +9,14 @@ token-saving modes for tasks too.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import re
+from pathlib import Path
 from typing import Optional
 
-from server import config, plan_usage, settings_store
+from server import config, mcp_oauth, plan_usage, settings_store
 
 from .base import Provider, ProgressCb, RunResult, RunSpec, find_binary, parse_json_line, short_tool, stream_lines
 
@@ -26,6 +29,31 @@ RESEARCH_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
 AGENT_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "TodoWrite", "WebSearch", "WebFetch", "Task"]
 # Headless: desk asks the operator itself (the QUESTION: contract), so the interactive question tool stays off.
 HEADLESS_DENY = ["AskUserQuestion"]
+LIST_RE = re.compile(r"^(.+?): (.+) - (\S)\s+(.+)$")
+
+
+def mcp_rules() -> list[str]:
+    """Permission rules for the MCP servers the operator enabled (lean mode). Everything else stays off:
+    headless runs can't prompt, so an allowed server's tools run without asking."""
+    allow = (settings_store.get().get("mcp") or {}).get("allow") or []
+    return ["mcp__" + mcp_oauth.tool_name(n) for n in [*allow, *(s["id"] for s in mcp_oauth.enabled())]]
+
+
+async def list_servers(binary: str) -> list[dict]:
+    """`claude mcp list`: every server Claude Code knows (user, project and claude.ai connectors)."""
+    proc = await asyncio.create_subprocess_exec(binary, "mcp", "list", cwd=str(Path.home()),
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 60)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise
+    servers = []
+    for line in out.decode(errors="replace").splitlines():
+        m = LIST_RE.match(line.strip())
+        if m:
+            servers.append({"name": m[1], "target": m[2], "ok": m[3] == "✔", "status": m[4]})
+    return servers
 
 
 def access() -> str:
@@ -56,13 +84,18 @@ class ClaudeCLI(Provider):
             return True, f"{b} · full access, but running as root: tools outside the core set need a normal user"
         return True, f"{b} · full Claude Code access"
 
-    def command(self, spec: RunSpec) -> list[str]:
+    def command(self, spec: RunSpec, mcp_config: str = "") -> list[str]:
         if spec.cloud:
             return [self.binary(), "-p", "--output-format", "stream-json", "--verbose", "--cloud", spec.cloud, "--", spec.prompt]
         if spec.task and access() == "full":
-            return self._full(spec)
-        cmd = [self.binary(), "-p", "--output-format", "stream-json", "--verbose",
-               "--max-turns", str(spec.max_turns or 200), "--strict-mcp-config"]
+            return self._full(spec, mcp_config)
+        cmd = [self.binary(), "-p", "--output-format", "stream-json", "--verbose", "--max-turns", str(spec.max_turns or 200)]
+        mcp = mcp_rules() if spec.tools != "none" else []
+        own = bool((settings_store.get().get("mcp") or {}).get("allow")) and spec.tools != "none"  # claude's own servers opted in
+        if not own:
+            cmd.append("--strict-mcp-config")  # only desk-managed servers (via --mcp-config) unless claude's own are opted in
+        if mcp_config and spec.tools != "none":
+            cmd += ["--mcp-config", mcp_config]
         if spec.model:
             cmd += ["--model", spec.model]
         if spec.tools == "none":
@@ -72,12 +105,12 @@ class ClaudeCLI(Provider):
             if spec.system:
                 cmd += ["--system-prompt", spec.system]
         elif spec.tools == "research":
-            cmd += ["--tools", ",".join(RESEARCH_TOOLS), "--allowedTools", *RESEARCH_TOOLS,
-                    "--setting-sources", "", "--permission-mode", "default"]
+            cmd += ["--tools", ",".join(RESEARCH_TOOLS), "--allowedTools", *RESEARCH_TOOLS, *mcp,
+                    "--setting-sources", "user" if own else "", "--permission-mode", "default"]
             if spec.system:
                 cmd += ["--system-prompt", spec.system]
         else:
-            cmd += ["--allowedTools", *AGENT_TOOLS, "--disallowedTools", *DENY,
+            cmd += ["--allowedTools", *AGENT_TOOLS, *mcp, "--disallowedTools", *DENY,
                     "--permission-mode", "acceptEdits", "--setting-sources", "project,local"]
             for d in spec.dirs:
                 cmd += ["--add-dir", d]
@@ -88,7 +121,7 @@ class ClaudeCLI(Provider):
         # "--" so a prompt starting with "-" is never parsed as a flag.
         return cmd + ["--", spec.prompt]
 
-    def _full(self, spec: RunSpec) -> list[str]:
+    def _full(self, spec: RunSpec, mcp_config: str = "") -> list[str]:
         """Everything `claude` has in a terminal: default system prompt, all setting sources (user
         settings, CLAUDE.md, skills, plugins, hooks), your MCP servers and every tool, unattended."""
         cmd = [self.binary(), "-p", "--output-format", "stream-json", "--verbose"]
@@ -108,8 +141,8 @@ class ClaudeCLI(Provider):
             cmd += ["--add-dir", d]
         if os.name == "posix":
             cmd += ["--settings", json.dumps({"sandbox": {"filesystem": {"allowWrite": ["/tmp"]}}})]
-        if spec.mcp_config:
-            cmd += ["--mcp-config", spec.mcp_config]
+        if spec.mcp_config or mcp_config:
+            cmd += ["--mcp-config", *filter(None, [spec.mcp_config, mcp_config])]
         if spec.system:
             cmd += ["--append-system-prompt", spec.system]
         if spec.resume:
@@ -123,39 +156,44 @@ class ClaudeCLI(Provider):
         env = {"ANTHROPIC_API_KEY": key} if key else {}
         res = RunResult(model=spec.model)
         texts: list[str] = []
-        async for line in stream_lines(self.command(spec), spec.cwd, spec.timeout, env):
-            ev = parse_json_line(line)
-            if not ev:
-                if line.strip():
-                    texts.append(line)
-                continue
-            t = ev.get("type")
-            if t == "rate_limit_event":
-                plan_usage.record(ev)
-                continue
-            if t == "system" and ev.get("session_id"):
-                res.session_id = ev["session_id"]
-                res.model = ev.get("model") or res.model
-            elif t == "assistant":
-                for block in (ev.get("message") or {}).get("content") or []:
-                    if block.get("type") == "text" and block.get("text"):
-                        texts.append(block["text"])
-                    elif block.get("type") == "tool_use" and progress:
-                        await progress(short_tool(block.get("name", "tool"), block.get("input")))
-            elif t == "result":
-                res.session_id = ev.get("session_id") or res.session_id
-                res.cost_usd = float(ev.get("total_cost_usd") or 0)
-                u = ev.get("usage") or {}
-                res.tokens_in = int(u.get("input_tokens", 0)) + int(u.get("cache_creation_input_tokens", 0)) + int(u.get("cache_read_input_tokens", 0))
-                res.tokens_out = int(u.get("output_tokens", 0))
-                res.meta["turns"] = ev.get("num_turns")
-                usage = ev.get("modelUsage") or {}
-                if usage:  # Claude Code also uses a small model internally (web fetch); report the main one
-                    named = [m for m in usage if spec.model and spec.model.lower() in m.lower()]
-                    res.model = named[0] if named else max(usage, key=lambda m: usage[m].get("costUSD", 0))
-                if ev.get("is_error") or ev.get("subtype", "success") != "success":
-                    res.error = str(ev.get("result") or ev.get("subtype") or "error")[:400]
-                res.text = ev.get("result") or ""
+        cfg = await mcp_oauth.config_file() if spec.tools != "none" and not spec.cloud else None
+        try:
+            async for line in stream_lines(self.command(spec, cfg or ""), spec.cwd, spec.timeout, env):
+                ev = parse_json_line(line)
+                if not ev:
+                    if line.strip():
+                        texts.append(line)
+                    continue
+                t = ev.get("type")
+                if t == "rate_limit_event":
+                    plan_usage.record(ev)
+                    continue
+                if t == "system" and ev.get("session_id"):
+                    res.session_id = ev["session_id"]
+                    res.model = ev.get("model") or res.model
+                elif t == "assistant":
+                    for block in (ev.get("message") or {}).get("content") or []:
+                        if block.get("type") == "text" and block.get("text"):
+                            texts.append(block["text"])
+                        elif block.get("type") == "tool_use" and progress:
+                            await progress(short_tool(block.get("name", "tool"), block.get("input")))
+                elif t == "result":
+                    res.session_id = ev.get("session_id") or res.session_id
+                    res.cost_usd = float(ev.get("total_cost_usd") or 0)
+                    u = ev.get("usage") or {}
+                    res.tokens_in = int(u.get("input_tokens", 0)) + int(u.get("cache_creation_input_tokens", 0)) + int(u.get("cache_read_input_tokens", 0))
+                    res.tokens_out = int(u.get("output_tokens", 0))
+                    res.meta["turns"] = ev.get("num_turns")
+                    usage = ev.get("modelUsage") or {}
+                    if usage:  # Claude Code also uses a small model internally (web fetch); report the main one
+                        named = [m for m in usage if spec.model and spec.model.lower() in m.lower()]
+                        res.model = named[0] if named else max(usage, key=lambda m: usage[m].get("costUSD", 0))
+                    if ev.get("is_error") or ev.get("subtype", "success") != "success":
+                        res.error = str(ev.get("result") or ev.get("subtype") or "error")[:400]
+                    res.text = ev.get("result") or ""
+        finally:
+            if cfg:
+                os.unlink(cfg)
         if not res.text:
             res.text = texts[-1] if texts else ""
         return res

@@ -58,6 +58,7 @@ DEFAULTS: dict[str, Any] = {
     # Autonomous tasks (goal steps, schedules): off | risky (send/deploy/delete/pay...) | all. Off by default:
     # a goal is the operator's authorization for its steps, and the director answers its tasks' questions.
     "approvals": {"mode": "off", "v": 2},
+    "mcp": {"allow": [], "servers": []},  # allow: Claude Code's own MCP servers (by `claude mcp list` name, lean mode); servers: desk-managed remote ones
     "notify": {"browser": True, "ntfy_url": "", "ntfy_topic": ""},
     # Hands-free loop: "hey jarvis" wakes it; after a reply it listens briefly without the wake word.
     "voice": {"voice": "bm_george", "speed": 1.0, "address": "sir", "wake": True, "threshold": 0.5,

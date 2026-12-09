@@ -357,6 +357,7 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
   .vcap{width:min(260px,62vw)}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.mrow{padding:9px 0;border-bottom:1px solid var(--line);align-items:center;gap:10px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -1092,6 +1093,7 @@ async function settingsView(page){
   <h2>Approvals</h2><div class="set"><div class="row"><select class="f" id="apMode">${[["off","Never ask: goals and schedules act on their own (recommended)"],["risky","Ask before risky steps (send, publish, deploy, delete, pay)"],["all","Ask before every autonomous step"]].map(([k,l])=>`<option value="${k}" ${(st.approvals?.mode||"off")===k?"selected":""}>${l}</option>`).join("")}</select></div>
     <p class="hint">A goal is your go-ahead for every step it needs. When one of its tasks asks something, the director answers for you from the goal, and only input it can't supply (a login, a 2FA code, a fact only you know) reaches you. Turn approvals on here to review risky steps of goals and scheduled tasks yourself; Approve / Reject buttons then come with the ntfy notification once desk has a public URL.</p></div>
   <h2>Connect your tools (MCP)</h2><div class="set" id="mcpBox"><div class="empty">Loading…</div></div>
+  <h2>MCP servers for desk's tasks</h2><div class="set" id="mcpSrv"><div class="empty">Loading…</div></div>
   <h2>Connectors</h2><div class="set"><p class="hint" style="margin-top:0">Mail (IMAP/SMTP), calendars (ICS) and SSH targets live in the connector wizard.</p><a class="btn" href="/setup">Open connectors →</a></div>
 `;
   setDock(`<div class="row savebar"><span class="hint">Changes apply when you save.</span><span class="spacer"></span><button class="btn primary" id="saveAll">Save settings</button></div>`);
@@ -1118,6 +1120,31 @@ async function settingsView(page){
     if($("#mcpReveal"))$("#mcpReveal").onclick=()=>drawMcp(true);
     $("#mcpTest").onclick=async()=>{try{const r=await post("/mcp",{jsonrpc:"2.0",id:1,method:"tools/list"});$("#mcpMsg").textContent=`✓ MCP answering, ${r.result.tools.length} tools`}catch(e){$("#mcpMsg").textContent="✗ "+e.message}}};
   drawMcp().catch(()=>{});
+  const drawOwn=r=>{const o=$("#mcpOwn");if(!o)return;
+    o.innerHTML=`${r.error?`<div class="merr">${esc(r.error)}</div>`:""}
+      ${r.servers.map(s=>`<label class="row mrow"><input type="checkbox" data-mcp="${esc(s.name)}" ${s.enabled?"checked":""}><span style="flex:1;min-width:0"><b>${esc(s.name)}</b><br><span class="hint mono">${esc(s.target)}</span></span><span class="pill ${s.ok?"completed":"blocked"}">${esc(s.status)}</span></label>`).join("")||(r.error?"":`<div class="empty">None.</div>`)}`;
+    $$("[data-mcp]").forEach(c=>c.onchange=async()=>{const allow=$$("[data-mcp]").filter(x=>x.checked).map(x=>x.dataset.mcp);
+      try{S.settings=await api("/api/settings",{method:"PUT",body:{mcp:{allow}}});toast(c.checked?`${c.dataset.mcp} on`:`${c.dataset.mcp} off`)}catch(e){toast(e.message)}})};
+  const drawMcpSrv=async()=>{const r=await api("/api/mcp/servers"),box=$("#mcpSrv");if(!box)return;
+    const mg=r.managed||[];
+    api("/api/mcp-servers").then(drawOwn).catch(e=>drawOwn({servers:[],error:e.message}));  // claude's own list health-checks every server, so it fills in later
+    box.innerHTML=`<p class="hint" style="margin-top:0">Connect a remote MCP server for desk's Claude tasks. Its tools run without asking, so only add servers you trust.</p>
+      ${mg.map(s=>`<div class="row mrow" style="cursor:default"><input type="checkbox" data-mg="${esc(s.id)}" ${s.enabled?"checked":""}><span style="flex:1;min-width:0"><b>${esc(s.name)}</b><br><span class="hint mono">${esc(s.url)}</span></span><span class="pill ${s.connected?"completed":"blocked"}">${s.connected?"Connected":"Not connected"}</span>${s.auth==="oauth"?`<button class="btn sm" data-conn="${esc(s.id)}">${s.connected?"Reconnect":"Sign in"}</button>`:""}<button class="btn sm danger" data-del="${esc(s.id)}">Delete</button></div>`).join("")}
+      <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><input class="f" id="mgUrl" placeholder="https://example.com/mcp" style="flex:2;min-width:220px"><input class="f" id="mgName" placeholder="name (optional)" style="flex:1;min-width:120px">
+        <select class="f" id="mgAuth"><option value="oauth">Sign in (OAuth)</option><option value="header">API key / header</option><option value="none">No auth</option></select>
+        <span id="mgHdr" hidden style="display:flex;gap:8px;flex:1 1 100%"><input class="f" id="mgHn" value="Authorization" style="width:160px"><input class="f" id="mgHv" type="password" placeholder="Bearer sk-…" style="flex:1"></span>
+        <button class="btn primary" id="mgAdd">Add</button></div>
+      <p class="hint">OAuth sign-in opens the provider's login, then returns here. Open desk at its public https address first, or the provider can't redirect back.</p>
+      <details style="margin-top:12px"><summary class="hint" style="cursor:pointer">Claude Code's own servers and claude.ai connectors</summary>
+<div id="mcpOwn"><div class="empty">Checking…</div></div></details>`;
+    const conn=async id=>{try{const {url}=await post(`/api/mcp/servers/${encodeURIComponent(id)}/connect`);location.href=url}catch(e){toast(e.message);drawMcpSrv()}};
+    $("#mgAuth").onchange=e=>{$("#mgHdr").hidden=e.target.value!=="header"};
+    $("#mgAdd").onclick=async()=>{try{const s=await post("/api/mcp/servers",{url:$("#mgUrl").value.trim(),name:$("#mgName").value.trim(),auth:$("#mgAuth").value,header_name:$("#mgHn").value.trim(),header_value:$("#mgHv").value});
+      if(s.auth==="oauth")return conn(s.id);toast("Added");drawMcpSrv()}catch(e){toast(e.message)}};
+    $$("[data-conn]").forEach(b=>b.onclick=()=>conn(b.dataset.conn));
+    $$("[data-del]").forEach(b=>b.onclick=async()=>{if(!confirm(`Delete ${b.dataset.del} and its saved login?`))return;try{await api(`/api/mcp/servers/${encodeURIComponent(b.dataset.del)}`,{method:"DELETE"});drawMcpSrv()}catch(e){toast(e.message)}});
+    $$("[data-mg]").forEach(c=>c.onchange=async()=>{try{await api(`/api/mcp/servers/${encodeURIComponent(c.dataset.mg)}`,{method:"PUT",body:{enabled:c.checked}});toast(c.checked?"On":"Off")}catch(e){toast(e.message)}});};
+  drawMcpSrv().catch(e=>{const b=$("#mcpSrv");if(b)b.innerHTML=`<div class="merr">${esc(e.message)}</div>`});
   const drawPref=()=>{$("#prefList").innerHTML=pref.map((p,i)=>`<div class="row" style="padding:4px 0"><span class="mono" style="width:24px;color:var(--faint)">${i+1}</span><span style="flex:1">${esc(p)}</span>
     <button class="btn sm ghost" data-up="${i}" ${i?"":"disabled"}>↑</button><button class="btn sm ghost" data-dn="${i}" ${i<pref.length-1?"":"disabled"}>↓</button></div>`).join("");
     $$("[data-up]").forEach(b=>b.onclick=()=>{const i=+b.dataset.up;[pref[i-1],pref[i]]=[pref[i],pref[i-1]];drawPref()});

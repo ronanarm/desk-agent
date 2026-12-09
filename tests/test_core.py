@@ -1057,3 +1057,110 @@ def test_goals_run_without_asking(client, tmp_path, monkeypatch):
     done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] in ("done", "blocked") and x, timeout=15)
     assert done["status"] == "done"
     assert any("Didn't ask you" in (e["payload"].get("thought") or "") for e in done["events"])
+
+
+def test_claude_mcp_opt_in(client):
+    from server import settings_store
+    from server.providers import claude_cli
+    from server.providers.base import RunSpec
+
+    p = claude_cli.ClaudeCLI()
+    spec = lambda tools: RunSpec(prompt="hi", tools=tools, cwd="/tmp")  # noqa: E731
+    assert "--strict-mcp-config" in p.command(spec("agent"))
+    settings_store.update({"mcp": {"allow": ["claude.ai Scrols"]}})
+    try:
+        agent, ask = p.command(spec("agent")), p.command(spec("none"))
+        assert "--strict-mcp-config" not in agent and "mcp__claude_ai_Scrols" in agent
+        assert "--strict-mcp-config" in ask and not any(a.startswith("mcp__") for a in ask)
+    finally:
+        settings_store.update({"mcp": {"allow": []}})
+    m = claude_cli.LIST_RE.match("claude.ai Scrols: https://app.scrols.com/api/mcp - ✔ Connected")
+    assert m[1] == "claude.ai Scrols" and m[3] == "✔"
+
+
+def test_mcp_oauth_flow(client, monkeypatch):
+    import asyncio
+    import json as _json
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+
+    from server import mcp_oauth, settings_store
+    from server.providers import claude_cli
+    from server.providers.base import RunSpec
+
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = req.url
+        if u.path.startswith("/.well-known/oauth-protected-resource"):
+            return httpx.Response(200, json={"resource": "https://mcp.test/api/mcp", "authorization_servers": ["https://mcp.test"], "scopes_supported": ["a:read"]})
+        if u.path == "/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json={"authorization_endpoint": "https://mcp.test/authorize", "token_endpoint": "https://mcp.test/token",
+                                             "registration_endpoint": "https://mcp.test/register"})
+        if u.path == "/register":
+            seen["reg"] = _json.loads(req.content)
+            return httpx.Response(201, json={"client_id": "cid"})
+        if u.path == "/token":
+            form = parse_qs(req.content.decode())
+            seen.setdefault("grants", []).append(form["grant_type"][0])
+            return httpx.Response(200, json={"access_token": f"tok{len(seen['grants'])}", "refresh_token": "ref", "expires_in": 3600})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(mcp_oauth, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    settings_store.update({"mcp": {"servers": []}})
+    entry = mcp_oauth.add("", "https://mcp.test/api/mcp", "oauth")
+    sid = entry["id"]
+    try:
+        assert sid == "mcp-test" and not mcp_oauth.view(entry)["connected"]
+        url = asyncio.run(mcp_oauth.start(sid, "http://desk.local"))
+        q = parse_qs(urlparse(url).query)
+        assert q["code_challenge_method"] == ["S256"] and q["client_id"] == ["cid"] and q["scope"] == ["a:read"]
+        assert seen["reg"]["redirect_uris"] == ["http://desk.local/api/mcp/oauth/callback"]
+        # the provider redirects the browser here without a session, authorised only by `state`
+        r = client.get("/api/mcp/oauth/callback", params={"state": "bogus", "code": "c"})
+        assert r.status_code == 400 and "expired" in r.text
+        r = client.get("/api/mcp/oauth/callback", params={"state": q["state"][0], "code": "c"})
+        assert r.status_code == 200 and "Connected" in r.text
+        assert mcp_oauth.view(mcp_oauth.get(sid))["connected"]
+        assert client.get("/api/mcp-servers").json()["managed"][0]["connected"]
+
+        path = asyncio.run(mcp_oauth.config_file())
+        cfg = _json.loads(open(path).read())["mcpServers"][sid]
+        assert cfg["headers"]["Authorization"] == "Bearer tok1" and oct(__import__("os").stat(path).st_mode & 0o777) == "0o600"
+        __import__("os").unlink(path)
+
+        tok = _json.loads(settings_store.get_secret("mcp", sid, "tokens"))
+        settings_store.put_secret("mcp", sid, "tokens", _json.dumps({**tok, "expires_at": 0}))  # expired -> refreshed
+        path = asyncio.run(mcp_oauth.config_file())
+        assert _json.loads(open(path).read())["mcpServers"][sid]["headers"]["Authorization"] == "Bearer tok2" and seen["grants"][-1] == "refresh_token"
+        __import__("os").unlink(path)
+
+        cmd = claude_cli.ClaudeCLI().command(RunSpec(prompt="hi", tools="agent", cwd="/tmp"), "/x/cfg.json")
+        assert cmd[cmd.index("--mcp-config") + 1] == "/x/cfg.json" and "--strict-mcp-config" in cmd and "mcp__mcp-test" in cmd
+        assert "--mcp-config" not in claude_cli.ClaudeCLI().command(RunSpec(prompt="hi", tools="none", cwd="/tmp"), "/x/cfg.json")
+
+        assert client.put(f"/api/mcp/servers/{sid}", json={"enabled": False}).status_code == 200
+        assert asyncio.run(mcp_oauth.config_file()) is None
+    finally:
+        assert client.delete(f"/api/mcp/servers/{sid}").status_code == 200
+    assert settings_store.get_secret("mcp", sid, "tokens") is None
+
+
+def test_mcp_header_server_and_validation(client):
+    import asyncio
+    import json as _json
+    import os
+
+    from server import mcp_oauth
+
+    assert client.post("/api/mcp/servers", json={"url": "nope"}).status_code == 400
+    assert client.post("/api/mcp/servers", json={"url": "https://x.test/mcp", "auth": "header"}).status_code == 400
+    s = client.post("/api/mcp/servers", json={"url": "https://x.test/mcp", "name": "My Key", "auth": "header", "header_name": "X-Api-Key", "header_value": "k"}).json()
+    try:
+        assert s["id"] == "my-key" and s["connected"]
+        path = asyncio.run(mcp_oauth.config_file())
+        assert _json.loads(open(path).read())["mcpServers"]["my-key"]["headers"] == {"X-Api-Key": "k"}
+        os.unlink(path)
+    finally:
+        client.delete("/api/mcp/servers/my-key")
