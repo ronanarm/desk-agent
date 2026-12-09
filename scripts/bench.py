@@ -2,11 +2,12 @@
 """Benchmark the same prompts through desk and through plain `claude -p`, side by side.
 
   .venv/bin/python scripts/bench.py -n 3 --repo ~/Projects/foo --check "npm test" "fix the failing test" "add a --json flag"
-  .venv/bin/python scripts/bench.py --file prompts.txt --arms desk,claude --out bench.json
+  .venv/bin/python scripts/bench.py --file prompts.txt --arms desk,goal,claude --model claude-opus-5-5 --out bench.json
 
 Each run gets its own fresh copy of --repo (or an empty folder), so arms never see each other's edits.
 Arm `claude` is the default Claude Code harness with the same permission mode desk uses; arm `desk` submits a
-task to the running desk (its router, memory, context and full harness). Compared per prompt: wall time,
+task to the running desk (its router, memory, context and full harness); arm `goal` sends it to desk's goal endpoint
+(the director plans and runs several tasks; `turns` is then the number of tasks). Compared per prompt: wall time,
 cost (list-price value on a subscription), turns, tokens, and whether --check passed. Needs desk running for `desk`.
 """
 from __future__ import annotations
@@ -64,7 +65,23 @@ def run_desk(prompt: str, cwd: str, model: str, timeout: int) -> dict:
     return {"wall": time.time() - t0, "error": "timeout"}
 
 
-ARMS = {"claude": run_claude, "desk": run_desk}
+def run_goal(prompt: str, cwd: str, model: str, timeout: int) -> dict:
+    """Desk's goal endpoint: the director plans and runs tasks until done, blocked (it needs you) or out of budget."""
+    t0 = time.time()
+    with httpx.Client(base_url=cli._url(""), headers=cli._headers(), timeout=30) as c:
+        g = c.post("/api/goals", json={"objective": prompt, "workspace": cwd}).raise_for_status().json()
+        while time.time() - t0 < timeout:
+            time.sleep(5)
+            g = c.get(f"/api/goals/{g['id']}").raise_for_status().json()
+            if g["status"] in ("done", "blocked", "paused", "cancelled"):
+                tasks = g.get("tasks") or []
+                return {"wall": time.time() - t0, "cost": g.get("spent_usd") or 0.0, "turns": len(tasks),
+                        "tokens": sum((t.get("tokens_in") or 0) + (t.get("tokens_out") or 0) for t in tasks),
+                        "error": "" if g["status"] == "done" else f"goal {g['status']}: {(g.get('question') or '')[:120]}"}
+    return {"wall": time.time() - t0, "error": "timeout"}
+
+
+ARMS = {"claude": run_claude, "desk": run_desk, "goal": run_goal}
 
 
 def main() -> None:
@@ -75,7 +92,7 @@ def main() -> None:
     ap.add_argument("--arms", default="desk,claude")
     ap.add_argument("--repo", default="", help="folder copied fresh for every run")
     ap.add_argument("--check", default="", help="shell command run in the folder afterwards; exit 0 = pass")
-    ap.add_argument("--model", default="", help="pin the model for the claude arm (desk routes by itself)")
+    ap.add_argument("--model", default="", help="pin the model for the claude arm, e.g. claude-opus-5-5 (desk routes by itself)")
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--out", default="", help="write raw runs as JSON")
     a = ap.parse_args()
