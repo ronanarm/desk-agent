@@ -22,7 +22,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, providers, schedules, settings_store, spaces, update
-from . import claude_sessions, desk_context, projects_home
+from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
 from .db import Database
 from .director import Director
@@ -743,7 +743,14 @@ async def health() -> dict:
         "voice": {"status": voice.status, "sessions": len(voice.sessions)},
         "budget": settings_store.get().get("budget"), "spent": await db.spent_today(),
         "capped": sorted(providers._capped), "cooling": sorted(providers.cooling()),
+        "plan": plan_usage.summary(),
     }
+
+
+@app.get("/api/plan-usage")
+async def plan_usage_status() -> dict:
+    """Claude's plan limits as Claude Code last reported them, and whether desk is holding Claude back."""
+    return plan_usage.summary()
 
 
 @app.get("/api/update")

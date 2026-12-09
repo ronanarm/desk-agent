@@ -102,6 +102,12 @@ def set_capped(classes: frozenset) -> None:
     _capped = classes
 
 
+def plan_held() -> bool:
+    from server import plan_usage
+
+    return plan_usage.blocked()[0]
+
+
 def cooling() -> dict[str, float]:
     now = time.time()
     return {k: v for k, v in _cooldown.items() if v > now}
@@ -139,6 +145,8 @@ def route(kind: str, tier: str = "standard", prefer: str = "") -> tuple[Provider
         if not p or name in disabled and name != prefer or mode not in p.modes:
             continue
         if not available(p)[0] or name in cooling() or billing(name) in capped:
+            continue
+        if name == "claude" and billing(name) == "subscription" and plan_held():
             continue
         return p, models_for(p).get(tier, "")
     raise NoProvider(f"no available executor for {kind} tasks — open Settings → Executors"

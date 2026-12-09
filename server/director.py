@@ -7,16 +7,40 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any, Optional
 
 from loguru import logger
 
-from . import config, projects_home, providers, settings_store, spaces
+from . import config, desk_context, plan_usage, projects_home, providers, settings_store, spaces
 from .db import TERMINAL, Database
 from .events import EventHub
 from .orchestrator import TaskOrchestrator, recall_block
+
+def _folder_name(g: dict) -> str:
+    """A short name for a goal's folder: a project it names, else its key words ("improve-performance-web-game")."""
+    text = f"{g['title']} {g['objective']}"
+    for p in desk_context.projects():
+        if Path(p).name.lower() in text.lower():
+            return Path(p).name
+    skip = desk_context.FILLER | {"you", "the", "and", "for", "can", "get", "our", "my", "need", "want", "should", "would", "make", "them", "they", "able", "into", "times", "drastically", "really"}
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", g["title"]) if len(w) > 2 and w.lower() not in skip]
+    return "-".join(words[:4]) or "goal"
+
+
+def _spend_note(g: dict) -> str:
+    sp = (g.get("meta") or {}).get("spend") or {}
+    note = f"API ${sp.get('api', 0):.2f}, plan runs at list price ${sp.get('plan', 0):.2f}"
+    s = plan_usage.summary()
+    week = (s["windows"].get(plan_usage.WEEK) or {}).get("utilization")
+    if week is not None:
+        note += f"; Claude weekly limit {week * 100:.0f}% used"
+        if s["day_limit"] and s["used_last_day"] is not None:
+            note += f", {s['used_last_day'] * 100:.0f}% of it in the last 24 h (cap {s['day_limit'] * 100:.0f}%)"
+    return note
+
 
 SYSTEM = """You are the DIRECTOR of an autonomous desk agent pursuing a goal for the operator over
 hours or days. Each step you see the goal, your working notes, recent task results and memory,
@@ -37,6 +61,9 @@ Rules:
 - Mark "done" only when the success criteria are met, with a final_report for the operator. If they
   are not met and you cannot get further, use "blocked" with a question saying exactly what the
   operator must change; never "done" with the objective unmet.
+- The goal's code lives in its workspace (shown in the prompt). If earlier work sits elsewhere (a scratch
+  clone, a temp folder), have a task move or copy it into the workspace first; never leave results only in
+  a temp folder, which gets wiped.
 - Environment trouble (a tool needs a writable temp or output folder, a package is missing, a path is
   read-only, a sandbox refuses something) is work, not a blocker: send a code task to fix or work
   around it (other temp/output dir, install the tool, work in the project folder) before giving up.
@@ -210,9 +237,20 @@ class Director:
         if any(t["status"] in ACTIVE for t in tasks):
             await self.db.update_goal(goal_id, next_run_at=time.time() + 3600)
             return
-        task_usd, count = await self.db.goal_totals(goal_id)
-        spent = round(task_usd + float((g["meta"] or {}).get("director_usd", 0)), 4)
-        await self.db.update_goal(goal_id, spent_usd=spent, task_count=count)
+        api_usd, plan_usd, count = await self.db.goal_spend(goal_id)
+        director_usd = float((g["meta"] or {}).get("director_usd", 0))
+        spent = round(api_usd + plan_usd + director_usd, 4)
+        g["meta"] = {**(g["meta"] or {}), "spend": {"api": round(api_usd, 4), "plan": round(plan_usd, 4), "director": round(director_usd, 4)}}
+        await self.db.update_goal(goal_id, spent_usd=spent, task_count=count, meta=g["meta"])
+        held, why, until = plan_usage.blocked()
+        if held:  # the director plans on Claude too: wait for the limit instead of failing tasks
+            if (g["meta"] or {}).get("held_until") != until:
+                g["meta"] = {**g["meta"], "held_until": until}
+                await self.db.update_goal(goal_id, meta=g["meta"])
+                await self.db.log_event(goal_id, "waiting", {"thought": f"{why}; waiting until {time.strftime('%a %H:%M', time.localtime(until))}"})
+            await self.db.update_goal(goal_id, next_run_at=until)
+            await self._publish(goal_id)
+            return
         if spent >= g["max_usd"] or count >= g["max_tasks"]:
             await self._wrap_up(g, tasks, spent)
             return
@@ -239,7 +277,7 @@ class Director:
         """A goal about to write code gets one permanent, git-tracked project folder, so every task builds
         on the same files instead of each starting over in its own scratch folder."""
         try:
-            folder = str(await asyncio.to_thread(projects_home.new_folder, g["title"]))
+            folder = str(await asyncio.to_thread(projects_home.new_folder, _folder_name(g)))
         except OSError as exc:
             await self.db.log_event(g["id"], "director_error", {"error": f"couldn't create a project folder: {exc}"})
             return ""
@@ -303,7 +341,7 @@ class Director:
             f"GOAL: {g['title']}\n{g['objective']}",
             f"SUCCESS CRITERIA: {g['criteria'] or 'use judgement: the objective is clearly achieved'}",
             f"WORKSPACE: {g['workspace'] or '(none — code tasks get a scratch directory)'}",
-            f"STEP: {g['steps'] + 1} · BUDGET: ${spent:.2f}/${g['max_usd']:.2f}, tasks {len(tasks)}/{g['max_tasks']}",
+            f"STEP: {g['steps'] + 1} · BUDGET: ${spent:.2f}/${g['max_usd']:.2f} ({_spend_note(g)}), tasks {len(tasks)}/{g['max_tasks']}",
             f"TIME NOW: {time.strftime('%Y-%m-%d %H:%M %Z')}",
             f"EXECUTORS: {execs}",
             f"NOTES:\n{g['notes'] or '(none yet — this is the first step: make a plan)'}",

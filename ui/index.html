@@ -188,6 +188,8 @@ h2{font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;color:var
 .addp:hover{background:color-mix(in srgb,var(--fg) 9%,transparent)}
 .pn .pnm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pn .miss{color:var(--warn);font-weight:700;padding:0 4px}
+.planbox{margin:12px 0 4px}.planrow{display:grid;grid-template-columns:110px 1fr 44px;gap:4px 10px;align-items:center;margin:6px 0}
+.planrow .hint{grid-column:1/-1;margin-top:-2px}.planrow .bar{height:6px}b.warn{color:var(--warn)}
 #pmiss{flex:1 0 100%;min-width:0;max-width:100%}#pmiss:empty{display:none}
 .warnbox{border-color:var(--warn);margin:0;overflow-wrap:anywhere}.phead .warnbox .hint,.warnbox .hint{white-space:normal;overflow:visible;text-overflow:clip}.warnbox .row{flex-wrap:wrap}
 #projNav{display:flex;flex-direction:column;gap:1px}
@@ -714,6 +716,17 @@ function missBanner(p){const box=$("#pmiss");if(!box||S.proj!==p)return;const c=
     el.innerHTML=hits.slice(0,4).map(i=>`<button class="chip" data-rescue="${esc(i.id)}">Recover ${esc(scratchLabel(i))}</button>`).join("");
     el.querySelectorAll("[data-rescue]").forEach(b=>b.onclick=()=>adopt(`/api/scratch/${b.dataset.rescue}/keep`,{name:pname(p),replace:p},"Recovered into "))}).catch(()=>{});
 }
+// Claude's plan limits as Claude Code reported them: weekly and 5-hour use, today's share, and any hold.
+const pctOf=x=>x==null?"–":`${Math.round(x*100)}%`;
+function planHtml(u){
+  const W=u.windows||{},ws=Object.entries(W);
+  if(!ws.length)return `<p class="hint" style="margin:0">Claude Code hasn't reported plan limits yet. They arrive with Claude runs; until then the daily share can't be checked, and only the plan cap above applies.</p>`;
+  const row=([k,w])=>`<div class="planrow"><span>${esc(w.label)}</span><div class="bar"><i style="width:${Math.min(100,(w.utilization||0)*100)}%"></i></div>
+    <b>${pctOf(w.utilization)}</b><span class="hint">${w.status==="rejected"?"used up · ":w.status==="allowed_warning"?"near the limit · ":""}${w.resets_at?"resets "+new Date(w.resets_at*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"}):""}${w.utilization_at?` · read ${ago(w.utilization_at)}`:""}</span></div>`;
+  const day=u.used_last_day==null?`Today's share of the week: not known yet (needs two weekly readings).`
+    :`Last 24 h used <b>${pctOf(u.used_last_day)}</b> of the weekly limit${u.day_limit?` · your cap ${pctOf(u.day_limit)}`:""}.`;
+  return ws.map(row).join("")+`<p class="hint" style="margin:6px 0 0">${day}${u.blocked?` <b class="warn">Claude is held back: ${esc(u.why)}, until ${new Date(u.until*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})}.</b>`:""}</p>`}
+async function loadPlan(){const box=$("#planBox");if(!box)return;try{box.innerHTML=planHtml(await api("/api/plan-usage"))}catch{}}
 const scratchLabel=i=>{const r=i.repos[0];return (r?r.path.split("/").pop():i.task?.title||i.id).slice(0,48)+(r?.branch?` · ${r.branch}`:"")+` · ${ago(i.mtime)}`};
 const bytes=n=>n>1e9?(n/1e9).toFixed(1)+" GB":n>1e6?(n/1e6).toFixed(1)+" MB":Math.max(1,Math.round(n/1e3))+" kB";
 async function loadScratch(){const box=$("#scratchList");if(!box)return;
@@ -1035,7 +1048,9 @@ async function settingsView(page){
     <label class="hint">Daily API cap $ <input class="f" id="bDay" type="number" step="1" min="0" value="${b.daily_usd??25}" style="width:90px"></label>
     <label class="hint">Daily plan cap $ (list price, 0 = off) <input class="f" id="bSub" type="number" step="5" min="0" value="${b.sub_daily_usd??0}" style="width:90px"></label>
     <label class="hint">Default per-goal $ <input class="f" id="bGoal" type="number" step="0.5" min="0" value="${b.goal_usd??5}" style="width:90px"></label>
-    <label class="hint">Default max tasks per goal <input class="f" id="bTasks" type="number" min="1" value="${b.goal_max_tasks??40}" style="width:90px"></label></div>
+    <label class="hint">Default max tasks per goal <input class="f" id="bTasks" type="number" min="1" value="${b.goal_max_tasks??40}" style="width:90px"></label>
+    <label class="hint">Most of Claude's weekly limit in one day % (0 = off) <input class="f" id="bWeek" type="number" step="5" min="0" max="100" value="${b.weekly_day_pct??20}" style="width:90px"></label></div>
+    <div id="planBox" class="planbox"></div>
     <p class="hint">The API cap counts real metered spend (API keys, OpenAI-compatible endpoints) and also bounds each goal's budget. Subscription executors (Claude plan, Codex, Gemini) cost nothing extra, so the plan cap is optional: it measures their list-price value to keep overnight goals from burning through your plan's limits. At a cap, work moves to the other class; if nothing is left it pauses and you get a notification. An executor that hits a plan rate limit is skipped for ~30 min automatically.</p>
     <p class="hint" id="bLive"></p></div>
   <h2>About you</h2><div class="set"><label class="lbl">Name</label><input class="f" id="oName" value="${esc(st.operator?.name||"")}" style="width:100%">
@@ -1116,7 +1131,7 @@ async function settingsView(page){
     const kinds={};$$("[data-kind]").forEach(s=>kinds[s.dataset.kind]=s.value);
     const disabled=$$("[data-en]").filter(c=>!c.checked).map(c=>c.dataset.en);
     S.settings=await api("/api/settings",{method:"PUT",body:{routing:{preference:pref,disabled,kinds,models},
-      budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value},
+      budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value,weekly_day_pct:+$("#bWeek").value},
       update:{mode:$("#updMode").value},approvals:{mode:$("#apMode").value},...($("#clAccess")?{claude:{access:$("#clAccess").value}}:{}),
       briefing:{enabled:$("#brOn").checked,time:$("#brTime").value||"07:30",push:$("#brPush").checked,speak:$("#brSpeak").checked},
       operator:{name:$("#oName").value.trim(),about:$("#oAbout").value.trim()},
@@ -1127,7 +1142,7 @@ async function settingsView(page){
     if(show)toast("Saved");refreshExecs();
   };
   $("#saveAll").onclick=()=>save().catch(e=>toast(e.message));
-  loadScratch();
+  loadScratch();loadPlan();
 }
 
 /* ---------- drawer ---------- */
@@ -1191,7 +1206,7 @@ async function drawGoal(id){
   const label={pause:"Pause",resume:"Resume",cancel:"Cancel goal",step:"Plan next step now",complete:"Mark done"};
   if(!patchHTML($("#db"),`
     <div class="kv"><div><small>Step</small><span>${g.steps}</span></div><div><small>Tasks</small><span>${g.tasks.length} / ${g.max_tasks}</span></div>
-      <div><small>Spent</small><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><div class="bar"><i style="width:${pct}%"></i></div></div>
+      <div><small>Spent</small><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><div class="bar"><i style="width:${pct}%"></i></div>${(()=>{const sp=(g.meta||{}).spend;return sp?`<div class="hint" style="margin-top:4px">${money(sp.api)} API · ${money(sp.plan)} plan runs (list price)${sp.director?` · ${money(sp.director)} planning`:""}</div>`:""})()}</div>
       <div><small>Next check</small><span>${g.status==="active"&&g.next_run_at>Date.now()/1000?new Date(g.next_run_at*1000).toLocaleTimeString():"—"}</span></div>
       <div style="grid-column:span 2"><small>Workspace</small><span class="mono">${esc(g.workspace||"scratch folder")}</span> <button class="link" id="gWsEdit">Change</button></div></div>
     <div class="row">${acts.map(a=>`<button class="btn ${a==="cancel"?"danger":""}" data-goal-act="${a}" data-id="${id}">${label[a]}</button>`).join("")}<button class="btn ghost danger" id="gDel">Delete</button></div>
@@ -1351,7 +1366,8 @@ async function refreshExecs(){
     S.execs=(await api("/api/executors")).executors;
     $("#execs").innerHTML=S.execs.map(e=>`<span class="ex" title="${esc(e.detail)}"><span class="dot ${e.available&&e.enabled?"ok":""}"></span>${esc(e.name)}</span>`).join("");
     api("/api/update").then(u=>{S.update=u;$("#updPill").hidden=!u.available;$("#updPill").title=`${u.current} → ${u.latest}`}).catch(()=>{});
-    const sp=h.spent||{};$("#spend").textContent=`${money(sp.api)} API · ≈${money(sp.subscription)} plan · ${h.stats.today_tasks} tasks`;
+    const sp=h.spent||{},wk=h.plan?.windows?.seven_day;
+    $("#spend").textContent=`${money(sp.api)} API · ≈${money(sp.subscription)} plan · ${h.stats.today_tasks} tasks`+(wk?.utilization!=null?` · Claude week ${pctOf(wk.utilization)}${h.plan.used_last_day!=null?` (24 h +${pctOf(h.plan.used_last_day)})`:""}`:"")+(h.plan?.blocked?" · Claude held":"");
     if(h.build){S.pageBuild=S.pageBuild||h.build;if(h.build!==S.pageBuild)reloadWhenIdle()}
     $("#conn").title=`desk ${h.version}${h.build?" · "+h.build:""}`;if(!$("#build"))$("#conn").insertAdjacentHTML("afterend",`<div class="hint" id="build"></div>`);$("#build").textContent=$("#conn").title;
     $("#spend").title=(h.capped?.length?`Daily cap reached: ${h.capped.join(", ")}. `:"")+(h.cooling?.length?`Rate-limited, skipped for now: ${h.cooling.join(", ")}`:"");

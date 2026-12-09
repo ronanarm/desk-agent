@@ -937,3 +937,73 @@ def test_goal_that_writes_code_gets_a_project_folder(client):
     g = client.get(f"/api/goals/{g['id']}").json()
     assert g["workspace"].startswith(str(projects_home.root())) and t["cwd"] == g["workspace"]
     assert g["workspace"] in client.get("/api/settings").json()["projects"]
+
+
+def test_plan_limits_and_daily_share(monkeypatch):
+    from server import plan_usage, settings_store
+
+    plan_usage.reset_for_tests()
+    monkeypatch.setitem(settings_store.get(), "budget", {**settings_store.get()["budget"], "weekly_day_pct": 20})
+    now, reset = time.time(), time.time() + 3 * 86400
+    ev = lambda u, at, kind="seven_day", status="allowed", **k: plan_usage.record(
+        {"type": "rate_limit_event", "rate_limit_info": {"status": status, "rate_limit_type": kind, "utilization": u, "resets_at": reset, **k}}, now=at)
+    assert plan_usage.summary(now)["known"] is False and plan_usage.blocked(now)[0] is False
+    ev(0.30, now - 20 * 3600)
+    ev(0.41, now - 3600)
+    assert abs(plan_usage.used_last_day(now) - 0.11) < 1e-9 and not plan_usage.blocked(now)[0]
+    ev(0.52, now)  # 22 points in a day: over the 20% share
+    held, why, until = plan_usage.blocked(now)
+    assert held and "22%" in why and until > now
+    # a camelCase event without utilization keeps the last real number for that window
+    plan_usage.record({"type": "rate_limit_event", "rateLimitInfo": {"status": "allowed", "rateLimitType": "seven_day", "resetsAt": reset}}, now=now + 1)
+    assert plan_usage.summary(now + 1)["windows"]["seven_day"]["utilization"] == 0.52
+    monkeypatch.setitem(settings_store.get(), "budget", {**settings_store.get()["budget"], "weekly_day_pct": 0})
+    assert not plan_usage.blocked(now)[0]  # share cap off
+    ev(None, now, kind="five_hour", status="rejected")  # a used-up window holds Claude until it resets
+    assert plan_usage.blocked(now)[0] and "5-hour" in plan_usage.blocked(now)[1]
+    plan_usage.reset_for_tests()
+
+
+def test_claude_stream_reports_plan_limits(tmp_path, monkeypatch):
+    import asyncio
+
+    from server import plan_usage
+    from server.providers import claude_cli
+    from server.providers.base import RunSpec
+
+    plan_usage.reset_for_tests()
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\ncat <<'EOF'\n"
+                    '{"type":"system","subtype":"init","session_id":"s1","model":"m"}\n'
+                    '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rate_limit_type":"seven_day","utilization":0.8,"resets_at":1999999999}}\n'
+                    '{"type":"result","subtype":"success","result":"hi","session_id":"s1","total_cost_usd":0.12,"usage":{}}\n'
+                    "EOF\n")
+    fake.chmod(0o755)
+    p = claude_cli.ClaudeCLI()
+    monkeypatch.setattr(p, "binary", lambda: str(fake))
+    res = asyncio.run(p.run(RunSpec(prompt="x", cwd=str(tmp_path))))
+    assert res.text == "hi" and res.cost_usd == 0.12
+    w = plan_usage.summary()["windows"]["seven_day"]
+    assert w["utilization"] == 0.8 and w["status"] == "allowed_warning" and w["label"] == "weekly"
+    plan_usage.reset_for_tests()
+
+
+def test_goal_spend_counts_plan_runs_and_folder_names(tmp_path):
+    import asyncio
+
+    from server.db import Database
+    from server.director import _folder_name
+
+    async def go():
+        db = Database(str(tmp_path / "t.db"))
+        await db.connect()
+        g = await db.create_goal("speed", "speed it up")
+        for cost, billing in ((0.05, "api"), (0.49, "subscription"), (0.40, "subscription"), (1.0, "free")):
+            await db.create_task("t", "code", goal_id=g["id"], cost_usd=cost, billing=billing)
+        out = await db.goal_spend(g["id"]), await db.goal_totals(g["id"])
+        await db.close()
+        return out
+
+    (api, plan, n), (total, n2) = asyncio.run(go())
+    assert round(api, 2) == 0.05 and round(plan, 2) == 0.89 and n == n2 == 4 and round(total, 2) == 0.94
+    assert _folder_name({"title": "I need you to improve performance drastically on web, the game should be 3-4 times faster", "objective": ""}) == "improve-performance-web-game"
