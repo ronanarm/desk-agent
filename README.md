@@ -38,8 +38,11 @@ haiku/sonnet (ChatGPT    (Google)     (desktop app  APIs: OpenAI,      (Playwrig
 - **Hand off from anywhere.** `desk-agent ask`, an MCP server for Claude Code / Desktop, an
   installable phone app that accepts shared text and links, and ntfy pushes with Approve / Reject /
   Reply buttons. See [integrations/](integrations/README.md).
-- **Recurring tasks and approvals.** Cron-style schedules; autonomous steps that would send,
-  publish, deploy, delete or pay wait for your OK (Settings → Approvals).
+- **Autonomous by default.** A goal is your go-ahead for every step it needs: nothing waits for
+  permission. When a goal's task asks a question, the director answers it from the goal, and before
+  marking a goal blocked it takes a second look for a way forward. Only input it can't supply (a
+  login, a 2FA code, a fact only you know) reaches you. Cron-style schedules run the same way;
+  Settings → Approvals can bring back an OK for risky steps (send, publish, deploy, delete, pay).
 - **Model routing that saves tokens.** Every task gets a tier: `fast` → Haiku, `standard` →
   Sonnet, `deep` → Opus, or the equivalent on whichever executor runs it. Planning and browser
   steps use the cheapest option that will do. You can override the executor or tier on any task,
@@ -139,6 +142,19 @@ desk-agent update                                               # pull the lates
 | "Log in to my utility portal and download the latest bill" | **web**: the browser worker, which asks you to take over for logins |
 | "Keep an eye on the Python 3.15 release and summarise changes when it lands" | **goal**: the director plans, waits and checks back on a schedule |
 
+**Where work lives.** New projects get a git-tracked folder under `~/Projects` (Settings → Projects,
+or `DESK_PROJECTS_ROOT`): use **Create folder** in *New project*. A goal that starts writing code without a
+project gets one there too, so its tasks build on the same files. Tasks without a project work in a
+scratch folder of their own under `workdirs/`. Empty ones are removed after 3 days. Ones with work in them
+(files, commits, an agent's clone) are never deleted automatically: Settings → Projects lists them with
+**Keep as project** and **Discard**. A project whose folder went missing offers to recover matching
+scratch work, point it at the right folder, or start a fresh one.
+
+Questions about desk itself ("how is the arcasia speedup going?") work from any chat: every task
+you start gets a live summary of your goals, tasks and projects, with full detail on whatever the
+question names (typos included). With full access, Claude Code also gets desk's MCP tools
+(read-only) and your project folders, and searches the web instead of saying it can't check.
+
 Follow-ups ("and for Postgres?") resume the same executor session, so earlier context isn't
 paid for twice.
 
@@ -171,6 +187,9 @@ vault, never in `config.json` or the task database.
 - Code tasks run with your user's permissions in their working folder, or in a scratch folder
   under `workdirs/` if you don't set one. Claude Code runs with a denylist for destructive
   commands. Codex runs in its `workspace-write` sandbox.
+- Tasks can also write to your project folders and `/tmp`. If you turned on Claude Code's own
+  sandbox, desk adds those to it (`--add-dir`, `sandbox.filesystem.allowWrite`) without removing
+  anything you set. Codex code tasks get them as writable roots, with network access for installs.
 - The browser profile keeps your logins. Treat `browser_profile/` and `data/` like a password
   manager.
 
@@ -246,7 +265,8 @@ All routes are JSON under `/api`. Live updates are on `WS /ws/events`.
 | `POST /api/goals/{id}/answer · pause · resume · cancel · step` | |
 | `GET/POST/PATCH/DELETE /api/memory` | memory (`?q=` search, `?kind=`); `/preview?q=`, `/export` |
 | `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/{id}`, `POST …/run` | recurring tasks (`cron`: 5 fields or `hourly/daily/weekdays/weekly`) |
-| `POST /mcp` | MCP over HTTP (JSON-RPC): `delegate`, `status`, `needs_you`, `answer` |
+| `POST /mcp` | MCP over HTTP (JSON-RPC): `delegate`, `status`, `needs_you`, `answer`, `follow_up`, `cancel`, `recent` |
+| `GET /api/mcp` | Connection details for MCP clients (URL, tools; `?reveal=true` adds the token) |
 | `POST /a/task/{id}/approve\|reject?sig=` · `GET/POST /reply/{task\|goal}/{id}?sig=` | signed links used by phone notifications (no token; expire in 3 days) |
 | `GET /api/budget`, `GET /api/briefing`, `POST /api/briefing/send` | spend by billing class and rate-limit state; the morning briefing |
 | `GET /api/update`, `POST /api/update/apply` | check for and install updates |

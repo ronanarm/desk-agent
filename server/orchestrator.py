@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import artifacts, config, providers, settings_store, spaces
+from . import artifacts, config, desk_context, plan_usage, providers, settings_store, spaces
 from .db import TERMINAL, Database
 from .events import EventHub
 from .providers.base import RunResult
@@ -26,19 +26,44 @@ CONTRACT = (
     "\n\nWhen finished, end with a line starting 'SUMMARY:' and at most 60 words for the operator."
     "\nIf you genuinely cannot continue without the operator, reply with only 'QUESTION: <one question>'."
 )
+# Environment trouble is part of the job, not a reason to stop.
+SNAGS = ("Fix environment snags yourself before calling anything a blocker: a tool that needs a writable temp"
+         " or output folder (set TMPDIR, pass an output path inside the project, or create the folder), a missing"
+         " tool or package (install it locally), a read-only location (work in the project folder or a copy and"
+         " say where). Keep results and changed files in the project folder, never only in a temp folder (temp gets"
+         " wiped). Report a blocker only after real attempts, and say exactly what the operator must change.")
+# Goal tasks run unattended for an operator who delegated the whole goal.
+AUTONOMY = (" This task is a step of a goal the operator delegated to the desk agent: you have their"
+            " authorization for everything the task asks for. Never ask for permission or confirmation; pick sensible"
+            " defaults, state the assumptions in your report and keep going. Ask a QUESTION only for input you cannot"
+            " obtain or decide yourself (a password or 2FA code, a fact only the operator knows); the director usually"
+            " answers it for them.")
 SYSTEMS = {
-    "ask": "You are a precise, knowledgeable assistant. Answer directly and concisely in markdown.",
+    "ask": ("You are the operator's assistant inside their desk agent. Answer directly and concisely in markdown."
+            " DESK STATE in the prompt is live data about their goals, tasks and projects: use it for questions about them."),
     "research": (
         "You are a research analyst. Search the web, read primary sources, cross-check claims and write a"
         " tight report: key findings first, then detail, with inline source links. Prefer recent,"
         " authoritative sources and say what you could not verify."
     ),
     "code": (
-        "You are a coding agent working for the operator's desk agent. Stay inside the working directory,"
+        "You are a coding agent working for the operator's desk agent. Work in the working directory (or the"
+        " project folder the task names),"
         " make the change, run the cheapest check that proves it works, and do not ask for confirmation"
         " on ordinary edits or test runs. Never run destructive or outward-facing commands (deleting data,"
         " force-pushing, deploying, sending messages) unless the objective explicitly says so."
+        " " + SNAGS
     ),
+}
+
+# With the full Claude Code harness every kind can use tools; the prompt says so instead of "just answer".
+FULL_SYSTEMS = {
+    "ask": ("You are working for the operator through their desk agent, with your full Claude Code toolset"
+            " (shell, files, web search and fetch, MCP servers, skills, subagents). DESK STATE in the prompt is"
+            " live data about their goals, tasks and projects; the desk MCP tools (status, recent, needs_you) give"
+            " more detail by id, and the project folders are yours to read. Find things out instead of saying you"
+            " can't verify them: check desk, read the project (git log, files, reports), search the web."
+            " Answer concisely in markdown. " + SNAGS),
 }
 
 WEB_HINTS = ("log in", "login", "sign in", "fill out", "fill in", "submit the form", "book a", "order ", "checkout",
@@ -86,6 +111,12 @@ def split_summary(text: str) -> tuple[str, str]:
     return " ".join(first.split())[:400], text
 
 
+def add_qa(meta: dict, question: str, answer: str, by: str) -> dict:
+    """Keep a goal's or task's questions and their answers (latest 20) so the chat can show them."""
+    qa = [*(meta.get("qa") or []), {"q": question[:500], "a": answer[:800], "by": by, "at": time.time()}][-20:]
+    return {**meta, "qa": qa}
+
+
 def extract_question(text: str) -> str:
     m = re.match(r"\s*\**QUESTION:?\**:?\s*(.+)", text or "", re.S | re.I)
     return " ".join(m.group(1).split())[:500] if m else ""
@@ -107,9 +138,12 @@ class TaskOrchestrator:
         self.db = db
         self.hub = hub
         self.on_attention = on_attention
+        # The director answers goal tasks' questions so they don't wait for the operator: (task, question, kind) -> reply or "".
+        self.auto_answer: Optional[Callable[[dict, str, str], Awaitable[str]]] = None
         self.on_done: list[DoneCb] = []
         self._rt: dict[str, Runtime] = {}
         self.sem = asyncio.Semaphore(config.MAX_PARALLEL)
+        self._plan_held = False
         self.stopping = False
 
     # ---- lifecycle ------------------------------------------------------
@@ -142,13 +176,23 @@ class TaskOrchestrator:
             raise ValueError(f"unknown kind {kind}")
         if tier in ("auto", "", None):
             tier = pick_tier(prompt, kind)
+        meta = dict(meta or {})
         if cwd:
             cwd = str(Path(cwd).expanduser())
             if not Path(cwd).is_dir():
-                raise ValueError(f"working directory does not exist: {cwd}")
+                # Moved, renamed or written for another machine: use the one folder of that name if there is
+                # one. A goal's director asks the operator; anything else still runs, told what's missing.
+                found, cands = await asyncio.to_thread(spaces.resolve_folder, cwd)
+                if found:
+                    meta["moved_from"], cwd = cwd, found
+                elif goal_id:
+                    raise ValueError(f"working directory does not exist: {cwd}")
+                else:
+                    meta.update(missing_cwd=cwd, cwd_candidates=cands[:6])
+                    cwd = ""
         task = await self.db.create_task(
             prompt, kind, tier=tier, provider=provider, title=(title or _title(prompt))[:120], goal_id=goal_id,
-            cwd=cwd, session_id=resume, meta={**(meta or {}), "requested_provider": provider},
+            cwd=cwd, session_id=resume, meta={**meta, "requested_provider": provider},
         )
         await self.db.log_event(task["id"], "queued", {"kind": kind, "tier": tier})
         self._spawn(task["id"])
@@ -164,10 +208,15 @@ class TaskOrchestrator:
         rt = self._rt.get(task_id)
         if not rt or rt.reply is None:
             raise KeyError("task is not waiting for a human")
+        task = await self.db.get_task(task_id) or {}
         rt.reply_value = reply
         rt.reply.set()
         await self.db.log_event(task_id, "human_reply", {"reply": reply[:500]})
-        return await self.db.update_task(task_id, answer=reply, question="")  # type: ignore[return-value]
+        # Not "waiting" any more as far as anyone looking is concerned, and the exchange stays in the chat.
+        meta = add_qa(task.get("meta") or {}, task.get("question") or "", reply, "you")
+        out = await self.db.update_task(task_id, answer=reply, question="", status="running", meta=meta)
+        await self._publish(task_id)
+        return out  # type: ignore[return-value]
 
     async def cancel(self, task_id: str) -> dict:
         rt = self._rt.get(task_id)
@@ -238,17 +287,23 @@ class TaskOrchestrator:
         try:
             provider, model = providers.route(kind, tier, task["provider"])
         except providers.NoProvider as exc:
+            held, why, until = plan_usage.blocked()
+            if held:
+                raise RuntimeError(f"Claude is held back: {why}. It's free again at {time.strftime('%a %H:%M', time.localtime(until))}"
+                                   " (change the daily share in Settings → Budget)") from exc
             if providers._capped:
                 raise RuntimeError(f"daily budget reached for {' and '.join(sorted(providers._capped))} executors — raise it in Settings") from exc
             raise
-        cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" else "")
+        full = providers.full_harness(provider.name) and kind != "web"
+        # A full-harness run can write files on any kind of task: give it its own scratch folder, never desk's data dir.
+        cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" or full else "")
         await self.db.update_task(rt.id, status="running", started_at=time.time(), model=model, cwd=cwd,
                                   provider=provider.name, meta={**task["meta"], "ran_on": provider.name})
         await self.db.log_event(rt.id, "started", {"provider": provider.name, "model": model})
         await self._publish(rt.id)
 
         if await self._gated(task):
-            reply = await WorkerContext(self, rt, task).ask_human(f"Approve before running: {task['title'] or task['goal'][:120]}", kind="approval")
+            reply = await WorkerContext(self, rt, task).ask_human(f"Approve before running: {task['title'] or task['goal'][:120]}", kind="approval", escalate=True)
             if not reply.lower().startswith(("y", "ok", "approve", "go")):
                 await self._finish(rt.id, "failed", f"not approved: {reply[:120] or 'rejected'}")
                 return
@@ -262,10 +317,16 @@ class TaskOrchestrator:
             return
 
         prompt = await self._prompt(task)
-        spec = providers.RunSpec(prompt=prompt, model=model, system=SYSTEMS.get(kind, ""),
-                                 tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR),
+        goal = await self.db.get_goal(task["goal_id"]) if task["goal_id"] else None
+        earlier = [t["cwd"] for t in await self.db.list_tasks(60, goal_id=goal["id"], light=True)] if goal else []
+        dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or "", *earlier])
+                if d and d != cwd and Path(d).is_dir()]
+        system = (FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")) + (AUTONOMY if goal else "")
+        spec = providers.RunSpec(prompt=prompt, model=model, system=system,
+                                 tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR), task=True,
                                  resume=task["session_id"], timeout=config.TASK_TIMEOUT_SECS,
-                                 max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""))
+                                 max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""),
+                                 dirs=dirs if (full or kind == "code") else [], mcp_config=desk_context.mcp_config() if full else "")
         if spec.resume and task["provider"] and provider.name != task["provider"]:
             spec.resume = ""  # session belongs to another executor that is unavailable now; start fresh
         if spec.resume or spec.cloud:
@@ -273,7 +334,7 @@ class TaskOrchestrator:
             spec.prompt = task["goal"] + ("" if spec.cloud else CONTRACT)
         totals = {"cost": 0.0, "tin": 0, "tout": 0}
         ctx = WorkerContext(self, rt, task)
-        before = await asyncio.to_thread(artifacts.snapshot, cwd) if kind == "code" and cwd else None
+        before = await asyncio.to_thread(artifacts.snapshot, cwd) if (kind == "code" or full) and cwd else None
         attempt = limited = 0
         while attempt < 4:
             async with self.sem:
@@ -328,6 +389,10 @@ class TaskOrchestrator:
         if providers._capped - before:
             names = " and ".join(sorted(providers._capped - before))
             await self._attention(f"Daily spend cap reached for {names} executors. New work on them is paused.", None)
+        held, why, until = plan_usage.blocked()
+        if held and not self._plan_held:
+            await self._attention(f"Claude paused: {why}. Resumes {time.strftime('%a %H:%M', time.localtime(until))}.", None)
+        self._plan_held = held
 
     async def _prompt(self, task: dict) -> str:
         """The task plus only the memory it needs: pinned profile facts + a few relevant recalls."""
@@ -339,7 +404,16 @@ class TaskOrchestrator:
             parts.append(f"\nWorking directory: {task['cwd']}")
             if spaces.is_personal(task["cwd"]):
                 parts.append(await spaces.context(task["goal"]))
-        return "\n".join(parts) + CONTRACT
+        missing = (task["meta"] or {}).get("missing_cwd")
+        if missing:
+            cands = (task["meta"] or {}).get("cwd_candidates") or []
+            parts.append(f"\nNOTE: the operator meant the project folder {missing}, which doesn't exist on this machine"
+                         + (f" (folders with that name: {', '.join(cands)})" if cands else "") + ". You are in a scratch folder."
+                         " If the task needs the project, find it first (other folders, git remotes, ~/.claude/projects,"
+                         " GitHub) and work there, and tell the operator where it is so they can fix the project in desk.")
+        if not task["goal_id"]:  # the operator's own question: it may well be about desk's goals and tasks
+            parts.append(await desk_context.snapshot(self.db, task["goal"]))
+        return "\n".join(p for p in parts if p) + CONTRACT
 
     async def _complete(self, task_id: str, task: dict, summary: str, report: str, provider: str, model: str,
                         session_id: str = "", cost: float = 0.0, tin: int = 0, tout: int = 0,
@@ -427,9 +501,26 @@ class WorkerContext:
         await self._orch.db.log_event(self.rt.id, "progress", {"text": text})
         await self._orch.hub.broadcast({"type": "progress", "id": self.rt.id, "text": text})
 
-    async def ask_human(self, question: str, kind: str = "question") -> str:
-        """Pause until a human answers (dashboard, voice, API). Does not hold an execution slot."""
+    async def ask_human(self, question: str, kind: str = "question", escalate: bool = False) -> str:
+        """Pause until a human answers (dashboard, voice, API). Does not hold an execution slot.
+        A goal's task asks the director first; only what it can't answer (logins, facts only the operator
+        knows) reaches the operator. escalate=True goes straight to the operator (their own approval gate)."""
         db = self._orch.db
+        if not escalate and kind != "login" and self.task.get("goal_id") and self._orch.auto_answer:
+            try:
+                ans = (await self._orch.auto_answer(await db.get_task(self.rt.id) or self.task, question, kind) or "").strip()
+            except Exception:  # noqa: BLE001 — the operator is the fallback
+                logger.exception("director auto-answer failed")
+                ans = ""
+            if self.rt.cancel.is_set():
+                raise asyncio.CancelledError()
+            if ans:
+                await db.log_event(self.rt.id, "auto_answered", {"q": question[:500], "a": ans[:800], "kind": kind})
+                fresh = await db.get_task(self.rt.id) or self.task
+                await db.update_task(self.rt.id, meta=add_qa(fresh["meta"] or {}, question, ans, "director"))
+                await self._orch._publish(self.rt.id)
+                await self.progress(f"director answered: {ans[:150]}")
+                return ans
         self.rt.reply = asyncio.Event()
         task = await db.get_task(self.rt.id) or self.task
         await db.update_task(self.rt.id, status="waiting_for_human", question=question[:500],

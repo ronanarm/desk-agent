@@ -30,6 +30,7 @@ UPDATE_REPO = _env("DESK_UPDATE_REPO", "ronanarm/desk-agent")
 
 # ---- paths --------------------------------------------------------------
 DATA_DIR = Path(_env("DESK_DATA_DIR", str(BASE_DIR / "data"))).expanduser()
+PROJECTS_ROOT = _env("DESK_PROJECTS_ROOT", "~/Projects")  # where new projects get their folder (Settings can change it)
 WORKDIR_ROOT = Path(_env("DESK_WORKDIR_ROOT", str(BASE_DIR / "workdirs"))).expanduser()
 BROWSER_PROFILE = Path(_env("DESK_BROWSER_PROFILE", str(BASE_DIR / "browser_profile"))).expanduser()
 DB_PATH = DATA_DIR / "desk.db"
@@ -38,7 +39,7 @@ REPORTS_DIR = DATA_DIR / "reports"
 # ---- execution ----------------------------------------------------------
 MAX_PARALLEL = int(_env("DESK_MAX_PARALLEL", "3"))
 TASK_TIMEOUT_SECS = int(_env("DESK_TASK_TIMEOUT_SECS", _env("CODE_TIMEOUT_SECS", "2700")))
-AGENT_MAX_TURNS = int(_env("DESK_AGENT_MAX_TURNS", _env("CODE_MAX_TURNS", "60")))
+AGENT_MAX_TURNS = int(_env("DESK_AGENT_MAX_TURNS", _env("CODE_MAX_TURNS", "200")))  # 0 = no limit (the task timeout still applies)
 SCHEDULER_TICK_SECS = float(_env("DESK_SCHEDULER_TICK_SECS", "20"))
 # A fake provider that echoes prompts; used by tests and `desk-agent demo`.
 ENABLE_MOCK = _flag("DESK_ENABLE_MOCK", "false")

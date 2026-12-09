@@ -23,6 +23,14 @@ from .openai_api import PRESETS, OpenAIAPI
 KINDS = ("ask", "research", "code", "web", "plan")
 TIERS = ("fast", "standard", "deep")
 MODE_FOR_KIND = {"ask": "none", "plan": "none", "web": "none", "research": "research", "code": "agent"}
+
+
+def full_harness(name: str) -> bool:
+    """Whether operator tasks on this executor run with its whole harness (tools, MCP, skills)."""
+    if name != "claude":
+        return False
+    from .claude_cli import access
+    return access() == "full"
 # Executors whose per-call overhead is small enough for many short calls.
 LIGHT = ("mock", "claude", "api", "gemini", "codex")
 
@@ -94,6 +102,12 @@ def set_capped(classes: frozenset) -> None:
     _capped = classes
 
 
+def plan_held() -> bool:
+    from server import plan_usage
+
+    return plan_usage.blocked()[0]
+
+
 def cooling() -> dict[str, float]:
     now = time.time()
     return {k: v for k, v in _cooldown.items() if v > now}
@@ -131,6 +145,8 @@ def route(kind: str, tier: str = "standard", prefer: str = "") -> tuple[Provider
         if not p or name in disabled and name != prefer or mode not in p.modes:
             continue
         if not available(p)[0] or name in cooling() or billing(name) in capped:
+            continue
+        if name == "claude" and billing(name) == "subscription" and plan_held():
             continue
         return p, models_for(p).get(tier, "")
     raise NoProvider(f"no available executor for {kind} tasks — open Settings → Executors"

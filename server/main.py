@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hmac
 import html
 import json
 import ipaddress
 import secrets
+import subprocess
 import time
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -21,7 +23,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update
-from . import claude_sessions
+from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
 from .db import Database
 from .director import Director
@@ -136,7 +138,7 @@ def public_url() -> str:
 
 def refresh_auth() -> str:
     global TOKEN
-    TOKEN = auth_token()
+    TOKEN = desk_context.TOKEN = auth_token()
     return TOKEN
 
 
@@ -166,7 +168,7 @@ async def lifespan(app: FastAPI):
     await orch.start()
     await director.start()
     bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(update.loop(db, hub)),
-          asyncio.create_task(schedules.loop(db, _run_schedule))]
+          asyncio.create_task(schedules.loop(db, _run_schedule)), asyncio.create_task(projects_home.loop(db))]
     logger.info(f"desk-agent {__version__} on http://{config.HOST}:{config.PORT}")
     if TOKEN:
         logger.info(f"API token required — {'DESK_TOKEN' if config.TOKEN else config.DATA_DIR / 'token'}")
@@ -484,13 +486,19 @@ async def get_goal(goal_id: str) -> dict:
 @app.patch("/api/goals/{goal_id}")
 async def patch_goal(goal_id: str, body: GoalPatch) -> dict:
     await _goal(goal_id)
-    return await director.update(goal_id, **body.model_dump())
+    try:
+        return await director.update(goal_id, **body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/api/goals/{goal_id}/answer")
 async def answer_goal(goal_id: str, body: TextIn) -> dict:
     await _goal(goal_id)
-    return await director.answer(goal_id, body.value)
+    try:
+        return await director.answer(goal_id, body.value)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/api/goals/{goal_id}/{action}")
@@ -621,7 +629,7 @@ async def message_agent(source: str, agent_id: str, body: TextIn) -> dict:
 
 
 @app.get("/api/claude-sessions")
-async def claude_sessions(days: float = 7, limit: int = 20) -> dict:
+async def claude_sessions_digest(days: float = 7, limit: int = 20) -> dict:
     return {"days": days, "digest": await asyncio.to_thread(claude_digest, days, limit, 4000)}
 
 
@@ -640,7 +648,12 @@ async def get_settings() -> dict:
 
 @app.put("/api/settings")
 async def put_settings(body: dict) -> dict:
-    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update", "approvals", "mcp")}
+    allowed = {k: v for k, v in (body or {}).items() if k in ("routing", "budget", "operator", "notify", "projects", "briefing", "update", "approvals", "projects_root", "mcp")}
+    if "projects_root" in allowed:
+        allowed["projects_root"] = str(allowed["projects_root"] or "").strip()
+    access = ((body or {}).get("claude") or {}).get("access") if isinstance((body or {}).get("claude"), dict) else None
+    if access in ("full", "lean"):  # only the access level; login mode and keys go through the setup wizard
+        allowed["claude"] = {"access": access}
     if "routing" in allowed and isinstance(allowed["routing"], dict):
         # lists replace rather than merge
         r = settings_store.get()["routing"]
@@ -793,17 +806,34 @@ async def search(q: str, limit: int = 6) -> dict:
     return {"backend": web.backend(), "results": await web.search(q, limit)}
 
 
+@functools.lru_cache(maxsize=1)
+def _build() -> str:
+    """Short commit of a git install, so you can tell an update landed (the version number moves rarely)."""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=config.BASE_DIR, capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 @app.get("/api/health")
 async def health() -> dict:
     st = await asyncio.to_thread(providers.status)
     return {
-        "ok": any(p["available"] for p in st), "version": __version__,
+        "ok": any(p["available"] for p in st), "version": __version__, "build": _build(),
         "executors": {p["name"]: p["available"] for p in st},
         "stats": await db.stats(), "search": web.backend(),
         "voice": {"status": voice.status, "sessions": len(voice.sessions)},
         "budget": settings_store.get().get("budget"), "spent": await db.spent_today(),
         "capped": sorted(providers._capped), "cooling": sorted(providers.cooling()),
+        "plan": plan_usage.summary(),
     }
+
+
+@app.get("/api/plan-usage")
+async def plan_usage_status() -> dict:
+    """Claude's plan limits as Claude Code last reported them, and whether desk is holding Claude back."""
+    return plan_usage.summary()
 
 
 @app.get("/api/update")
@@ -973,6 +1003,109 @@ async def add_project(body: ProjectIn) -> dict:
     return _set_projects(have if raw in have else [*have, raw])
 
 
+class NewProjectIn(BaseModel):
+    name: str
+    replace: str = ""  # a project whose folder is missing: point it here instead of adding a new one
+
+
+class KeepIn(BaseModel):
+    name: str = ""
+    replace: str = ""
+
+
+@app.post("/api/projects/new")
+async def new_project(body: NewProjectIn) -> dict:
+    """Make a fresh, git-tracked folder under the projects root and add it (or repoint a lost project)."""
+    if not body.name.strip():
+        raise HTTPException(400, "give the project a name")
+    try:
+        folder = await asyncio.to_thread(projects_home.new_folder, body.name)
+    except OSError as exc:
+        raise HTTPException(400, f"couldn't create the folder: {exc}") from exc
+    out = await _adopt(str(folder), body.replace)
+    return {**out, "path": str(folder)}
+
+
+async def _adopt(folder: str, replace: str = "") -> dict:
+    have = settings_store.get().get("projects", [])
+    if replace and replace in have:
+        return await relocate_project(RelocateIn(old=replace, new=folder))
+    return _set_projects(have if folder in have else [*have, folder])
+
+
+@app.get("/api/scratch")
+async def list_scratch() -> dict:
+    """Scratch folders tasks left work in (files or commits), newest first, with the task that made them."""
+    items = await asyncio.to_thread(projects_home.scratch)
+    out = []
+    for it in items:
+        t = await db.get_task(it["id"])
+        g = await db.get_goal(t["goal_id"]) if t and t["goal_id"] else None
+        out.append(projects_home.describe(it, t, g))
+    return {"root": str(projects_home.root()), "scratch_root": str(projects_home.scratch_root()), "items": out}
+
+
+@app.post("/api/scratch/{ident}/keep")
+async def keep_scratch(ident: str, body: KeepIn) -> dict:
+    """Move a scratch folder's work into the projects root as a project; its chats follow it."""
+    try:
+        src, dest = await asyncio.to_thread(projects_home.keep, ident, body.name)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(400, f"couldn't move it: {exc}") from exc
+    # the clone inside first, then the scratch folder itself, as tasks recorded it and resolved
+    for old in dict.fromkeys([str(src), str(projects_home.scratch_root() / ident), str(projects_home.scratch_dir_path(ident))]):
+        await db.move_folder(old, str(dest))
+    out = await _adopt(str(dest), body.replace)
+    return {**out, "path": str(dest)}
+
+
+@app.delete("/api/scratch/{ident}")
+async def discard_scratch(ident: str) -> dict:
+    try:
+        await asyncio.to_thread(projects_home.discard, ident)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"ok": True}
+
+
+class RelocateIn(BaseModel):
+    old: str
+    new: str
+
+
+@app.get("/api/projects/missing")
+async def missing_projects() -> dict:
+    """Projects whose folder isn't on this machine, with same-named folders that might be it."""
+    out = []
+    for p in settings_store.get().get("projects", []):
+        if not Path(p).expanduser().is_dir():
+            _, cands = await asyncio.to_thread(spaces.resolve_folder, p)
+            out.append({"path": p, "candidates": cands[:6]})
+    return {"missing": out}
+
+
+@app.post("/api/projects/relocate")
+async def relocate_project(body: RelocateIn) -> dict:
+    """Point a project at its real folder; its chats, goals and schedules follow."""
+    new = Path(body.new.strip()).expanduser()
+    if not new.is_dir():
+        raise HTTPException(400, f"{new} does not exist")
+    have = settings_store.get().get("projects", [])
+    if body.old not in have:
+        raise HTTPException(404, "no such project")
+    old_full = str(Path(body.old).expanduser())
+    await db.move_folder(old_full, str(new))
+    if body.old != old_full:
+        await db.move_folder(body.old, str(new))
+    out = _set_projects(list(dict.fromkeys(str(new) if p == body.old else p for p in have)))
+    for g in await db.list_goals():  # goals that stopped to ask where this folder went carry on
+        if g["status"] == "blocked" and "workspace_candidates" in (g["meta"] or {}) and g["workspace"] == str(new):
+            await director.answer(g["id"], str(new))
+    return out
+
+
 @app.delete("/api/projects")
 async def remove_project(path: str) -> dict:
     return _set_projects([p for p in settings_store.get().get("projects", []) if p != path])
@@ -1073,6 +1206,14 @@ async def delete_schedule(sid: str) -> dict:
 
 
 # ---- MCP + phone replies ---------------------------------------------------
+@app.get("/api/mcp")
+async def mcp_info(request: Request, reveal: bool = False) -> dict:
+    """What a client needs to connect: the URL, the tool list and, on request, the bearer token."""
+    base = (public_url() or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', request.url.netloc)}").rstrip("/")
+    return {"url": f"{base}/mcp", "auth": bool(TOKEN), "token": TOKEN if reveal else "",
+            "tools": [t["name"] for t in mcp.TOOLS], "stdio": "claude mcp add desk -- desk-agent mcp"}
+
+
 @app.post("/mcp")
 async def mcp_endpoint(request: Request) -> Response:
     try:
@@ -1082,7 +1223,8 @@ async def mcp_endpoint(request: Request) -> Response:
     api = SimpleNamespace(db=db, orch=orch, director=director, version=__version__,
                           command=lambda text, mode, cwd: _run_command(text, mode, cwd=cwd, route=True))
     msgs = msg if isinstance(msg, list) else [msg]
-    out = [r for r in [await mcp.handle(m, api) for m in msgs] if r]
+    ro = request.query_params.get("scope") == "read"
+    out = [r for r in [await mcp.handle(m, api, read_only=ro) for m in msgs] if r]
     if not out:
         return Response(status_code=202)
     return JSONResponse(out if isinstance(msg, list) else out[0])

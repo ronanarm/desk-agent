@@ -2,7 +2,7 @@
 <html lang="en" data-theme="minimal">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Desk · Setup</title>
 <style>
   :root{--bg:#fafaf9;--fg:#0b0b0c;--dim:#6b6b70;--line:#d9d9d4;--panel:#fff;--panel2:#f1f1ee;--accent:#2a3dff;--warn:#b45309;--bad:#c62828;--ok:#15803d}
@@ -40,8 +40,19 @@
   .pill{font-size:10.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
   .pill.ok{color:var(--ok);border-color:var(--ok)} .pill.bad{color:var(--bad);border-color:var(--bad)}
   .hint{color:var(--dim);font-size:11.5px;margin-top:6px}
-  .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:9px 15px;border-radius:10px;font-size:13px;opacity:0;transition:.2s}
+  .toast{pointer-events:none;position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);max-width:92vw;background:var(--panel2);border:1px solid var(--line);padding:9px 15px;border-radius:10px;font-size:13px;opacity:0;transition:.2s}
   .toast.on{opacity:1}
+  /* Phones: the section menu becomes a scrolling chip row instead of a sticky, see-through column that
+     floated over the fields below it and ate their taps; fields are 16px so iOS doesn't zoom. */
+  @media(max-width:900px){
+    header{padding:10px calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left))}
+    main{padding:12px 12px calc(24px + env(safe-area-inset-bottom));gap:12px}
+    nav{position:static;flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:4px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+    nav::-webkit-scrollbar{display:none}
+    nav a{flex:none;border:1px solid var(--line);border-radius:999px;padding:6px 12px;white-space:nowrap}
+  }
+  @media(max-width:600px){.grid2{grid-template-columns:1fr}.item{flex-wrap:wrap}.item .right{margin-left:0}}
+  @media(pointer:coarse){input,select,textarea{font-size:16px}.btn{padding:10px 14px}}
 </style>
 </head>
 <body>

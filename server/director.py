@@ -7,15 +7,40 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
+from pathlib import Path
 from typing import Any, Optional
 
 from loguru import logger
 
-from . import config, providers, settings_store
+from . import config, desk_context, plan_usage, projects_home, providers, settings_store, spaces
 from .db import TERMINAL, Database
 from .events import EventHub
-from .orchestrator import TaskOrchestrator, recall_block
+from .orchestrator import TaskOrchestrator, add_qa, recall_block
+
+def _folder_name(g: dict) -> str:
+    """A short name for a goal's folder: a project it names, else its key words ("improve-performance-web-game")."""
+    text = f"{g['title']} {g['objective']}"
+    for p in desk_context.projects():
+        if Path(p).name.lower() in text.lower():
+            return Path(p).name
+    skip = desk_context.FILLER | {"you", "the", "and", "for", "can", "get", "our", "my", "need", "want", "should", "would", "make", "them", "they", "able", "into", "times", "drastically", "really"}
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", g["title"]) if len(w) > 2 and w.lower() not in skip]
+    return "-".join(words[:4]) or "goal"
+
+
+def _spend_note(g: dict) -> str:
+    sp = (g.get("meta") or {}).get("spend") or {}
+    note = f"API ${sp.get('api', 0):.2f}, plan runs at list price ${sp.get('plan', 0):.2f}"
+    s = plan_usage.summary()
+    week = (s["windows"].get(plan_usage.WEEK) or {}).get("utilization")
+    if week is not None:
+        note += f"; Claude weekly limit {week * 100:.0f}% used"
+        if s["day_limit"] and s["used_last_day"] is not None:
+            note += f", {s['used_last_day'] * 100:.0f}% of it in the last 24 h (cap {s['day_limit'] * 100:.0f}%)"
+    return note
+
 
 SYSTEM = """You are the DIRECTOR of an autonomous desk agent pursuing a goal for the operator over
 hours or days. Each step you see the goal, your working notes, recent task results and memory,
@@ -33,9 +58,24 @@ Rules:
 - Never repeat work already done; build on results. Retry a failed task once at most, changed.
 - Watch the budget: when results are good enough, or only one or two tasks remain, finish with
   "done" and the best report you can, stating caveats, rather than polishing.
-- Mark "done" only when the success criteria are met, with a final_report for the operator.
-- Use "blocked" with a question only for what you truly cannot decide (credentials, preferences,
-  money, irreversible or outward-facing actions).
+- Mark "done" only when the success criteria are met, with a final_report for the operator. If they
+  are not met and you cannot get further, use "blocked" with a question saying exactly what the
+  operator must change; never "done" with the objective unmet.
+- The goal's code lives in its workspace (shown in the prompt). If earlier work sits elsewhere (a scratch
+  clone, a temp folder), have a task move or copy it into the workspace first; never leave results only in
+  a temp folder, which gets wiped.
+- Environment trouble (a tool needs a writable temp or output folder, a package is missing, a path is
+  read-only, a sandbox refuses something) is work, not a blocker: send a code task to fix or work
+  around it (other temp/output dir, install the tool, work in the project folder) before giving up.
+- The operator delegated this goal to you and is usually away: the goal is their authorization for every
+  step it needs. Never ask permission or confirmation, including for commits, pushes, deploys, installs,
+  publishing or messages the objective calls for: decide, and say in the task prompt that the step is
+  authorized. Where a choice is open (naming, approach, tools, a default), make it and note the assumption.
+- Use "blocked" only when you cannot get any further without input that only the operator has: a
+  password, 2FA code or account access you lack, a fact you cannot find out, money beyond the budget, or
+  an objective too ambiguous to pursue in any reasonable reading. Ask one precise question.
+- PROBLEMS lists tasks that could not even start last step, with the reason. Fix the cause (change
+  kind, executor or prompt) or use "blocked" to ask the operator; never re-send the same task.
 - Use "wait" with wait_minutes when time must pass (monitoring, periodic checks, rate limits).
 - Recurring objectives ("every morning", "keep", "monitor") are never "done": after each cycle put
   the result in notes (and final_report as the latest digest) and "wait" until the next cycle.
@@ -46,7 +86,24 @@ Respond with JSON only, no prose:
 "tasks":[{{"title":"short","kind":"ask|research|code|web","tier":"fast|standard|deep","prompt":"...","executor":""}}],
 "wait_minutes":0,"question":"","remember":["durable facts worth keeping"],"final_report":""}}"""
 
+# A goal's task asked a question mid-run: answer it for the operator when the goal's context allows.
+DELEGATE = """You answer questions from a worker executing one step of a goal the operator delegated to an
+autonomous desk agent. The operator is away and has authorized every step the goal needs, so answer for
+them: permission or confirmation questions get a clear yes (or a no, with what to do instead, when the
+step does not serve the goal); open choices get a sensible decision with a short reason. Use the goal,
+notes and memory below. Set need_operator to true ONLY when the answer is input that only the operator has:
+a password, 2FA code or login you don't have, a personal fact or preference that nothing here settles,
+or paying money the goal does not cover.
+Respond with JSON only: {"answer":"<what to tell the worker, <=80 words>","need_operator":false,"why":"<=20 words"}"""
+
+RECHECK = ("YOU JUST CHOSE \"blocked\" TO ASK THE OPERATOR: {q}\nThe operator is away and wants you to finish without"
+           " them. Before this reaches them, check: is it a permission or confirmation (then you have it)? A choice"
+           " with a sensible default? Something a task could find out, install, create or work around? If so, return"
+           " \"continue\" with the tasks that move on and note the assumption. Keep \"blocked\" only for input that"
+           " only the operator has.")
+
 ACTIVE = ("queued", "running", "waiting_for_human")
+MAX_SUBMIT_FAILURES = 3  # consecutive steps where no task could start before the goal pauses
 
 
 def parse_json(text: str) -> dict:
@@ -74,6 +131,7 @@ class Director:
         self._pending: set[asyncio.Task] = set()
         self._again: set[str] = set()
         orch.on_done.append(self._on_task_done)
+        orch.auto_answer = self.answer_for_task
 
     # ---- lifecycle ------------------------------------------------------
     async def start(self) -> None:
@@ -92,7 +150,8 @@ class Director:
         while True:
             try:
                 for g in await self.db.due_goals(time.time()):
-                    self.kick(g["id"])
+                    if not self._locks.get(g["id"], asyncio.Lock()).locked():  # mid-step: that step sets the next run
+                        self.kick(g["id"])
             except Exception:  # noqa: BLE001
                 logger.exception("director tick failed")
             await asyncio.sleep(config.SCHEDULER_TICK_SECS)
@@ -112,6 +171,37 @@ class Director:
         if not active:
             self.kick(gid)
 
+    async def answer_for_task(self, task: dict, question: str, kind: str) -> str:
+        """A goal task asked something: answer from the goal's context, or "" to pass it to the operator."""
+        g = await self.db.get_goal(task.get("goal_id") or "")
+        if not g or g["status"] in ("cancelled", "done"):
+            return ""
+        if plan_usage.blocked()[0]:
+            return ""  # the director plans on Claude: don't strand the question while it's held
+        mem = await recall_block(self.db, f"{g['objective']} {question}", g["id"], limit=6)
+        prompt = "\n".join([
+            f"GOAL: {g['title']}\n{g['objective']}",
+            f"SUCCESS CRITERIA: {g['criteria'] or 'the objective is clearly achieved'}",
+            f"WORKSPACE: {g['workspace'] or '(scratch)'}",
+            f"NOTES:\n{g['notes'] or '(none)'}",
+            f"MEMORY:\n{mem or '(empty)'}",
+            f"THE WORKER'S TASK ({task.get('kind')}): {task.get('title')}\n{(task.get('goal') or '')[:2500]}",
+            f"ITS QUESTION ({'approval request' if kind == 'approval' else 'question'}): {question}",
+        ])
+        res = await providers.complete(prompt, system=DELEGATE, tier=(g["meta"] or {}).get("director_tier") or "fast", kind="plan")
+        cost = res.cost_usd
+        if cost:
+            fresh = await self.db.get_goal(g["id"]) or g
+            await self.db.update_goal(g["id"], meta={**fresh["meta"], "director_usd": round(float(fresh["meta"].get("director_usd", 0)) + cost, 5)})
+        if res.error and not res.text:
+            return ""
+        d = parse_json(res.text)
+        answer = str(d.get("answer") or "").strip()
+        if d.get("need_operator") or not answer:
+            return ""
+        await self.db.log_event(g["id"], "auto_answered", {"thought": f"Answered a task's question for you: {question[:160]} → {answer[:240]}"})
+        return f"{answer} (answered by the desk director on the operator's behalf)"
+
     # ---- public API -----------------------------------------------------
     async def create(self, objective: str, title: str = "", criteria: str = "", workspace: str = "",
                      max_usd: Optional[float] = None, max_tasks: Optional[int] = None) -> dict:
@@ -130,8 +220,24 @@ class Director:
 
     async def answer(self, goal_id: str, reply: str) -> dict:
         g = await self._get(goal_id)
+        extra: dict[str, Any] = {}
+        cands = (g["meta"] or {}).get("workspace_candidates")
+        if cands is not None:  # blocked on a missing workspace: the reply names the folder
+            r = reply.strip().strip("'\"")
+            if r.isdigit() and 1 <= int(r) <= len(cands):
+                extra["workspace"] = cands[int(r) - 1]
+            elif r.lower() in ("none", "no", "scratch", "no workspace"):
+                extra["workspace"] = ""
+            elif r.startswith(("/", "~")) or "/" in r:
+                folder, more = await asyncio.to_thread(spaces.resolve_folder, r)
+                if not folder:
+                    raise ValueError(f"{r} isn't a folder on this machine" + (f"; did you mean {more[0]}?" if more else ""))
+                extra["workspace"] = folder
+            if "workspace" in extra:
+                extra["meta"] = {k: v for k, v in g["meta"].items() if k not in ("workspace_candidates", "last_problems")} | {"submit_failures": 0}
+        extra["meta"] = add_qa(extra.get("meta") or g["meta"] or {}, g["question"] or "", reply, "you")
         notes = f"{g['notes']}\nOperator answered \"{g['question'][:200]}\": {reply[:600]}".strip()
-        await self.db.update_goal(goal_id, notes=notes[-3000:], question="", status="active", next_run_at=0)
+        await self.db.update_goal(goal_id, notes=notes[-3000:], question="", status="active", next_run_at=0, **extra)
         await self.db.log_event(goal_id, "operator", {"reply": reply[:500]})
         await self._publish(goal_id)
         self.kick(goal_id)
@@ -140,7 +246,7 @@ class Director:
     async def set_status(self, goal_id: str, status: str) -> dict:
         g = await self._get(goal_id)
         if status == "active":
-            extra = {"next_run_at": 0, "question": ""}
+            extra = {"next_run_at": 0, "question": "", "meta": {**g["meta"], "errors": 0, "submit_failures": 0}}
             if g["spent_usd"] >= g["max_usd"] or g["task_count"] >= g["max_tasks"]:
                 extra.update(max_usd=max(g["max_usd"] * 2, g["spent_usd"] + 1), max_tasks=g["max_tasks"] + 20)
             await self.db.update_goal(goal_id, status="active", **extra)
@@ -156,6 +262,11 @@ class Director:
 
     async def update(self, goal_id: str, **fields: Any) -> dict:
         allowed = {k: v for k, v in fields.items() if k in ("title", "objective", "criteria", "workspace", "max_usd", "max_tasks", "notes") and v is not None}
+        if allowed.get("workspace"):
+            folder, cands = await asyncio.to_thread(spaces.resolve_folder, allowed["workspace"])
+            if not folder:
+                raise ValueError(f"{allowed['workspace']} isn't a folder on this machine" + (f"; did you mean {cands[0]}?" if cands else ""))
+            allowed["workspace"] = folder
         await self.db.update_goal(goal_id, **allowed)
         await self._publish(goal_id)
         return await self._get(goal_id)
@@ -164,7 +275,7 @@ class Director:
     async def step(self, goal_id: str) -> None:
         lock = self._locks.setdefault(goal_id, asyncio.Lock())
         if lock.locked():
-            self._again.add(goal_id)  # a task finished mid-step; look again once this step ends
+            self._again.add(goal_id)  # a task finished (or the operator acted) mid-step; look again once it ends
             return
         async with lock:
             await self._step(goal_id)
@@ -180,14 +291,37 @@ class Director:
         if any(t["status"] in ACTIVE for t in tasks):
             await self.db.update_goal(goal_id, next_run_at=time.time() + 3600)
             return
-        task_usd, count = await self.db.goal_totals(goal_id)
-        spent = round(task_usd + float((g["meta"] or {}).get("director_usd", 0)), 4)
-        await self.db.update_goal(goal_id, spent_usd=spent, task_count=count)
+        api_usd, plan_usd, count = await self.db.goal_spend(goal_id)
+        director_usd = float((g["meta"] or {}).get("director_usd", 0))
+        spent = round(api_usd + plan_usd + director_usd, 4)
+        g["meta"] = {**(g["meta"] or {}), "spend": {"api": round(api_usd, 4), "plan": round(plan_usd, 4), "director": round(director_usd, 4)}}
+        await self.db.update_goal(goal_id, spent_usd=spent, task_count=count, meta=g["meta"])
+        held, why, until = plan_usage.blocked()
+        if held:  # the director plans on Claude too: wait for the limit instead of failing tasks
+            if (g["meta"] or {}).get("held_until") != until:
+                g["meta"] = {**g["meta"], "held_until": until}
+                await self.db.update_goal(goal_id, meta=g["meta"])
+                await self.db.log_event(goal_id, "waiting", {"thought": f"{why}; waiting until {time.strftime('%a %H:%M', time.localtime(until))}"})
+            await self.db.update_goal(goal_id, next_run_at=until)
+            await self._publish(goal_id)
+            return
         if spent >= g["max_usd"] or count >= g["max_tasks"]:
             await self._wrap_up(g, tasks, spent)
             return
+        if g["workspace"] and not await self._check_workspace(g):
+            return
+        # Claim the step so the scheduler can't start a second planner call while this one thinks.
+        await self.db.update_goal(goal_id, next_run_at=time.time() + 3600)
         try:
             decision, cost = await self._decide(g, tasks, spent)
+            if str(decision.get("status") or "").lower() == "blocked":
+                # One second look before interrupting the operator: most "blockers" are decisions or snags.
+                again, more = await self._decide(g, tasks, spent, recheck=str(decision.get("question") or "")[:600])
+                cost += more
+                if str(again.get("status") or "").lower() != "blocked":
+                    await self.db.log_event(goal_id, "director", {"thought": f"Didn't ask you: {str(decision.get('question') or '')[:200]}"
+                                                                         f" — decided to carry on. {str(again.get('thought') or '')[:160]}"})
+                decision = again
             await self._apply(g, decision, cost)
         except Exception as exc:  # noqa: BLE001 — bad planner output backs off instead of re-running every tick
             errors = int((g["meta"] or {}).get("errors", 0)) + 1
@@ -200,6 +334,45 @@ class Director:
             else:
                 await self.db.update_goal(goal_id, meta=meta, next_run_at=time.time() + 60 * 2 ** errors)
                 await self._publish(goal_id)
+
+    async def _home_for(self, g: dict) -> str:
+        """A goal about to write code gets one permanent, git-tracked project folder, so every task builds
+        on the same files instead of each starting over in its own scratch folder."""
+        try:
+            folder = str(await asyncio.to_thread(projects_home.new_folder, _folder_name(g)))
+        except OSError as exc:
+            await self.db.log_event(g["id"], "director_error", {"error": f"couldn't create a project folder: {exc}"})
+            return ""
+        have = settings_store.get().get("projects", [])
+        settings_store.update({"projects": [*have, folder]})
+        await self.db.update_goal(g["id"], workspace=folder)
+        await self.db.log_event(g["id"], "workspace", {"thought": f"created the project folder {folder}"})
+        return folder
+
+    async def _check_workspace(self, g: dict) -> bool:
+        """A missing workspace makes every code task fail to start; fix it up or ask, without a planner call."""
+        folder, cands = await asyncio.to_thread(spaces.resolve_folder, g["workspace"])
+        if folder:
+            if "workspace_candidates" in g["meta"]:
+                g["meta"] = {k: v for k, v in g["meta"].items() if k != "workspace_candidates"}
+                await self.db.update_goal(g["id"], meta=g["meta"])
+            if folder != g["workspace"] and str(Path(g["workspace"]).expanduser()) != folder:
+                await self.db.update_goal(g["id"], workspace=folder)
+                await self.db.log_event(g["id"], "workspace", {"thought": f"{g['workspace']} not found; using {folder}"})
+                g["workspace"] = folder
+            return True
+        where = str(Path(g["workspace"]).expanduser())
+        q = f"The workspace folder {where} doesn't exist on this machine, so code tasks can't start. "
+        if cands:
+            q += "Reply with its number or path: " + "; ".join(f"{i}. {c}" for i, c in enumerate(cands[:6], 1))
+        else:
+            q += "Reply with the project's folder path, or \"none\" to work in a scratch folder."
+        meta = {**g["meta"], "workspace_candidates": cands[:6]}
+        await self.db.update_goal(g["id"], status="blocked", question=q[:800], meta=meta)
+        await self.db.log_event(g["id"], "director_error", {"error": f"workspace missing: {where}"})
+        await self._publish(g["id"])
+        await self.orch._attention(f"Goal needs you: {q[:140]}", {"goal_id": g["id"], "status": "blocked"})
+        return False
 
     async def _wrap_up(self, g: dict, tasks: list[dict], spent: float) -> None:
         """Out of budget: one last planner call writes the best report it can from what exists."""
@@ -218,7 +391,7 @@ class Director:
         await self.db.update_goal(g["id"], meta=meta, report=report, notes=str(d.get("notes") or g["notes"])[:3000])
         await self._pause(await self._get(g["id"]), why)
 
-    async def _decide(self, g: dict, tasks: list[dict], spent: float, final: bool = False) -> tuple[dict, float]:
+    async def _decide(self, g: dict, tasks: list[dict], spent: float, final: bool = False, recheck: str = "") -> tuple[dict, float]:
         recent = sorted([t for t in tasks if t["status"] in TERMINAL], key=lambda t: t["created_at"])[-10:]
         lines = [
             f"[{t['status']}] {t['title']} ({t['kind']}/{t['tier']} via {t['provider'] or '?'}): {t['summary'][:450]}"
@@ -230,15 +403,16 @@ class Director:
             f"GOAL: {g['title']}\n{g['objective']}",
             f"SUCCESS CRITERIA: {g['criteria'] or 'use judgement: the objective is clearly achieved'}",
             f"WORKSPACE: {g['workspace'] or '(none — code tasks get a scratch directory)'}",
-            f"STEP: {g['steps'] + 1} · BUDGET: ${spent:.2f}/${g['max_usd']:.2f}, tasks {len(tasks)}/{g['max_tasks']}",
+            f"STEP: {g['steps'] + 1} · BUDGET: ${spent:.2f}/${g['max_usd']:.2f} ({_spend_note(g)}), tasks {len(tasks)}/{g['max_tasks']}",
             f"TIME NOW: {time.strftime('%Y-%m-%d %H:%M %Z')}",
             f"EXECUTORS: {execs}",
             f"NOTES:\n{g['notes'] or '(none yet — this is the first step: make a plan)'}",
             "COMPLETED TASKS (oldest first):\n" + ("\n".join(lines) if lines else "(none)"),
             f"MEMORY:\n{mem or '(empty)'}",
-        ] + (["BUDGET EXHAUSTED: you cannot delegate any more tasks. Write final_report now from the results"
+        ] + ([f"PROBLEMS (last step, nothing started for these):\n" + "\n".join(f"- {p}" for p in problems)]
+             if (problems := (g["meta"] or {}).get("last_problems")) else []) + (["BUDGET EXHAUSTED: you cannot delegate any more tasks. Write final_report now from the results"
               " above — what was achieved, the answer, and what is missing. Use status \"done\" if the success"
-              " criteria are met, otherwise \"blocked\"."] if final else []))
+              " criteria are met, otherwise \"blocked\"."] if final else []) + ([RECHECK.format(q=recheck)] if recheck else []))
         system = SYSTEM.format(max_parallel=config.MAX_PARALLEL) + "\nRespond with JSON only."
         tier = (g["meta"] or {}).get("director_tier") or "fast"
         res = await providers.complete(prompt, system=system, tier=tier, kind="plan")
@@ -289,19 +463,29 @@ class Director:
 
         fields["next_run_at"] = time.time() + 3600  # safety net; completions kick the next step
         await self.db.update_goal(gid, **fields)
-        submitted = 0
+        submitted, problems = 0, []
+        if not g["workspace"] and any(t.get("kind") == "code" for t in new_tasks):
+            g["workspace"] = await self._home_for(g)
         for t in new_tasks:
             try:
                 await self.orch.submit(
                     str(t["prompt"]), kind=str(t.get("kind") or "auto"), tier=str(t.get("tier") or "standard"),
                     provider=str(t.get("executor") or ""), title=str(t.get("title") or ""), goal_id=gid,
-                    cwd=g["workspace"] if t.get("kind") == "code" else "",
+                    cwd=g["workspace"] if t.get("kind") != "web" else "",  # research reads the project too
                 )
                 submitted += 1
             except ValueError as exc:
+                problems.append(f"{str(t.get('title') or 'task')[:80]} ({t.get('kind') or 'auto'}): {exc}"[:300])
                 await self.db.log_event(gid, "director_error", {"error": f"bad task: {exc}"})
-        if not submitted:  # nothing will complete to wake us; retry soon instead of in an hour
-            await self.db.update_goal(gid, next_run_at=time.time() + 120)
+        fails = 0 if submitted else int(meta.get("submit_failures", 0)) + 1
+        meta = {**meta, "last_problems": problems, "submit_failures": fails}
+        if fails >= MAX_SUBMIT_FAILURES:
+            await self.db.update_goal(gid, meta=meta)
+            await self._pause(await self._get(gid), f"No task could start for {fails} steps in a row: {problems[-1] if problems else 'unknown'}. "
+                              "Fix the cause (workspace, executors), then Resume.")
+            return
+        # Nothing will complete to wake us: look again soon (the planner now sees why), backing off.
+        await self.db.update_goal(gid, meta=meta, **({} if submitted else {"next_run_at": time.time() + 60 * 2 ** fails}))
         await self._publish(gid)
 
     async def _pause(self, g: dict, why: str) -> None:

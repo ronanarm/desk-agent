@@ -44,6 +44,9 @@ class RunSpec:
     json_schema: Optional[dict] = None
     persist: bool = True  # keep the session so it can be resumed (follow-ups, answers)
     cloud: str = ""  # Claude Code cloud session id to message instead of running locally
+    task: bool = False  # an operator's task (may get the executor's full harness), not an internal planning call
+    dirs: list[str] = field(default_factory=list)  # more folders the run may read and write (projects, the goal's folder)
+    mcp_config: str = ""  # an MCP config file to load in addition to the operator's own servers
 
 
 class Provider:

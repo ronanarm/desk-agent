@@ -8,6 +8,7 @@ import json
 from typing import Any
 
 PROTOCOL = "2025-03-26"
+SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 TOOLS = [
     {"name": "delegate", "description": "Hand work to desk, which runs it on the right executor and model in the background. "
@@ -23,7 +24,18 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "answer", "description": "Answer a question (or reply 'approve' / 'reject') for a waiting task or blocked goal.",
      "inputSchema": {"type": "object", "required": ["id", "text"], "properties": {"id": {"type": "string"}, "text": {"type": "string"}}}},
+    {"name": "follow_up", "description": "Continue a finished task's conversation in the same executor session, like replying in a chat. "
+     "Returns the id of the new turn to check with `status`.",
+     "inputSchema": {"type": "object", "required": ["id", "text"], "properties": {"id": {"type": "string", "description": "A completed task id"},
+                                                                                  "text": {"type": "string"}}}},
+    {"name": "cancel", "description": "Stop a queued or running task, or cancel a goal.",
+     "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}},
+    {"name": "recent", "description": "The latest finished results (title, status, short summary), newest first.",
+     "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 50}}}},
 ]
+
+
+READ_ONLY = ("status", "needs_you", "recent")
 
 
 def _text(s: str, error: bool = False) -> dict:
@@ -43,8 +55,13 @@ async def _call(name: str, a: dict, api: Any) -> dict:
                 return _text(json.dumps({"type": "task", "id": t["id"], "status": t["status"], "title": t["title"], "summary": t["summary"],
                                          "question": t["question"], "result": (t["result"] or "")[:4000]}))
             if g := await db.get_goal(ident):
-                return _text(json.dumps({"type": "goal", "id": g["id"], "status": g["status"], "title": g["title"], "question": g["question"],
-                                         "steps": g["steps"], "spent_usd": round(g["spent_usd"], 2), "report": (g["report"] or g["notes"])[:4000]}))
+                tasks = await db.list_tasks(12, goal_id=g["id"], light=True)
+                return _text(json.dumps({"type": "goal", "id": g["id"], "status": g["status"], "title": g["title"], "objective": g["objective"][:1000],
+                                         "workspace": g["workspace"], "question": g["question"], "steps": g["steps"],
+                                         "spent_usd": round(g["spent_usd"], 2), "max_usd": g["max_usd"],
+                                         "last_thought": (g["meta"] or {}).get("last_thought", ""), "notes": g["notes"][:2000],
+                                         "report": g["report"][:4000],
+                                         "tasks": [{"id": t["id"], "status": t["status"], "title": t["title"], "summary": (t["summary"] or "")[:300]} for t in tasks]}))
             return _text(f"No task or goal {ident}", True)
         goals = [g for g in await db.list_goals() if g["status"] in ("active", "blocked", "paused")]
         tasks = await db.tasks_with_status("queued", "running", "waiting_for_human")
@@ -70,23 +87,54 @@ async def _call(name: str, a: dict, api: Any) -> dict:
         except KeyError as exc:
             return _text(str(exc), True)
         return _text("Sent.")
+    if name == "follow_up":
+        ident, text = str(a.get("id", "")), str(a.get("text", "")).strip()
+        t = await db.get_task(ident)
+        if not t:
+            return _text(f"No task {ident}", True)
+        if not text:
+            return _text("empty message", True)
+        if t["status"] != "completed" or not t["session_id"]:
+            return _text(f"Task {ident} is {t['status']} and has no session to continue; use delegate instead.", True)
+        nt = await api.orch.followup(ident, text)
+        return _text(f"Started task {nt['id']}: continuing {t['title'][:80]}. Check it with status.")
+    if name == "cancel":
+        ident = str(a.get("id", ""))
+        if await db.get_task(ident):
+            t = await api.orch.cancel(ident)
+            return _text(f"Task {ident} is {t['status']}.")
+        if await db.get_goal(ident):
+            g = await api.director.set_status(ident, "cancelled")
+            return _text(f"Goal {ident} is {g['status']}.")
+        return _text(f"No task or goal {ident}", True)
+    if name == "recent":
+        try:
+            limit = max(1, min(50, int(a.get("limit", 10))))
+        except (TypeError, ValueError):
+            limit = 10
+        done = [t for t in await db.list_tasks(100, light=True) if t["status"] in ("completed", "failed", "cancelled")][:limit]
+        return _text(json.dumps([{"id": t["id"], "title": t["title"], "status": t["status"], "summary": (t["summary"] or "")[:400]}
+                                 for t in done]) if done else "Nothing has finished yet.")
     return _text(f"unknown tool {name}", True)
 
 
-async def handle(msg: dict, api: Any) -> dict | None:
+async def handle(msg: dict, api: Any, read_only: bool = False) -> dict | None:
     """One JSON-RPC message in, one response out (None for notifications)."""
     mid, method = msg.get("id"), msg.get("method", "")
     if mid is None:
         return None
     ok = lambda result: {"jsonrpc": "2.0", "id": mid, "result": result}  # noqa: E731
     if method == "initialize":
-        return ok({"protocolVersion": PROTOCOL, "capabilities": {"tools": {}}, "serverInfo": {"name": "desk-agent", "version": api.version}})
+        asked = str((msg.get("params") or {}).get("protocolVersion", ""))
+        return ok({"protocolVersion": asked if asked in SUPPORTED else PROTOCOL, "capabilities": {"tools": {}}, "serverInfo": {"name": "desk-agent", "version": api.version}})
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": [t for t in TOOLS if not read_only or t["name"] in READ_ONLY]})
     if method == "tools/call":
         p = msg.get("params") or {}
+        if read_only and p.get("name") not in READ_ONLY:
+            return ok(_text(f"{p.get('name')} is not available here: this connection is read-only", True))
         try:
             return ok(await _call(p.get("name", ""), p.get("arguments") or {}, api))
         except ValueError as exc:

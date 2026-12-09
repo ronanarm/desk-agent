@@ -1,4 +1,6 @@
+import json
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -65,9 +67,11 @@ def test_human_in_the_loop(client):
     tid = client.post("/api/tasks", json={"goal": "ASK_ME something", "kind": "ask"}).json()["id"]
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "waiting_for_human")
     assert "colour" in client.get(f"/api/tasks/{tid}").json()["question"]
-    assert client.post(f"/api/tasks/{tid}/answer", json={"reply": "blue"}).status_code == 200
+    r = client.post(f"/api/tasks/{tid}/answer", json={"reply": "blue"})
+    assert r.status_code == 200 and r.json()["status"] != "waiting_for_human" and not r.json()["question"]
     t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "completed" and x)
     assert "reply" in t["summary"]
+    assert [(x["q"], x["a"], x["by"]) for x in t["meta"]["qa"]] == [("Which colour should I use?", "blue", "you")]
 
 
 def test_failure_and_retry(client):
@@ -91,6 +95,78 @@ def test_goal_budget_pauses(client):
     p = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "paused" and x)
     assert "Budget" in p["question"]
     assert client.post(f"/api/goals/{g['id']}/cancel").json()["status"] == "cancelled"
+
+
+def test_goal_missing_workspace_asks_instead_of_looping(client, tmp_path):
+    g = client.post("/api/goals", json={"objective": "CODE_TASK speed up the game", "workspace": "/nonexistent/arcasia", "max_usd": 1}).json()
+    b = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "blocked" and x)
+    assert "doesn't exist" in b["question"] and b["steps"] == 0  # no planner call was spent
+    assert client.post(f"/api/goals/{g['id']}/answer", json={"reply": "/still/not/here"}).status_code == 400
+    proj = tmp_path / "arcasia"
+    proj.mkdir()
+    ans = client.post(f"/api/goals/{g['id']}/answer", json={"reply": str(proj)}).json()
+    assert ans["status"] == "active" and not ans["question"]
+    assert ans["meta"]["qa"][-1]["a"] == str(proj) and "doesn't exist" in ans["meta"]["qa"][-1]["q"]
+    done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
+    assert done["workspace"] == str(proj) and done["tasks"][0]["cwd"] == str(proj)
+
+
+def test_goal_workspace_resolves_by_project_name(client, tmp_path):
+    from server import spaces
+
+    proj = tmp_path / "code" / "Arcasia"
+    proj.mkdir(parents=True)
+    old = client.get("/api/settings").json()["projects"]
+    client.put("/api/settings", json={"projects": [str(proj)]})
+    try:
+        assert spaces.resolve_folder("/home/someone/arcasia") == (str(proj.resolve()), [str(proj.resolve())])
+        assert spaces.resolve_folder(str(proj))[0] == str(proj)
+        assert spaces.resolve_folder("/nope/zzz-unknown") == ("", [])
+        g = client.post("/api/goals", json={"objective": "CODE_TASK tidy", "workspace": "/home/someone/arcasia", "max_usd": 1}).json()
+        done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
+        assert done["workspace"] == str(proj.resolve())
+    finally:
+        client.put("/api/settings", json={"projects": old})
+
+
+def test_goal_tasks_that_cannot_start_pause_the_goal(client):
+    g = client.post("/api/goals", json={"objective": "BAD_TASK do something", "max_usd": 1}).json()
+    gid = g["id"]
+    wait_for(lambda: client.get(f"/api/goals/{gid}").json()["meta"].get("submit_failures") == 1)
+    meta = client.get(f"/api/goals/{gid}").json()["meta"]
+    assert "unknown kind" in meta["last_problems"][0]
+    for n in (2, 3):  # each retry is backed off; step it by hand instead of waiting minutes
+        client.post(f"/api/goals/{gid}/step")
+        wait_for(lambda: client.get(f"/api/goals/{gid}").json()["meta"].get("submit_failures") == n
+                 or client.get(f"/api/goals/{gid}").json()["status"] == "paused")
+    p = wait_for(lambda: (x := client.get(f"/api/goals/{gid}").json())["status"] == "paused" and x)
+    assert "No task could start" in p["question"] and p["steps"] == 3
+    assert client.post(f"/api/goals/{gid}/resume").json()["meta"]["submit_failures"] == 0
+    client.post(f"/api/goals/{gid}/cancel")
+
+
+def test_director_never_runs_two_steps_at_once(client):
+    import asyncio
+
+    from server.main import director
+
+    calls = []
+    real = director._decide
+
+    async def slow(*a, **k):
+        calls.append(1)
+        await asyncio.sleep(0.6)
+        return await real(*a, **k)
+
+    director._decide = slow
+    try:
+        g = client.post("/api/goals", json={"objective": "BAD_TASK slow planner", "max_usd": 1}).json()
+        wait_for(lambda: calls)
+        time.sleep(1.0)  # several scheduler ticks (0.2 s in tests) land while the planner is thinking
+        assert len(calls) == 1
+    finally:
+        director._decide = real
+        client.post(f"/api/goals/{g['id']}/cancel")
 
 
 def test_memory_crud_and_recall(client):
@@ -498,13 +574,24 @@ def _rpc(client, method, params=None, i=1):
 
 def test_mcp_delegate_and_status(client):
     assert _rpc(client, "initialize")["result"]["serverInfo"]["name"] == "desk-agent"
-    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer"}
+    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer", "follow_up", "cancel", "recent"}
     r = _rpc(client, "tools/call", {"name": "delegate", "arguments": {"text": "what is 2+2", "mode": "ask"}})["result"]
     tid = r["content"][0]["text"].split()[2].rstrip(":")
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] in ("completed", "failed"))
     st = _rpc(client, "tools/call", {"name": "status", "arguments": {"id": tid}})["result"]
     assert not st["isError"] and tid in st["content"][0]["text"]
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+    assert _rpc(client, "initialize", {"protocolVersion": "2025-06-18"})["result"]["protocolVersion"] == "2025-06-18"
+    assert _rpc(client, "initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"] == "2025-03-26"
+    rec = _rpc(client, "tools/call", {"name": "recent", "arguments": {"limit": 5}})["result"]
+    assert not rec["isError"] and tid in rec["content"][0]["text"]
+    if client.get(f"/api/tasks/{tid}").json()["session_id"]:
+        fu = _rpc(client, "tools/call", {"name": "follow_up", "arguments": {"id": tid, "text": "and 3+3?"}})["result"]
+        assert not fu["isError"], fu
+    assert _rpc(client, "tools/call", {"name": "cancel", "arguments": {"id": "nope"}})["result"]["isError"]
+    assert _rpc(client, "tools/call", {"name": "follow_up", "arguments": {"id": "nope", "text": "x"}})["result"]["isError"]
+    info = client.get("/api/mcp").json()
+    assert info["url"].endswith("/mcp") and "follow_up" in info["tools"] and info["token"] == ""
 
 
 def test_schedule_api(client):
@@ -536,8 +623,9 @@ def test_pwa_files(client):
 
 
 def test_approval_gate_for_scheduled_risky_task(client):
-    from server import links
+    from server import links, settings_store
 
+    settings_store.update({"approvals": {"mode": "risky"}})  # off by default; this checks the opt-in gate
     s = client.post("/api/schedules", json={"prompt": "Send an email to the team with the weekly summary", "cron": "weekly", "mode": "ask"}).json()
     tid = client.post(f"/api/schedules/{s['id']}/run").json()["task"]["id"]
     t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "waiting_for_human" and x)
@@ -547,6 +635,7 @@ def test_approval_gate_for_scheduled_risky_task(client):
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "failed")
     assert "not approved" in client.get(f"/api/tasks/{tid}").json()["summary"]
     client.delete(f"/api/schedules/{s['id']}")
+    settings_store.update({"approvals": {"mode": "off"}})
 
 
 def test_artifacts_diff_and_resolve(tmp_path):
@@ -577,6 +666,10 @@ def test_task_file_endpoint_and_projects(client, tmp_path):
     p = str(tmp_path / "made")
     assert str(p) in client.post("/api/projects", json={"path": p, "create": True}).json()["projects"]
     assert p not in client.delete("/api/projects", params={"path": p}).json()["projects"]
+    # folder suggestions for the New project dialog (once crashed: a route shadowed the claude_sessions module)
+    r = client.get("/api/projects/suggest")
+    assert r.status_code == 200 and isinstance(r.json()["folders"], list)
+    assert client.get("/api/claude-sessions").status_code == 200
 
 
 def test_route_to_project_or_personal(client, tmp_path):
@@ -665,6 +758,305 @@ def test_parent_links_chat_turns(client, tmp_path):
     first = client.post("/api/command", json={"text": "what is 6+6", "mode": "ask", "cwd": str(tmp_path)}).json()["task"]
     nxt = client.post("/api/command", json={"text": "and doubled?", "mode": "ask", "parent": first["id"]}).json()["task"]
     assert nxt["meta"]["parent"] == first["id"] and nxt["cwd"] == str(tmp_path)
+
+
+def test_claude_full_harness_command(monkeypatch):
+    from server import settings_store
+    from server.providers import claude_cli
+    from server.providers.base import RunSpec
+
+    p = claude_cli.ClaudeCLI()
+    monkeypatch.setattr(p, "binary", lambda: "claude")
+    monkeypatch.setattr(claude_cli, "can_bypass", lambda: True)
+    monkeypatch.setitem(settings_store.get(), "claude", {"access": "full"})
+
+    task = p.command(RunSpec(prompt="do it", tools="none", task=True, system="sys", max_turns=200))
+    assert "--strict-mcp-config" not in task and "--setting-sources" not in task and "--tools" not in task
+    assert task[task.index("--permission-mode") + 1] == "bypassPermissions"
+    assert "Bash(sudo:*)" in task and "AskUserQuestion" in task and task[-2:] == ["--", "do it"]
+    assert task[task.index("--append-system-prompt") + 1] == "sys"
+
+    internal = p.command(RunSpec(prompt="plan", tools="none", system="sys"))  # planner/voice stay lean
+    assert "--strict-mcp-config" in internal and internal[internal.index("--tools") + 1] == ""
+
+    monkeypatch.setattr(claude_cli, "can_bypass", lambda: False)  # root outside a sandbox
+    root = p.command(RunSpec(prompt="do it", task=True, max_turns=0))
+    assert root[root.index("--permission-mode") + 1] == "acceptEdits" and "Bash" in root and "--max-turns" not in root
+
+    monkeypatch.setitem(settings_store.get(), "claude", {"access": "lean"})
+    lean = p.command(RunSpec(prompt="do it", tools="research", task=True))
+    assert "--strict-mcp-config" in lean and lean[lean.index("--tools") + 1] == ",".join(claude_cli.RESEARCH_TOOLS)
+
+
+def test_claude_access_setting(client):
+    assert client.get("/api/settings").json()["claude"]["access"] == "full"
+    assert client.put("/api/settings", json={"claude": {"access": "lean", "mode": "api"}}).json()["claude"]["access"] == "lean"
+    s = client.put("/api/settings", json={"claude": {"access": "bogus"}}).json()["claude"]
+    assert s["access"] == "lean" and s["mode"] == "subscription"  # login mode can't be changed from here
+    client.put("/api/settings", json={"claude": {"access": "full"}})
+
+
+def test_general_question_gets_desk_state_and_tools(client, tmp_path):
+    """"A question in General about a goal, even misspelled, reaches the executor with that goal's details."""
+    from server.providers import mock
+
+    proj = tmp_path / "glimmerline"
+    proj.mkdir()
+    g = client.post("/api/goals", json={"objective": "Make glimmerline load quicker on cheap phones", "workspace": str(proj), "max_usd": 1}).json()
+    # research tasks of a goal run in its project folder too, not a scratch folder
+    t = wait_for(lambda: next((x for x in client.get("/api/tasks").json()["tasks"] if x["goal_id"] == g["id"]), None))
+    assert t["kind"] == "research" and t["cwd"] == str(proj)
+    wait_for(lambda: client.get(f"/api/goals/{g['id']}").json()["status"] in ("done", "blocked", "paused"), 15)
+
+    q = client.post("/api/command", json={"text": "what is the status of the glimerline work?", "mode": "ask"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{q['id']}").json()["status"] == "completed")
+    spec = next(s for s in reversed(mock.SEEN) if s.prompt.startswith("what is the status of the glimerline"))
+    assert "DESK STATE" in spec.prompt and f"GOAL {g['id']}" in spec.prompt  # matched despite the typo
+    assert "Make glimmerline load quicker" in spec.prompt and str(proj) in spec.prompt and "research it" in spec.prompt
+
+
+def test_mcp_read_only_scope(client):
+    rpc = lambda m, p=None: client.post("/mcp?scope=read", json={"jsonrpc": "2.0", "id": 1, "method": m, "params": p or {}}).json()["result"]
+    assert {t["name"] for t in rpc("tools/list")["tools"]} == {"status", "needs_you", "recent"}
+    assert rpc("tools/call", {"name": "delegate", "arguments": {"text": "x"}})["isError"]
+    assert not rpc("tools/call", {"name": "status", "arguments": {}})["isError"]
+    assert len(client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()["result"]["tools"]) > 3
+
+
+def test_executors_can_write_projects_and_tmp(monkeypatch):
+    from server import settings_store
+    from server.providers import claude_cli, codex_cli
+    from server.providers.base import RunSpec
+
+    p = claude_cli.ClaudeCLI()
+    monkeypatch.setattr(p, "binary", lambda: "claude")
+    monkeypatch.setattr(claude_cli, "can_bypass", lambda: True)
+    monkeypatch.setitem(settings_store.get(), "claude", {"access": "full"})
+    cmd = p.command(RunSpec(prompt="go", task=True, dirs=["/w/arcasia"], mcp_config="/d/desk-mcp.json"))
+    assert cmd[cmd.index("--add-dir") + 1] == "/w/arcasia" and cmd[cmd.index("--mcp-config") + 1] == "/d/desk-mcp.json"
+    assert json.loads(cmd[cmd.index("--settings") + 1]) == {"sandbox": {"filesystem": {"allowWrite": ["/tmp"]}}}
+    assert cmd[-2:] == ["--", "go"]
+
+    c = codex_cli.CodexCLI()
+    monkeypatch.setattr(c, "binary", lambda: "codex")
+    code = c.command(RunSpec(prompt="go", tools="agent", dirs=["/w/arcasia"]))
+    assert "sandbox_workspace_write.network_access=true" in code
+    assert 'sandbox_workspace_write.writable_roots=["/w/arcasia", "/tmp"]' in code
+    assert not any("writable_roots" in a for a in c.command(RunSpec(prompt="go", tools="research")))
+
+
+def test_missing_project_folder_recovers(client, tmp_path):
+    """A project folder that moved or never existed here must not make every message fail."""
+    from server.providers import mock
+
+    gone = "/nonexistent/zz/arcasia"
+    r = client.post("/api/command", json={"text": "how is the speedup going?", "mode": "ask", "cwd": gone}).json()["task"]
+    assert r["cwd"] == "" and r["meta"]["missing_cwd"] == gone
+    wait_for(lambda: client.get(f"/api/tasks/{r['id']}").json()["status"] == "completed")
+    spec = next(s for s in reversed(mock.SEEN) if s.prompt.startswith("how is the speedup going?"))
+    assert f"the project folder {gone}, which doesn't exist" in spec.prompt
+
+    real = tmp_path / "code" / "arcasia"
+    real.mkdir(parents=True)
+    client.post("/api/projects", json={"path": str(real)})
+    r = client.post("/api/command", json={"text": "what is 3+3", "mode": "ask", "cwd": gone}).json()["task"]
+    assert r["cwd"] == str(real.resolve()) and r["meta"]["moved_from"] == gone  # the one folder with that name
+
+    # a stale project: listed as missing, then pointed at its real folder, chats and all
+    stale = str(tmp_path / "old" / "lumen")
+    from server import settings_store
+    settings_store.update({"projects": [*settings_store.get()["projects"], stale]})
+    new = tmp_path / "new" / "lumen"
+    new.mkdir(parents=True)
+    t = client.post("/api/command", json={"text": "what is 4+4", "mode": "ask", "cwd": stale}).json()["task"]
+    g = client.post("/api/goals", json={"objective": "CODE_TASK tidy lumen", "workspace": stale, "max_usd": 1}).json()
+    wait_for(lambda: client.get(f"/api/goals/{g['id']}").json()["status"] == "blocked")
+    assert {m["path"] for m in client.get("/api/projects/missing").json()["missing"]} >= {stale}
+    assert client.post("/api/projects/relocate", json={"old": stale, "new": str(tmp_path / "nope")}).status_code == 400
+    out = client.post("/api/projects/relocate", json={"old": stale, "new": str(new)}).json()
+    assert str(new) in out["projects"] and stale not in out["projects"]
+    assert stale not in {m["path"] for m in client.get("/api/projects/missing").json()["missing"]}
+    assert client.get(f"/api/tasks/{t['id']}").json()["cwd"] == ""  # it ran in scratch; nothing to move
+    moved = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["workspace"] == str(new) and x)
+    assert moved["status"] != "blocked"  # the goal that asked where the folder went carries on
+
+
+def test_new_project_folder_and_scratch_rescue(client, tmp_path):
+    import os
+    import subprocess
+
+    from server import config, projects_home
+
+    root = projects_home.root()
+    out = client.post("/api/projects/new", json={"name": "My Game!"}).json()
+    made = out["path"]
+    assert made == str(root / "My-Game") and (root / "My-Game" / ".git").is_dir() and made in out["projects"]
+    assert client.post("/api/projects/new", json={"name": "My Game!"}).json()["path"] == str(root / "My-Game-2")
+    # a project whose folder vanished gets a fresh one in its place
+    from server import settings_store
+    lost = str(tmp_path / "gone" / "arcasia")
+    settings_store.update({"projects": [*settings_store.get()["projects"], lost]})
+    out = client.post("/api/projects/new", json={"name": "arcasia", "replace": lost}).json()
+    assert out["path"] in out["projects"] and lost not in out["projects"]
+
+    # work an agent left in a scratch folder: a clone with a commit on a branch
+    t = client.post("/api/command", json={"text": "CODE_TASK clone it", "mode": "task", "kind": "code"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{t['id']}").json()["status"] == "completed")
+    scratch = config.WORKDIR_ROOT / t["id"]
+    clone = scratch / "pixelart-ui-kit"
+    clone.mkdir(parents=True, exist_ok=True)
+    git = lambda *a: subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=clone, check=True, capture_output=True)
+    git("init", "-q", "-b", "perf/web-baseline")
+    (clone / "main.gd").write_text("extends Node")
+    git("add", ".")
+    git("commit", "-qm", "baseline")
+    items = client.get("/api/scratch").json()["items"]
+    mine = next(i for i in items if i["id"] == t["id"])
+    assert mine["task"]["id"] == t["id"] and mine["repos"][0]["branch"] == "perf/web-baseline" and mine["repos"][0]["last"] == "baseline"
+    out = client.post(f"/api/scratch/{t['id']}/keep", json={"name": "arcasia-recovered"}).json()
+    dest = Path(out["path"])
+    assert dest == root / "arcasia-recovered" and (dest / "main.gd").exists() and str(dest) in out["projects"]
+    assert not scratch.exists()  # only scaffolding was left, so it went
+    assert client.get(f"/api/tasks/{t['id']}").json()["cwd"] == str(dest)  # the chat follows the work
+    assert client.post("/api/scratch/nope/keep", json={}).status_code == 404
+
+    # cleanup: empty scratch folders go, anything with work stays, running tasks are left alone
+    empty, work, busy = (config.WORKDIR_ROOT / n for n in ("e1", "w1", "b1"))
+    for d in (empty, work, busy):
+        d.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+    (work / "notes.md").write_text("keep me")
+    old = time.time() - 10 * 86400
+    for d in (empty, work, busy):
+        for p in [*d.rglob("*"), d]:
+            os.utime(p, (old, old))
+    assert projects_home.prune({"b1"}) >= 1
+    assert not empty.exists() and work.exists() and busy.exists()
+
+
+def test_goal_that_writes_code_gets_a_project_folder(client):
+    from server import projects_home
+
+    g = client.post("/api/goals", json={"objective": "CODE_TASK build a tiny cli", "max_usd": 1}).json()
+    assert not g["workspace"]
+    t = wait_for(lambda: next((x for x in client.get("/api/tasks").json()["tasks"] if x["goal_id"] == g["id"]), None))
+    g = client.get(f"/api/goals/{g['id']}").json()
+    assert g["workspace"].startswith(str(projects_home.root())) and t["cwd"] == g["workspace"]
+    assert g["workspace"] in client.get("/api/settings").json()["projects"]
+
+
+def test_plan_limits_and_daily_share(monkeypatch):
+    from server import plan_usage, settings_store
+
+    plan_usage.reset_for_tests()
+    monkeypatch.setitem(settings_store.get(), "budget", {**settings_store.get()["budget"], "weekly_day_pct": 20})
+    now, reset = time.time(), time.time() + 3 * 86400
+    ev = lambda u, at, kind="seven_day", status="allowed", **k: plan_usage.record(
+        {"type": "rate_limit_event", "rate_limit_info": {"status": status, "rate_limit_type": kind, "utilization": u, "resets_at": reset, **k}}, now=at)
+    assert plan_usage.summary(now)["known"] is False and plan_usage.blocked(now)[0] is False
+    ev(0.30, now - 20 * 3600)
+    ev(0.41, now - 3600)
+    assert abs(plan_usage.used_last_day(now) - 0.11) < 1e-9 and not plan_usage.blocked(now)[0]
+    ev(0.52, now)  # 22 points in a day: over the 20% share
+    held, why, until = plan_usage.blocked(now)
+    assert held and "22%" in why and until > now
+    # a camelCase event without utilization keeps the last real number for that window
+    plan_usage.record({"type": "rate_limit_event", "rateLimitInfo": {"status": "allowed", "rateLimitType": "seven_day", "resetsAt": reset}}, now=now + 1)
+    assert plan_usage.summary(now + 1)["windows"]["seven_day"]["utilization"] == 0.52
+    monkeypatch.setitem(settings_store.get(), "budget", {**settings_store.get()["budget"], "weekly_day_pct": 0})
+    assert not plan_usage.blocked(now)[0]  # share cap off
+    ev(None, now, kind="five_hour", status="rejected")  # a used-up window holds Claude until it resets
+    assert plan_usage.blocked(now)[0] and "5-hour" in plan_usage.blocked(now)[1]
+    plan_usage.reset_for_tests()
+
+
+def test_claude_stream_reports_plan_limits(tmp_path, monkeypatch):
+    import asyncio
+
+    from server import plan_usage
+    from server.providers import claude_cli
+    from server.providers.base import RunSpec
+
+    plan_usage.reset_for_tests()
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\ncat <<'EOF'\n"
+                    '{"type":"system","subtype":"init","session_id":"s1","model":"m"}\n'
+                    '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rate_limit_type":"seven_day","utilization":0.8,"resets_at":1999999999}}\n'
+                    '{"type":"result","subtype":"success","result":"hi","session_id":"s1","total_cost_usd":0.12,"usage":{}}\n'
+                    "EOF\n")
+    fake.chmod(0o755)
+    p = claude_cli.ClaudeCLI()
+    monkeypatch.setattr(p, "binary", lambda: str(fake))
+    res = asyncio.run(p.run(RunSpec(prompt="x", cwd=str(tmp_path))))
+    assert res.text == "hi" and res.cost_usd == 0.12
+    w = plan_usage.summary()["windows"]["seven_day"]
+    assert w["utilization"] == 0.8 and w["status"] == "allowed_warning" and w["label"] == "weekly"
+    plan_usage.reset_for_tests()
+
+
+def test_goal_spend_counts_plan_runs_and_folder_names(tmp_path):
+    import asyncio
+
+    from server.db import Database
+    from server.director import _folder_name
+
+    async def go():
+        db = Database(str(tmp_path / "t.db"))
+        await db.connect()
+        g = await db.create_goal("speed", "speed it up")
+        for cost, billing in ((0.05, "api"), (0.49, "subscription"), (0.40, "subscription"), (1.0, "free")):
+            await db.create_task("t", "code", goal_id=g["id"], cost_usd=cost, billing=billing)
+        out = await db.goal_spend(g["id"]), await db.goal_totals(g["id"])
+        await db.close()
+        return out
+
+    (api, plan, n), (total, n2) = asyncio.run(go())
+    assert round(api, 2) == 0.05 and round(plan, 2) == 0.89 and n == n2 == 4 and round(total, 2) == 0.94
+    assert _folder_name({"title": "I need you to improve performance drastically on web, the game should be 3-4 times faster", "objective": ""}) == "improve-performance-web-game"
+
+
+def test_goals_run_without_asking(client, tmp_path, monkeypatch):
+    from server import settings_store
+    from server.providers import mock
+
+    # approvals are off by default, also for installs that saved the old "risky" default
+    assert client.get("/api/settings").json()["approvals"]["mode"] == "off"
+    old = tmp_path / "config.json"
+    old.write_text(json.dumps({"approvals": {"mode": "risky"}}))
+    saved = settings_store._cache
+    monkeypatch.setattr(settings_store, "CONFIG_PATH", old)
+    settings_store._cache = None
+    try:
+        assert settings_store.get()["approvals"] == {"mode": "off", "v": 2}
+        old.write_text(json.dumps({"approvals": {"mode": "risky", "v": 2}}))  # chosen after the change: kept
+        settings_store._cache = None
+        assert settings_store.get()["approvals"]["mode"] == "risky"
+    finally:
+        settings_store._cache = saved
+        monkeypatch.undo()
+
+    # a goal's task asks a question: the director answers it and the operator is never asked
+    g = client.post("/api/goals", json={"objective": "ASK_TASK pick a theme colour", "max_usd": 1}).json()
+    done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
+    tid = done["tasks"][0]["id"]
+    evs = client.get(f"/api/tasks/{tid}/events").json()["events"]
+    assert any(e["kind"] == "auto_answered" and "Use blue" in e["payload"]["a"] for e in evs)
+    assert client.get(f"/api/tasks/{tid}").json()["meta"]["qa"][0]["by"] == "director"
+    assert not any(e["kind"] == "waiting_for_human" for e in evs)
+    assert "Use blue" in client.get(f"/api/tasks/{tid}").json()["summary"]  # the reply reached the worker
+    assert any("operator delegated" in (sp.system or "") for sp in mock.SEEN)  # goal tasks are told not to ask permission
+
+    # what only the operator has still reaches them
+    g = client.post("/api/goals", json={"objective": "ASK_TASK OPERATOR_ONLY log in to the portal", "max_usd": 1}).json()
+    t = wait_for(lambda: next((t for t in client.get(f"/api/goals/{g['id']}").json()["tasks"] if t["status"] == "waiting_for_human"), None))
+    assert client.post(f"/api/tasks/{t['id']}/answer", json={"reply": "hunter2"}).status_code == 200
+    wait_for(lambda: client.get(f"/api/goals/{g['id']}").json()["status"] == "done", timeout=15)
+
+    # a "blocked" decision gets a second look before it interrupts the operator
+    g = client.post("/api/goals", json={"objective": "BLOCK_ME tidy the docs", "max_usd": 1}).json()
+    done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] in ("done", "blocked") and x, timeout=15)
+    assert done["status"] == "done"
+    assert any("Didn't ask you" in (e["payload"].get("thought") or "") for e in done["events"])
 
 
 def test_claude_mcp_opt_in(client):

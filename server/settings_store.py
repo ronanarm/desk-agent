@@ -39,19 +39,26 @@ DEFAULTS: dict[str, Any] = {
     "apis": [],
     # daily_usd caps real metered API spend; sub_daily_usd caps the list-price value of flat-rate
     # subscription usage (Claude plan, Codex…) per rolling 24 h, 0 = no cap. goal_usd is real money only.
-    "budget": {"daily_usd": 25.0, "sub_daily_usd": 0.0, "goal_usd": 5.0, "goal_max_tasks": 40},
+    # weekly_day_pct: the most of Claude's weekly plan limit runs may use in any 24 hours (0 = no limit)
+    "budget": {"daily_usd": 25.0, "sub_daily_usd": 0.0, "goal_usd": 5.0, "goal_max_tasks": 40, "weekly_day_pct": 20.0},
     "projects": [],
+    "projects_root": "",  # empty: DESK_PROJECTS_ROOT, ~/Projects by default
     "cloud_sessions": [],
     "mail": [],
     "calendar": [],
     "ssh": [],
-    "claude": {"mode": "subscription", "has_api_key": False},
+    # access: "full" runs your tasks with everything Claude Code has (your MCP servers, skills, plugins,
+    # CLAUDE.md, hooks, every tool, no permission prompts except the destructive deny-list);
+    # "lean" keeps quick answers tool-free and research web-only to save tokens.
+    "claude": {"mode": "subscription", "has_api_key": False, "access": "full"},
     "search": {"provider": "auto", "url": "", "enabled": True, "has_api_key": False},
     "remote": {"public_url": ""},
     "update": {"mode": "notify"},  # off | notify | auto (apply when idle)
     "briefing": {"enabled": True, "time": "07:30", "push": True, "speak": True, "last": ""},
-    "approvals": {"mode": "risky"},  # autonomous tasks (goal steps, schedules): off | risky (send/deploy/delete/pay...) | all
-    "mcp": {"allow": [], "servers": []},  # allow: Claude Code's own MCP servers (by `claude mcp list` name); servers: desk-managed remote ones
+    # Autonomous tasks (goal steps, schedules): off | risky (send/deploy/delete/pay...) | all. Off by default:
+    # a goal is the operator's authorization for its steps, and the director answers its tasks' questions.
+    "approvals": {"mode": "off", "v": 2},
+    "mcp": {"allow": [], "servers": []},  # allow: Claude Code's own MCP servers (by `claude mcp list` name, lean mode); servers: desk-managed remote ones
     "notify": {"browser": True, "ntfy_url": "", "ntfy_topic": ""},
     # Hands-free loop: "hey jarvis" wakes it; after a reply it listens briefly without the wake word.
     "voice": {"voice": "bm_george", "speed": 1.0, "address": "sir", "wake": True, "threshold": 0.5,
@@ -80,6 +87,8 @@ def _read() -> dict:
         except Exception:
             pass
     _cache = _merge(DEFAULTS, stored)
+    if int((stored.get("approvals") or {}).get("v") or 0) < 2:  # older installs saved the old "risky" default
+        _cache["approvals"] = {**_cache["approvals"], "mode": "off", "v": 2}
     return _cache
 
 
@@ -103,6 +112,9 @@ def public() -> dict:
     from server import spaces  # imports this module
 
     data["personal_dir"] = str(spaces.personal_dir())
+    from server import projects_home
+
+    data["projects_root_path"] = str(projects_home.root())
     return data
 
 
