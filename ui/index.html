@@ -637,9 +637,19 @@ function msgTask(t){
     :`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div></div>`;
   else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.summary||t.status)}</div><button class="link" data-open-task="${t.id}">Details</button>`;
   else body=`<div class="md">${md(t.summary||"Done.")}</div>${artChips(t)}${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
-  return `<div class="u" ${S.view==="session"?"":`data-sess="${rootOf(t).id}" title="Open this conversation"`}>${esc(t.goal)}</div><div class="a">${head}${body}</div>`;
+  return `<div class="u" ${S.view==="session"?"":`data-sess="${rootOf(t).id}" title="Open this conversation"`}>${esc(t.goal)}</div>${qaHtml(t)}<div class="a">${head}${body}</div>`;
 }
-const msgGoal=g=>`<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div><div class="a"><div class="mh">Goal · the director is on it</div>${goalCard(g,{answer:true})}</div>`;
+/* An answer was accepted: leave the field (live updates wait while you type in one) and show the new state now. */
+function answered(type,id,res){
+  const a=document.activeElement;if(a&&a.matches("input,textarea"))a.blur();
+  if(res&&res.id===id){if(type==="goal"){const g={...res};delete g.tasks;delete g.events;S.goals[id]={...S.goals[id],...g}}else S.tasks[id]={...S.tasks[id],...res}}
+  render();if(S.drawer?.id===id)refreshDrawer(true);
+}
+/* Questions asked along the way and their answers, as chat turns. */
+const qaHtml=it=>((it.meta||{}).qa||[]).map(x=>x.by==="director"
+  ?`<div class="a"><div class="mh">Asked · the director answered for you · ${ago(x.at)}</div><div class="md">${esc(x.q)}</div><div class="hint">↳ ${esc(x.a)}</div></div>`
+  :`<div class="a"><div class="mh">${it.objective!==undefined?"The director asked":"Asked you"} · ${ago(x.at)}</div><div class="md">${esc(x.q)}</div></div><div class="u">${esc(x.a)}</div>`).join("");
+const msgGoal=g=>`<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div>${qaHtml(g)}<div class="a"><div class="mh">Goal · ${g.status==="blocked"?"waiting for your answer":g.status==="active"?"the director is on it":esc(g.status)}</div>${goalCard(g,{answer:true})}</div>`;
 function chatHtml(p){
   const items=[...pTasks(p).filter(t=>!t.goal_id).map(t=>[t.created_at,msgTask(t)]),...pGoals(p).map(g=>[g.created_at,msgGoal(g)])].sort((a,b)=>a[0]-b[0]);
   if(items.length)return items.map(i=>i[1]).join("");
@@ -1185,7 +1195,7 @@ async function drawTask(id){
   $("#dx").onclick=closeDrawer;
   $$("[data-task-act]").forEach(b=>b.onclick=async()=>{try{const r=await post(`/api/tasks/${id}/${b.dataset.taskAct}`);S.tasks[r.id]=r;if(r.id!==id)openTask(r.id);else refreshDrawer(true)}catch(e){toast(e.message)}});
   if($("#copyRep"))$("#copyRep").onclick=()=>navigator.clipboard.writeText(t.result).then(()=>toast("Copied"));
-  if($("#dAnsGo")){const go=async()=>{const v=$("#dAns").value.trim();if(!v)return;await post(`/api/tasks/${id}/answer`,{reply:v});toast("Sent")};$("#dAnsGo").onclick=go;onEnter($("#dAns"),go);autoFocus($("#dAns"))}
+  if($("#dAnsGo")){const go=async()=>{const v=$("#dAns").value.trim();if(!v)return;try{answered("task",id,await post(`/api/tasks/${id}/answer`,{reply:v}));toast("Sent")}catch(x){toast(x.message)}};$("#dAnsGo").onclick=go;onEnter($("#dAns"),go);autoFocus($("#dAns"))}
   if($("#fuGo")){const go=async()=>{const v=$("#fu").value.trim();if(!v)return;const r=await post(`/api/tasks/${id}/followup`,{text:v});S.tasks[r.id]=r;openTask(r.id)};$("#fuGo").onclick=go;onEnter($("#fu"),go)}
   if($("#watch"))$("#watch").onclick=()=>watchBrowser(id);
 }
@@ -1220,7 +1230,7 @@ async function drawGoal(id){
   $("#gWsEdit").onclick=async()=>{const v=prompt("Project folder for this goal's code tasks (empty for a scratch folder):",g.workspace||"");if(v===null)return;
     try{const r=await api("/api/goals/"+id,{method:"PATCH",body:{workspace:v.trim()}});S.goals[id]={...S.goals[id],...r};toast("Workspace updated");refreshDrawer(true)}catch(e){toast(e.message)}};
   $("#gDel").onclick=async()=>{if(!confirm("Delete this goal? Its tasks stay in history."))return;await api("/api/goals/"+id,{method:"DELETE"});delete S.goals[id];closeDrawer();render(true)};
-  if($("#gAnsGo")){const go=async()=>{const v=$("#gAns").value.trim();if(!v)return;await post(`/api/goals/${id}/answer`,{reply:v});toast("Sent to director")};$("#gAnsGo").onclick=go;onEnter($("#gAns"),go)}
+  if($("#gAnsGo")){const go=async()=>{const v=$("#gAns").value.trim();if(!v)return;try{answered("goal",id,await post(`/api/goals/${id}/answer`,{reply:v}));toast("Sent to director")}catch(x){toast(x.message)}};$("#gAnsGo").onclick=go;onEnter($("#gAns"),go)}
 }
 
 /* ---------- voice ---------- */
@@ -1301,15 +1311,15 @@ document.addEventListener("click",async e=>{
   if(t.closest("#addProj,#addProj2"))return addProjectModal();
   const fl=t.closest("[data-fill]");if(fl){$("#mpPath").value=fl.dataset.fill;$("#mpPath").focus();return}
   const ar=t.closest("[data-art]");if(ar){e.stopPropagation();const[id,...rest]=ar.dataset.art.split("|");return openViewer(id,rest.join("|"))}
-  const ap=t.closest("[data-approve],[data-reject]");if(ap){e.stopPropagation();const yes=ap.dataset.approve!==undefined;await post(`/api/tasks/${ap.dataset.approve||ap.dataset.reject}/answer`,{reply:yes?"approve":"reject"}).catch(x=>toast(x.message));toast(yes?"Approved":"Rejected");return}
+  const ap=t.closest("[data-approve],[data-reject]");if(ap){e.stopPropagation();const yes=ap.dataset.approve!==undefined;const aid=ap.dataset.approve||ap.dataset.reject;try{answered("task",aid,await post(`/api/tasks/${aid}/answer`,{reply:yes?"approve":"reject"}));toast(yes?"Approved":"Rejected")}catch(x){toast(x.message)}return}
   const sr=t.closest("[data-sch-run]");if(sr){try{await post(`/api/schedules/${sr.dataset.schRun}/run`);toast("Started");reloadScheds(schedScope())}catch(x){toast(x.message)}return}
   const stg=t.closest("[data-sch-tog]");if(stg){await api(`/api/schedules/${stg.dataset.schTog}`,{method:"PATCH",body:{enabled:stg.dataset.on!=="1"}}).catch(x=>toast(x.message));return reloadScheds(schedScope())}
   const sd=t.closest("[data-sch-del]");if(sd){await api(`/api/schedules/${sd.dataset.schDel}`,{method:"DELETE"}).catch(x=>toast(x.message));return reloadScheds(schedScope())}
   if(t.closest("#sAdd")){const when=$("#sWhen").value,cron=when==="custom"?$("#sCron").value.trim():when,prompt=$("#sPrompt").value.trim();if(!prompt)return toast("Say what to run");
     try{await post("/api/schedules",{prompt,cron,cwd:S.view==="project"?S.proj:""});toast("Scheduled");reloadScheds(schedScope())}catch(x){toast(x.message)}return}
   const ex=t.closest("[data-example]");if(ex){const[m,x]=ex.dataset.example.split("|");S.mode=m;$$("#modeSeg button").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));$("#cmd").value=x;$("#cmd").dispatchEvent(new Event("input"));$("#cmd").focus();return}
-  const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){try{await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()});inp.value="";toast("Sent")}catch(x){toast(x.message)}}return}
-  const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){try{await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()});inp.value="";toast("Sent")}catch(x){toast(x.message)}}return}
+  const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){try{const r=await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()});inp.value="";answered("task",st.dataset.sendTask,r);toast("Sent")}catch(x){toast(x.message)}}return}
+  const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){try{const r=await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()});inp.value="";answered("goal",sg.dataset.sendGoal,r);toast("Sent to director")}catch(x){toast(x.message)}}return}
   const ga=t.closest("[data-goal-act]");if(ga){e.stopPropagation();try{const g=await post(`/api/goals/${ga.dataset.id}/${ga.dataset.goalAct}`);S.goals[g.id]=g;toast(`Goal ${ga.dataset.goalAct}`);render(true);refreshDrawer(true)}catch(x){toast(x.message)}return}
   const as=t.closest("[data-agent-send]");if(as){const[src,id]=as.dataset.agentSend.split("|");const inp=document.querySelector(`[data-agent="${CSS.escape(as.dataset.agentSend)}"]`);const text=inp?.value.trim();if(!text)return;
     try{const r=await post(`/api/agents/${src}/${encodeURIComponent(id)}/message`,{text});inp.value="";if(r.task){S.tasks[r.task.id]=r.task;openTask(r.task.id)}else toast("Sent")}catch(x){toast(x.message)}return}

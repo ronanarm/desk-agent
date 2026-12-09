@@ -67,9 +67,11 @@ def test_human_in_the_loop(client):
     tid = client.post("/api/tasks", json={"goal": "ASK_ME something", "kind": "ask"}).json()["id"]
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "waiting_for_human")
     assert "colour" in client.get(f"/api/tasks/{tid}").json()["question"]
-    assert client.post(f"/api/tasks/{tid}/answer", json={"reply": "blue"}).status_code == 200
+    r = client.post(f"/api/tasks/{tid}/answer", json={"reply": "blue"})
+    assert r.status_code == 200 and r.json()["status"] != "waiting_for_human" and not r.json()["question"]
     t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "completed" and x)
     assert "reply" in t["summary"]
+    assert [(x["q"], x["a"], x["by"]) for x in t["meta"]["qa"]] == [("Which colour should I use?", "blue", "you")]
 
 
 def test_failure_and_retry(client):
@@ -102,7 +104,9 @@ def test_goal_missing_workspace_asks_instead_of_looping(client, tmp_path):
     assert client.post(f"/api/goals/{g['id']}/answer", json={"reply": "/still/not/here"}).status_code == 400
     proj = tmp_path / "arcasia"
     proj.mkdir()
-    client.post(f"/api/goals/{g['id']}/answer", json={"reply": str(proj)})
+    ans = client.post(f"/api/goals/{g['id']}/answer", json={"reply": str(proj)}).json()
+    assert ans["status"] == "active" and not ans["question"]
+    assert ans["meta"]["qa"][-1]["a"] == str(proj) and "doesn't exist" in ans["meta"]["qa"][-1]["q"]
     done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
     assert done["workspace"] == str(proj) and done["tasks"][0]["cwd"] == str(proj)
 
@@ -1037,6 +1041,7 @@ def test_goals_run_without_asking(client, tmp_path, monkeypatch):
     tid = done["tasks"][0]["id"]
     evs = client.get(f"/api/tasks/{tid}/events").json()["events"]
     assert any(e["kind"] == "auto_answered" and "Use blue" in e["payload"]["a"] for e in evs)
+    assert client.get(f"/api/tasks/{tid}").json()["meta"]["qa"][0]["by"] == "director"
     assert not any(e["kind"] == "waiting_for_human" for e in evs)
     assert "Use blue" in client.get(f"/api/tasks/{tid}").json()["summary"]  # the reply reached the worker
     assert any("operator delegated" in (sp.system or "") for sp in mock.SEEN)  # goal tasks are told not to ask permission

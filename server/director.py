@@ -17,7 +17,7 @@ from loguru import logger
 from . import config, desk_context, plan_usage, projects_home, providers, settings_store, spaces
 from .db import TERMINAL, Database
 from .events import EventHub
-from .orchestrator import TaskOrchestrator, recall_block
+from .orchestrator import TaskOrchestrator, add_qa, recall_block
 
 def _folder_name(g: dict) -> str:
     """A short name for a goal's folder: a project it names, else its key words ("improve-performance-web-game")."""
@@ -235,6 +235,7 @@ class Director:
                 extra["workspace"] = folder
             if "workspace" in extra:
                 extra["meta"] = {k: v for k, v in g["meta"].items() if k not in ("workspace_candidates", "last_problems")} | {"submit_failures": 0}
+        extra["meta"] = add_qa(extra.get("meta") or g["meta"] or {}, g["question"] or "", reply, "you")
         notes = f"{g['notes']}\nOperator answered \"{g['question'][:200]}\": {reply[:600]}".strip()
         await self.db.update_goal(goal_id, notes=notes[-3000:], question="", status="active", next_run_at=0, **extra)
         await self.db.log_event(goal_id, "operator", {"reply": reply[:500]})
