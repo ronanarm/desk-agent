@@ -662,6 +662,7 @@ async def put_settings(body: dict) -> dict:
                 r[key] = list(allowed["routing"].pop(key))
     settings_store.update(allowed)
     providers.invalidate()
+    await orch.refresh_caps()  # a raised budget must lift the cap now, not at the next task start
     return settings_store.public()
 
 
