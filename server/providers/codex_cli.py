@@ -41,8 +41,8 @@ class CodexCLI(Provider):
             cmd += ["-c", 'web_search="live"']  # `--search` is a TUI-only flag
         if not spec.resume:
             cmd += ["-s", "workspace-write" if spec.tools == "agent" else "read-only"]
-            if spec.tools == "agent":
-                cmd += ["-c", "sandbox_workspace_write.network_access=true",
+            if spec.tools == "agent":  # unattended: never stop for an approval nobody can give
+                cmd += ["-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=true",
                         "-c", f"sandbox_workspace_write.writable_roots={json.dumps([*spec.dirs, '/tmp'])}"]
             if spec.cwd:
                 cmd += ["-C", spec.cwd]

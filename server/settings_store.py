@@ -55,7 +55,9 @@ DEFAULTS: dict[str, Any] = {
     "remote": {"public_url": ""},
     "update": {"mode": "notify"},  # off | notify | auto (apply when idle)
     "briefing": {"enabled": True, "time": "07:30", "push": True, "speak": True, "last": ""},
-    "approvals": {"mode": "risky"},  # autonomous tasks (goal steps, schedules): off | risky (send/deploy/delete/pay...) | all
+    # Autonomous tasks (goal steps, schedules): off | risky (send/deploy/delete/pay...) | all. Off by default:
+    # a goal is the operator's authorization for its steps, and the director answers its tasks' questions.
+    "approvals": {"mode": "off", "v": 2},
     "notify": {"browser": True, "ntfy_url": "", "ntfy_topic": ""},
     # Hands-free loop: "hey jarvis" wakes it; after a reply it listens briefly without the wake word.
     "voice": {"voice": "bm_george", "speed": 1.0, "address": "sir", "wake": True, "threshold": 0.5,
@@ -84,6 +86,8 @@ def _read() -> dict:
         except Exception:
             pass
     _cache = _merge(DEFAULTS, stored)
+    if int((stored.get("approvals") or {}).get("v") or 0) < 2:  # older installs saved the old "risky" default
+        _cache["approvals"] = {**_cache["approvals"], "mode": "off", "v": 2}
     return _cache
 
 

@@ -619,8 +619,9 @@ def test_pwa_files(client):
 
 
 def test_approval_gate_for_scheduled_risky_task(client):
-    from server import links
+    from server import links, settings_store
 
+    settings_store.update({"approvals": {"mode": "risky"}})  # off by default; this checks the opt-in gate
     s = client.post("/api/schedules", json={"prompt": "Send an email to the team with the weekly summary", "cron": "weekly", "mode": "ask"}).json()
     tid = client.post(f"/api/schedules/{s['id']}/run").json()["task"]["id"]
     t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "waiting_for_human" and x)
@@ -630,6 +631,7 @@ def test_approval_gate_for_scheduled_risky_task(client):
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "failed")
     assert "not approved" in client.get(f"/api/tasks/{tid}").json()["summary"]
     client.delete(f"/api/schedules/{s['id']}")
+    settings_store.update({"approvals": {"mode": "off"}})
 
 
 def test_artifacts_diff_and_resolve(tmp_path):
@@ -1007,3 +1009,46 @@ def test_goal_spend_counts_plan_runs_and_folder_names(tmp_path):
     (api, plan, n), (total, n2) = asyncio.run(go())
     assert round(api, 2) == 0.05 and round(plan, 2) == 0.89 and n == n2 == 4 and round(total, 2) == 0.94
     assert _folder_name({"title": "I need you to improve performance drastically on web, the game should be 3-4 times faster", "objective": ""}) == "improve-performance-web-game"
+
+
+def test_goals_run_without_asking(client, tmp_path, monkeypatch):
+    from server import settings_store
+    from server.providers import mock
+
+    # approvals are off by default, also for installs that saved the old "risky" default
+    assert client.get("/api/settings").json()["approvals"]["mode"] == "off"
+    old = tmp_path / "config.json"
+    old.write_text(json.dumps({"approvals": {"mode": "risky"}}))
+    saved = settings_store._cache
+    monkeypatch.setattr(settings_store, "CONFIG_PATH", old)
+    settings_store._cache = None
+    try:
+        assert settings_store.get()["approvals"] == {"mode": "off", "v": 2}
+        old.write_text(json.dumps({"approvals": {"mode": "risky", "v": 2}}))  # chosen after the change: kept
+        settings_store._cache = None
+        assert settings_store.get()["approvals"]["mode"] == "risky"
+    finally:
+        settings_store._cache = saved
+        monkeypatch.undo()
+
+    # a goal's task asks a question: the director answers it and the operator is never asked
+    g = client.post("/api/goals", json={"objective": "ASK_TASK pick a theme colour", "max_usd": 1}).json()
+    done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
+    tid = done["tasks"][0]["id"]
+    evs = client.get(f"/api/tasks/{tid}/events").json()["events"]
+    assert any(e["kind"] == "auto_answered" and "Use blue" in e["payload"]["a"] for e in evs)
+    assert not any(e["kind"] == "waiting_for_human" for e in evs)
+    assert "Use blue" in client.get(f"/api/tasks/{tid}").json()["summary"]  # the reply reached the worker
+    assert any("operator delegated" in (sp.system or "") for sp in mock.SEEN)  # goal tasks are told not to ask permission
+
+    # what only the operator has still reaches them
+    g = client.post("/api/goals", json={"objective": "ASK_TASK OPERATOR_ONLY log in to the portal", "max_usd": 1}).json()
+    t = wait_for(lambda: next((t for t in client.get(f"/api/goals/{g['id']}").json()["tasks"] if t["status"] == "waiting_for_human"), None))
+    assert client.post(f"/api/tasks/{t['id']}/answer", json={"reply": "hunter2"}).status_code == 200
+    wait_for(lambda: client.get(f"/api/goals/{g['id']}").json()["status"] == "done", timeout=15)
+
+    # a "blocked" decision gets a second look before it interrupts the operator
+    g = client.post("/api/goals", json={"objective": "BLOCK_ME tidy the docs", "max_usd": 1}).json()
+    done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] in ("done", "blocked") and x, timeout=15)
+    assert done["status"] == "done"
+    assert any("Didn't ask you" in (e["payload"].get("thought") or "") for e in done["events"])
