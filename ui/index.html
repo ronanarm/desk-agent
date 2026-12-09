@@ -358,6 +358,18 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .mrow{padding:9px 0;border-bottom:1px solid var(--line);align-items:center;gap:10px;cursor:pointer}
+.gbar{display:flex;align-items:center;gap:20px;flex:none;height:34px;padding:0 24px;border-bottom:1px solid var(--line);background:var(--bg);font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;cursor:pointer}
+.gbar[hidden]{display:none}.gbar .g{display:flex;align-items:center;gap:7px}.gbar b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}.gbar .sp{flex:1}
+.gbar .mini{width:64px;height:5px;background:var(--panel2);border-radius:99px;overflow:hidden}.gbar .mini i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.gbar .warn,.gbar .warn b{color:var(--warn)}
+@media(max-width:800px){.gbar{display:none}}
+.usage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.ucard{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0}.ucard:last-child:nth-child(odd){grid-column:1/-1}
+.ucard h4{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--dim);display:flex;align-items:center;gap:8px}
+.ugauge{display:flex;gap:16px;align-items:center}.ulines{display:flex;flex-direction:column;gap:4px;font-size:13px;min-width:0}.ulines .warn{color:var(--warn)}
+.uchart{display:block;overflow:visible}.legend{margin-left:auto;font-weight:400;color:var(--faint);display:flex;align-items:center;gap:5px}.legend i{width:8px;height:8px;border-radius:2px;display:inline-block}
+.umrow{display:grid;grid-template-columns:minmax(80px,150px) 1fr 56px 30px;gap:4px 10px;align-items:center;margin:5px 0;font-size:12.5px}.umrow .bar{margin:0}.umrow .hint{text-align:right}
+@media(max-width:1000px){.usage{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -385,6 +397,7 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
   </nav>
   <div class="col">
     <header class="topbar"><button class="iconbtn" id="menuBtn" aria-label="Menu">☰</button><div class="tb-title" id="tbTitle">desk</div><button class="iconbtn" id="tbNew" aria-label="New chat" title="New chat">✎</button></header>
+    <div class="gbar" id="gbar" hidden title="Open the dashboard"></div>
     <main id="main"><div class="page" id="page"></div></main>
     <div class="footbar" id="footbar" hidden><button class="tolatest" id="toLatest" hidden aria-label="Jump to latest">↓</button><div class="dock-in" id="dock"></div></div>
   </div>
@@ -738,6 +751,54 @@ function planHtml(u){
     :`Last 24 h used <b>${pctOf(u.used_last_day)}</b> of the weekly limit${u.day_limit?` · your cap ${pctOf(u.day_limit)}`:""}.`;
   return ws.map(row).join("")+`<p class="hint" style="margin:6px 0 0">${day}${u.blocked?` <b class="warn">Claude is held back: ${esc(u.why)}, until ${new Date(u.until*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})}.</b>`:""}</p>`}
 async function loadPlan(){const box=$("#planBox");if(!box)return;try{box.innerHTML=planHtml(await api("/api/plan-usage"))}catch{}}
+// ---- usage: slim top bar (desktop) and dashboard charts, plain SVG ----
+const resetIn=t=>{const s=t-Date.now()/1000;if(s<=0)return"now";const h=s/3600;return h>=48?`${Math.round(h/24)} d`:h>=1?`${Math.floor(h)} h ${Math.round(s%3600/60)} m`:`${Math.max(1,Math.round(s/60))} m`};
+const dayName=d=>new Date(d+"T12:00").toLocaleDateString([],{weekday:"short"});
+const usagePct=w=>w&&w.utilization!=null?Math.min(100,w.utilization*100):null;
+function spark(vals,w=64,h=16){const m=Math.max(...vals,.01),n=vals.length,pts=vals.map((v,i)=>`${(1+i*(w-2)/(n-1||1)).toFixed(1)},${(h-2-v/m*(h-4)).toFixed(1)}`).join(" ");
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/></svg>`}
+function gbarHtml(u){
+  const W=u.plan?.windows||{},wk=W.seven_day,fh=W.five_hour,cap=+(u.budget?.sub_daily_usd)||0,sp=u.spent||{},
+    run=tasks().filter(t=>["running","queued"].includes(t.status)).length,
+    needs=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length,
+    gauge=(label,pct,tip)=>`<span class="g" title="${esc(tip)}">${label}<span class="mini"><i style="width:${pct}%;${pct>=80?"background:var(--warn)":""}"></i></span><b>${Math.round(pct)}%</b></span>`,
+    wp=usagePct(wk),fp=usagePct(fh);
+  return [
+    wp!=null?gauge("Week",wp,`Claude weekly limit${wk.resets_at?" · resets in "+resetIn(wk.resets_at):""}`)
+      :`<span class="g" title="Claude Code hasn't reported weekly use yet, so this is the list-price value of the last 7 days">Week <b>≈${money(u.week.sub)}</b>${spark(u.daily.slice(-7).map(d=>d.sub+d.api))}</span>`,
+    fp!=null?gauge("5 h",fp,`Claude 5-hour window${fh.resets_at?" · resets in "+resetIn(fh.resets_at):""}`):"",
+    cap?gauge("Today",Math.min(100,(sp.subscription||0)/cap*100),`≈${money(sp.subscription)} of your ${money(cap)} daily plan cap`):`<span class="g">Today <b>≈${money(sp.subscription)}</b></span>`,
+    sp.api>0?`<span class="g">API <b>${money(sp.api)}</b></span>`:"",
+    u.capped?.length?`<span class="g warn" title="Raise it in Settings → Budget">Cap reached: ${esc(u.capped.join(", "))}</span>`:"",
+    u.plan?.blocked?`<span class="g warn" title="${esc(u.plan.why)}">Claude held back · ${resetIn(u.plan.until)}</span>`:"",
+    `<span class="sp"></span>`,
+    run?`<span class="g"><span class="dot run"></span><b>${run}</b> running</span>`:"",
+    needs?`<span class="g warn"><b>${needs}</b> need you</span>`:""].join("")}
+function usageHtml(u){
+  const W=u.plan?.windows||{},wk=W.seven_day,fh=W.five_hour,cap=+(u.budget?.sub_daily_usd)||0,wp=usagePct(wk),fp=usagePct(fh),D=u.daily,n=D.length;
+  const R=44,C=2*Math.PI*R,ring=`<svg viewBox="0 0 110 110" width="116" height="116"><circle cx="55" cy="55" r="${R}" fill="none" stroke="var(--panel2)" stroke-width="10"/>${wp==null?"":`<circle cx="55" cy="55" r="${R}" fill="none" stroke="${wp>=80?"var(--warn)":"var(--accent)"}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(C*wp/100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 55 55)"/>`}<text x="55" y="62" text-anchor="middle" font-size="22" font-weight="600" fill="var(--fg)">${wp==null?"–":Math.round(wp)+"%"}</text></svg>`;
+  const plan=`<div class="ucard"><h4>Claude plan · this week</h4><div class="ugauge">${ring}<div class="ulines">
+    ${wp!=null?`<div><b>${Math.round(100-wp)}%</b> left${wk.resets_at?` · resets in ${resetIn(wk.resets_at)}`:""}</div>`:`<div>Claude Code hasn't reported weekly use yet.</div><div class="hint">It arrives with Claude runs. Until then the charts show list-price value.</div>`}
+    ${fp!=null?`<div>5-hour window: <b>${Math.round(fp)}%</b>${fh.resets_at?` · resets in ${resetIn(fh.resets_at)}`:""}</div>`:""}
+    <div>Last 7 days: <b>≈${money(u.week.sub)}</b> plan value${u.week.api?` · ${money(u.week.api)} API`:""} · ${u.week.tasks} tasks</div>
+    ${u.plan?.used_last_day!=null?`<div>Last 24 h used <b>${pctOf(u.plan.used_last_day)}</b> of the week${u.plan.day_limit?` (cap ${pctOf(u.plan.day_limit)})`:""}</div>`:""}
+    ${u.plan?.blocked?`<div class="warn"><b>Held back:</b> ${esc(u.plan.why)}</div>`:""}</div></div></div>`;
+  const Wd=560,H=150,pad=22,mx=Math.max(...D.map(d=>d.sub+d.api),cap||0,.01)*1.12,bw=Wd/n,hh=v=>v/mx*(H-pad-6),yy=v=>H-pad-hh(v);
+  const bars=D.map((d,i)=>{const x=i*bw+bw*.18,w=bw*.64,hs=hh(d.sub),ha=hh(d.api),tip=`${dayName(d.day)} ${d.day.slice(5)}: ≈${money(d.sub)} plan${d.api?` · ${money(d.api)} API`:""} · ${d.tasks} tasks`;
+    return `<g><title>${esc(tip)}</title><rect x="${x}" y="${H-pad-hs}" width="${w}" height="${hs}" rx="2" fill="var(--accent)"/><rect x="${x}" y="${H-pad-hs-ha}" width="${w}" height="${ha}" rx="2" fill="var(--run)"/>
+      <text x="${x+w/2}" y="${H-6}" text-anchor="middle" font-size="9.5" fill="var(--faint)">${dayName(d.day)}</text></g>`}).join("");
+  const capLine=cap?`<line x1="0" x2="${Wd}" y1="${yy(cap)}" y2="${yy(cap)}" stroke="var(--warn)" stroke-dasharray="4 3"/><text x="${Wd-2}" y="${yy(cap)-4}" text-anchor="end" font-size="9.5" fill="var(--warn)">daily cap ${money(cap)}</text>`:"";
+  const daily=`<div class="ucard"><h4>Daily spend · ${n} days <span class="legend"><i style="background:var(--accent)"></i>plan value <i style="background:var(--run)"></i>API</span></h4><svg viewBox="0 0 ${Wd} ${H}" width="100%" class="uchart">${bars}${capLine}</svg></div>`;
+  const bm=u.by_model.slice(0,8),top=Math.max(...bm.map(m=>m.usd),.01);
+  const models=`<div class="ucard"><h4>By model · 7 days</h4>${bm.length?bm.map(m=>`<div class="umrow"><span class="mono" title="${esc(m.provider)}">${esc(m.model||m.provider)}</span><div class="bar"><i style="width:${m.usd/top*100}%"></i></div><b>${money(m.usd)}</b><span class="hint">${m.tasks}</span></div>`).join(""):`<p class="hint">No runs yet.</p>`}</div>`;
+  const hist=u.history||[];let trend="";
+  if(hist.length>=2){const t0=hist[0][0],t1=hist[hist.length-1][0],px=t=>6+(t-t0)/((t1-t0)||1)*548,py=v=>96-v*88,pts=hist.map(h=>`${px(h[0]).toFixed(1)},${py(h[1]).toFixed(1)}`).join(" ");
+    trend=`<div class="ucard"><h4>Weekly limit used</h4><svg viewBox="0 0 560 100" width="100%" class="uchart"><line x1="0" x2="560" y1="${py(.8)}" y2="${py(.8)}" stroke="var(--line)" stroke-dasharray="3 3"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/></svg></div>`}
+  return plan+daily+models+trend}
+function paintUsage(){const u=S.usage,g=$("#gbar");if(!u||!g)return;
+  const h=gbarHtml(u);if(g._h!==h){g._h=h;g.innerHTML=h}g.hidden=false;
+  if($("#usage")){const x=usageHtml(u);if($("#usage")._h!==x){$("#usage")._h=x;$("#usage").innerHTML=x}}}
+async function loadUsage(){try{S.usage=await api("/api/usage?days=14&tz="+(-new Date().getTimezoneOffset()));paintUsage()}catch{}}
 const scratchLabel=i=>{const r=i.repos[0];return (r?r.path.split("/").pop():i.task?.title||i.id).slice(0,48)+(r?.branch?` · ${r.branch}`:"")+` · ${ago(i.mtime)}`};
 const bytes=n=>n>1e9?(n/1e9).toFixed(1)+" GB":n>1e6?(n/1e6).toFixed(1)+" MB":Math.max(1,Math.round(n/1e3))+" kB";
 async function loadScratch(){const box=$("#scratchList");if(!box)return;
@@ -876,7 +937,7 @@ function patchHTML(el,html){
 }
 const swapIn=patchHTML;
 function patchThread(th,h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;if(th._h!==h&&patchHTML(th,h)&&near)scrollEnd()}
-function softRender(){if(S.view==="project")projRefresh();if(S.view==="session")sessRefresh();if($("#live")&&S.view==="home")homeRefresh();if(S.view==="tasks")swapIn($("#taskList"),taskListHtml());if(S.view==="goals")swapIn($("#goalList"),goalListHtml())}
+function softRender(){paintUsage();if(S.view==="project")projRefresh();if(S.view==="session")sessRefresh();if($("#live")&&S.view==="home")homeRefresh();if(S.view==="tasks")swapIn($("#taskList"),taskListHtml());if(S.view==="goals")swapIn($("#goalList"),goalListHtml())}
 
 function home(page,full){
   if(!full&&page._k==="home"){homeRefresh();return}
@@ -886,6 +947,7 @@ function home(page,full){
   page.className="page wide";
   page.innerHTML=`<h1>${greet}${name?", "+esc(name):""}</h1><p class="sub">Your central board: every project, goal and schedule in one place.</p>
   <div id="stats">${homeStats()}</div>
+  <div class="usage" id="usage"></div>
   <div class="cols"><div class="l" id="live">${homeLive()}</div><aside class="r"><div id="side">${homeSide()}</div><div id="brief"></div><div id="schedBox">${schedHtml(null)}</div></aside></div>`;
   setDock(composerBox({id:"composer",tid:"cmd",ph:TOUCH?"Ask, delegate, or set a goal":"Ask, delegate, or set a goal. It goes to the right project on its own",seg:"modeSeg",send:"send",
     extra:`<button type="button" class="btn ghost sm" id="advBtn">Options</button>`,hint:`<span class="hint"><span class="kbd">↵</span> send · <span class="kbd">/</span> focus</span>`,
@@ -896,7 +958,7 @@ function home(page,full){
       <input class="f" id="optCwd" placeholder="Working folder (for code), e.g. ~/code/app" style="flex:1;min-width:200px" list="projList">
       <datalist id="projList">${(S.settings?.projects||[]).map(p=>`<option value="${esc(p)}">`).join("")}</datalist>
     </div>`}));
-  loadBrief();reloadScheds(null);
+  paintUsage();loadUsage();loadBrief();reloadScheds(null);
   autoFocus(wireComposer("cmd","send","modeSeg",send,300));
   $("#advBtn").onclick=()=>$("#adv").classList.toggle("on");
 }
@@ -1414,7 +1476,7 @@ async function refreshExecs(){
   document.documentElement.dataset.theme=localStorage.getItem("desk_theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");syncChrome();
   try{const a=await (await fetch("/api/auth"+(token()?"?token="+encodeURIComponent(token()):""))).json();S.loginMode=a.mode;if(a.required&&!a.ok){showLogin(a.mode);return}}catch{}
   try{S.settings=await api("/api/settings")}catch{}
-  await refreshExecs();setInterval(refreshExecs,30000);loadMissing();
+  await refreshExecs();loadUsage();setInterval(()=>{refreshExecs();loadUsage()},30000);$("#gbar").onclick=()=>setView("home");loadMissing();
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refreshExecs()});
   const q=new URLSearchParams(location.search),shared=["title","text","url"].map(k=>q.get(k)).filter(Boolean).join("\n");
   if(shared)history.replaceState(null,"","/"+location.hash);

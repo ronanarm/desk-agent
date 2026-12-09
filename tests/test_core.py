@@ -1164,3 +1164,11 @@ def test_mcp_header_server_and_validation(client):
         os.unlink(path)
     finally:
         client.delete("/api/mcp/servers/my-key")
+
+
+def test_usage_api(client):
+    client.post("/api/command", json={"text": "hello", "mode": "ask"})
+    u = client.get("/api/usage", params={"days": 7, "tz": 60}).json()
+    assert len(u["daily"]) == 7 and u["daily"][-1]["tasks"] >= 1
+    assert set(u["daily"][0]) == {"day", "sub", "api", "tasks", "tokens"} and "week" in u and "plan" in u and "budget" in u
+    assert client.get("/api/usage", params={"days": 999}).json()["daily"].__len__() == 60

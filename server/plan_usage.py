@@ -113,6 +113,11 @@ def blocked(now: Optional[float] = None) -> tuple[bool, str, float]:
     return False, "", 0.0
 
 
+def history() -> list[list[float]]:
+    """Weekly-window readings, [time, 0..1, resets_at], oldest first."""
+    return list(_load()["history"])
+
+
 def label(kind: str) -> str:
     return {"five_hour": "5-hour", "seven_day": "weekly", "seven_day_opus": "weekly Opus",
             "seven_day_sonnet": "weekly Sonnet", "overage": "extra usage"}.get(kind, kind)

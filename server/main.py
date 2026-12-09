@@ -837,6 +837,13 @@ async def plan_usage_status() -> dict:
     return plan_usage.summary()
 
 
+@app.get("/api/usage")
+async def usage(days: int = 14, tz: int = 0) -> dict:
+    """Everything the top bar and dashboard charts draw: daily spend, the 7-day model split, plan windows and caps."""
+    return {**await db.usage(max(1, min(days, 60)), tz), "plan": plan_usage.summary(), "history": plan_usage.history(),
+            "budget": settings_store.get().get("budget"), "spent": await db.spent_today(), "capped": sorted(providers._capped)}
+
+
 @app.get("/api/update")
 async def update_status(force: bool = False) -> dict:
     return await update.check(force)

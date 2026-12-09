@@ -224,6 +224,35 @@ class Database:
         counts = {x["status"]: x["n"] for x in await self._all("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status")}
         return {"today_tasks": r["n"], "today_usd": round(r["usd"], 4), "today_tokens": r["tok"], "by_status": counts}
 
+    async def usage(self, days: int = 14, tz_min: int = 0) -> dict:
+        """Spend per local day (subscription = list-price value of flat-rate runs, api = metered) and a 7-day split by model."""
+        import datetime
+
+        now, off = time.time(), tz_min * 60
+        today = int((now + off) // 86400)
+        daily = {today - i: {"sub": 0.0, "api": 0.0, "tasks": 0, "tokens": 0} for i in range(days)}
+        by: dict[tuple[str, str], dict] = {}
+        rows = await self._all("SELECT billing, provider, model, cost_usd, tokens_in + tokens_out AS tok, created_at FROM tasks WHERE created_at>=?",
+                               (now - days * 86400,))
+        for r in rows:
+            d = daily.get(int((r["created_at"] + off) // 86400))
+            kind = "sub" if r["billing"] == "subscription" else None if r["billing"] == "free" else "api"
+            cost = float(r["cost_usd"] or 0)
+            if d is not None:
+                d["tasks"] += 1
+                d["tokens"] += int(r["tok"] or 0)
+                if kind:
+                    d[kind] += cost
+            if r["created_at"] >= now - 7 * 86400:
+                m = by.setdefault((r["provider"] or "?", r["model"] or ""), {"provider": r["provider"] or "?", "model": r["model"] or "", "usd": 0.0, "tasks": 0, "billing": r["billing"]})
+                m["usd"] += cost
+                m["tasks"] += 1
+        out = [{"day": datetime.date.fromordinal(719163 + k).isoformat(), **{x: round(v, 4) if isinstance(v, float) else v for x, v in d.items()}}
+               for k, d in sorted(daily.items())]
+        week = out[-7:]
+        return {"daily": out, "by_model": sorted((dict(m, usd=round(m["usd"], 4)) for m in by.values()), key=lambda m: -m["usd"]),
+                "week": {"sub": round(sum(d["sub"] for d in week), 4), "api": round(sum(d["api"] for d in week), 4), "tasks": sum(d["tasks"] for d in week)}}
+
     async def session_ids(self) -> set[str]:
         rows = await (await self.conn.execute("SELECT DISTINCT session_id FROM tasks WHERE session_id != ''")).fetchall()
         return {r[0] for r in rows}
