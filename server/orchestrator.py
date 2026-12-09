@@ -160,13 +160,23 @@ class TaskOrchestrator:
             raise ValueError(f"unknown kind {kind}")
         if tier in ("auto", "", None):
             tier = pick_tier(prompt, kind)
+        meta = dict(meta or {})
         if cwd:
             cwd = str(Path(cwd).expanduser())
             if not Path(cwd).is_dir():
-                raise ValueError(f"working directory does not exist: {cwd}")
+                # Moved, renamed or written for another machine: use the one folder of that name if there is
+                # one. A goal's director asks the operator; anything else still runs, told what's missing.
+                found, cands = await asyncio.to_thread(spaces.resolve_folder, cwd)
+                if found:
+                    meta["moved_from"], cwd = cwd, found
+                elif goal_id:
+                    raise ValueError(f"working directory does not exist: {cwd}")
+                else:
+                    meta.update(missing_cwd=cwd, cwd_candidates=cands[:6])
+                    cwd = ""
         task = await self.db.create_task(
             prompt, kind, tier=tier, provider=provider, title=(title or _title(prompt))[:120], goal_id=goal_id,
-            cwd=cwd, session_id=resume, meta={**(meta or {}), "requested_provider": provider},
+            cwd=cwd, session_id=resume, meta={**meta, "requested_provider": provider},
         )
         await self.db.log_event(task["id"], "queued", {"kind": kind, "tier": tier})
         self._spawn(task["id"])
@@ -363,6 +373,13 @@ class TaskOrchestrator:
             parts.append(f"\nWorking directory: {task['cwd']}")
             if spaces.is_personal(task["cwd"]):
                 parts.append(await spaces.context(task["goal"]))
+        missing = (task["meta"] or {}).get("missing_cwd")
+        if missing:
+            cands = (task["meta"] or {}).get("cwd_candidates") or []
+            parts.append(f"\nNOTE: the operator meant the project folder {missing}, which doesn't exist on this machine"
+                         + (f" (folders with that name: {', '.join(cands)})" if cands else "") + ". You are in a scratch folder."
+                         " If the task needs the project, find it first (other folders, git remotes, ~/.claude/projects,"
+                         " GitHub) and work there, and tell the operator where it is so they can fix the project in desk.")
         if not task["goal_id"]:  # the operator's own question: it may well be about desk's goals and tasks
             parts.append(await desk_context.snapshot(self.db, task["goal"]))
         return "\n".join(p for p in parts if p) + CONTRACT

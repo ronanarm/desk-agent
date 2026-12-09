@@ -271,6 +271,14 @@ class Database:
     async def due_goals(self, now: float) -> list[dict]:
         return await self._all("SELECT * FROM goals WHERE status='active' AND next_run_at<=?", (now,))
 
+    async def move_folder(self, old: str, new: str) -> None:
+        """A project folder moved: point its chats, schedules and goals at the new place."""
+        for table, col in (("tasks", "cwd"), ("goals", "workspace"), ("schedules", "cwd")):
+            pre = old.rstrip("/") + "/"
+            await self.conn.execute(f"UPDATE {table} SET {col}=? || substr({col}, ?) WHERE {col}=? OR substr({col}, 1, ?)=?",
+                                    (new.rstrip("/"), len(old.rstrip("/")) + 1, old, len(pre), pre))
+        await self.conn.commit()
+
     async def delete_goal(self, goal_id: str) -> None:
         await self.conn.execute("DELETE FROM goals WHERE id=?", (goal_id,))
         await self.conn.commit()

@@ -187,6 +187,9 @@ h2{font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;color:var
 .addp{margin-left:auto;border:0;background:none;color:var(--dim);font-size:16px;cursor:pointer;border-radius:6px;width:22px;height:22px}
 .addp:hover{background:color-mix(in srgb,var(--fg) 9%,transparent)}
 .pn .pnm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pn .miss{color:var(--warn);font-weight:700;padding:0 4px}
+#pmiss{flex:1 0 100%;min-width:0;max-width:100%}#pmiss:empty{display:none}
+.warnbox{border-color:var(--warn);margin:0;overflow-wrap:anywhere}.phead .warnbox .hint,.warnbox .hint{white-space:normal;overflow:visible;text-overflow:clip}.warnbox .row{flex-wrap:wrap}
 #projNav{display:flex;flex-direction:column;gap:1px}
 /* stats */
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:22px 0 0}
@@ -545,7 +548,7 @@ const pAttn=p=>pTasks(p).filter(t=>t.status==="waiting_for_human").length+pGoals
 const pBusy=p=>pTasks(p).some(t=>["running","queued"].includes(t.status))||pGoals(p).some(g=>g.status==="active");
 const scrollEnd=(smooth)=>{const m=$("#main");m.scrollTo({top:m.scrollHeight,behavior:smooth?"smooth":"auto"});S.atEnd=true;$("#toLatest").hidden=true};
 function projNav(){$("#projNav").innerHTML=navSpaces().map(p=>{const a=pAttn(p);
-  return `<button class="nav-item pn ${S.view==="project"&&S.proj===p?"on":""}" data-proj="${esc(p)}" title="${esc(p)}"><span class="dot ${a?"warn":pBusy(p)?"run":""}"></span><span class="pnm">${esc(pname(p))}</span>${a?`<span class="n">${a}</span>`:""}</button>`}).join("")+`<button class="nav-item pn newp" id="addProj"><span class="plus">+</span><span class="pnm">New project</span></button>`}
+  return `<button class="nav-item pn ${S.view==="project"&&S.proj===p?"on":""}" data-proj="${esc(p)}" title="${esc(p)}"><span class="dot ${a?"warn":pBusy(p)?"run":""}"></span><span class="pnm">${esc(pname(p))}</span>${S.missing?.[p]?`<span class="miss" title="Folder not found on this machine">!</span>`:""}${a?`<span class="n">${a}</span>`:""}</button>`}).join("")+`<button class="nav-item pn newp" id="addProj"><span class="plus">+</span><span class="pnm">New project</span></button>`}
 function showModal(html,wide=false){const b=$("#mbox");b.className="mbox"+(wide?" wide":"");b.innerHTML=html;$("#modal").classList.add("on")}
 function closeModal(){$("#modal").classList.remove("on");$("#mbox").innerHTML=""}
 $("#modal").addEventListener("mousedown",e=>{if(e.target.id==="modal")closeModal()});
@@ -654,11 +657,13 @@ function projectView(page,full){
   page._k=key;page.className="page"+(tab==="chat"?" chat":" wide");
   const ch=chatHtml(p);
   page.innerHTML=`<div class="phead"><div><h1>${esc(pname(p))}</h1><div class="hint mono">${esc(p===PERS()?"Mail, calendar, money and your personal folder":p||"Questions and research without a project folder")}</div></div><span class="spacer"></span>${p&&p!==PERS()?`<button class="btn sm ghost" id="rmProj" title="Remove this project from desk">Remove</button>`:""}
+    <div id="pmiss"></div>
     <div class="seg" id="ptab">${["chat","files","overview"].map(x=>`<button data-t="${x}" class="${tab===x?"on":""}">${x[0].toUpperCase()+x.slice(1)}</button>`).join("")}</div></div>
     ${tab==="chat"?`<div class="thread" id="thread">${ch}</div>`:tab==="files"?`<div id="pfiles"><div class="empty">Loading…</div></div>`:`<div id="povr">${overviewHtml(p)}</div>`}`;
   setDock(tab==="chat"?composerBox({tid:"pcmd",ph:`Message ${pname(p)}: ask, delegate, or set a goal`,seg:"pmode",send:"psend",
     extra:`<button type="button" class="chip" id="pcont" hidden title="Reply inside the last conversation (same Claude/Codex session)">Continue chat</button>`}):"");
   if($("#rmProj"))$("#rmProj").onclick=()=>removeProjectModal(p);
+  if(p&&p!==PERS())loadMissing().then(()=>missBanner(p));
   $$("#ptab button").forEach(b=>b.onclick=()=>{S.ptab=b.dataset.t;S.fsub="";projectView(page,true)});
   if(tab==="chat"){
     $("#thread")._h=ch;const c=wireComposer("pcmd","psend","pmode",sendProject,240);
@@ -674,9 +679,27 @@ async function sendProject(){
   const c=$("#pcmd"),text=c.value.trim();if(!text)return;$("#psend").disabled=true;
   try{const last=S.cont!==false&&S.mode!=="goal"?lastThread(S.proj):null;
     const r=last?{task:await post(`/api/tasks/${last.id}/followup`,{text})}:await post("/api/command",{text,mode:S.mode,cwd:S.proj});c.value="";c.style.height="auto";setDraft(draftKey(),"");
-    if(r.goal)S.goals[r.goal.id]=r.goal;else S.tasks[r.task.id]=r.task;render();scrollEnd()}
+    if(r.goal)S.goals[r.goal.id]=r.goal;else{S.tasks[r.task.id]=r.task;folderNotice(r.task)}render();scrollEnd()}
   catch(e){toast(e.message)}finally{if($("#psend"))$("#psend").disabled=false}
 }
+
+/* ---------- projects whose folder isn't on this machine ---------- */
+async function loadMissing(){try{const r=await api("/api/projects/missing");S.missing=Object.fromEntries(r.missing.map(m=>[m.path,m.candidates]));projNav()}catch{}}
+function missBanner(p){const box=$("#pmiss");if(!box||S.proj!==p)return;const c=S.missing?.[p];
+  if(!c){box.innerHTML="";return}
+  box.innerHTML=`<div class="set warnbox"><h4>This folder isn't on this machine</h4>
+    <p class="hint mono" style="margin:4px 0 8px">${esc(p)}</p>
+    <p class="hint" style="margin:0 0 10px">Messages here still run, in a scratch folder, and the agent is asked to find the project. Point the project at its real folder to fix it for good; its chats, goals and schedules move with it.</p>
+    ${c.length?`<div class="chips" style="margin-bottom:8px">${c.map(f=>`<button class="chip" data-reloc="${esc(f)}">Use ${esc(f)}</button>`).join("")}</div>`:""}
+    <div class="row"><input class="f" id="relocPath" placeholder="Correct folder, e.g. ~/code/${esc(pname(p))}" autocomplete="off" spellcheck="false" style="flex:1;min-width:180px"><button class="btn primary" id="relocGo">Use this folder</button></div></div>`;
+  const go=async v=>{v=(v||"").trim();if(!v)return toast("Enter the folder path");
+    try{const before=S.settings.projects||[];S.settings=await post("/api/projects/relocate",{old:p,new:v});
+      const moved=(S.settings.projects||[]).find(x=>!before.includes(x))||v;S.missing={...S.missing,[p]:undefined};toast("Project moved");setView("project",moved)}
+    catch(e){toast(e.message)}};
+  box.querySelectorAll("[data-reloc]").forEach(b=>b.onclick=()=>go(b.dataset.reloc));$("#relocGo").onclick=()=>go($("#relocPath").value);onEnter($("#relocPath"),()=>go($("#relocPath").value));
+}
+// What happened to a folder that wasn't there, said once when the task starts.
+function folderNotice(t){const m=(t&&t.meta)||{};if(m.missing_cwd)toast(`${m.missing_cwd} isn't on this machine, so this runs in a scratch folder.`);else if(m.moved_from)toast(`${m.moved_from} wasn't found; using ${t.cwd}.`)}
 
 /* ---------- work directory browser ---------- */
 async function loadFiles(p,sub){
@@ -864,7 +887,7 @@ async function send(){
   const cwd=$("#optCwd").value.trim(),body={text,mode:S.mode,kind:$("#optKind").value,tier:$("#optTier").value,provider:$("#optProv").value,cwd,route:!cwd};
   $("#send").disabled=true;
   try{const r=await post("/api/command",body);cmd.value="";cmd.style.height="auto";setDraft("home","");
-    if(r.goal)S.goals[r.goal.id]=r.goal;else S.tasks[r.task.id]=r.task;
+    if(r.goal)S.goals[r.goal.id]=r.goal;else{S.tasks[r.task.id]=r.task;folderNotice(r.task)}
     const dest=projOf(r.goal?r.goal.workspace:r.task.cwd);
     toast(`→ ${pname(dest)}${r.routed?.why?` (${r.routed.why})`:""}`);if(r.goal){S.ptab="chat";setView("project",dest)}else setView("session",r.task.id);
   }catch(e){toast(e.message)}finally{$("#send").disabled=false}
@@ -1302,7 +1325,7 @@ async function refreshExecs(){
   document.documentElement.dataset.theme=localStorage.getItem("desk_theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");syncChrome();
   try{const a=await (await fetch("/api/auth"+(token()?"?token="+encodeURIComponent(token()):""))).json();S.loginMode=a.mode;if(a.required&&!a.ok){showLogin(a.mode);return}}catch{}
   try{S.settings=await api("/api/settings")}catch{}
-  await refreshExecs();setInterval(refreshExecs,30000);
+  await refreshExecs();setInterval(refreshExecs,30000);loadMissing();
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refreshExecs()});
   const q=new URLSearchParams(location.search),shared=["title","text","url"].map(k=>q.get(k)).filter(Boolean).join("\n");
   if(shared)history.replaceState(null,"","/"+location.hash);
