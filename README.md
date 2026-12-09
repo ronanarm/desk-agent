@@ -139,6 +139,11 @@ desk-agent update                                               # pull the lates
 | "Log in to my utility portal and download the latest bill" | **web**: the browser worker, which asks you to take over for logins |
 | "Keep an eye on the Python 3.15 release and summarise changes when it lands" | **goal**: the director plans, waits and checks back on a schedule |
 
+Questions about desk itself ("how is the arcasia speedup going?") work from any chat: every task
+you start gets a live summary of your goals, tasks and projects, with full detail on whatever the
+question names (typos included). With full access, Claude Code also gets desk's MCP tools
+(read-only) and your project folders, and searches the web instead of saying it can't check.
+
 Follow-ups ("and for Postgres?") resume the same executor session, so earlier context isn't
 paid for twice.
 
@@ -171,6 +176,9 @@ vault, never in `config.json` or the task database.
 - Code tasks run with your user's permissions in their working folder, or in a scratch folder
   under `workdirs/` if you don't set one. Claude Code runs with a denylist for destructive
   commands. Codex runs in its `workspace-write` sandbox.
+- Tasks can also write to your project folders and `/tmp`. If you turned on Claude Code's own
+  sandbox, desk adds those to it (`--add-dir`, `sandbox.filesystem.allowWrite`) without removing
+  anything you set. Codex code tasks get them as writable roots, with network access for installs.
 - The browser profile keeps your logins. Treat `browser_profile/` and `data/` like a password
   manager.
 

@@ -22,7 +22,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, providers, schedules, settings_store, spaces, update
-from . import claude_sessions
+from . import claude_sessions, desk_context
 from .claude_sessions import digest as claude_digest
 from .db import Database
 from .director import Director
@@ -137,7 +137,7 @@ def public_url() -> str:
 
 def refresh_auth() -> str:
     global TOKEN
-    TOKEN = auth_token()
+    TOKEN = desk_context.TOKEN = auth_token()
     return TOKEN
 
 
@@ -1028,7 +1028,8 @@ async def mcp_endpoint(request: Request) -> Response:
     api = SimpleNamespace(db=db, orch=orch, director=director, version=__version__,
                           command=lambda text, mode, cwd: _run_command(text, mode, cwd=cwd, route=True))
     msgs = msg if isinstance(msg, list) else [msg]
-    out = [r for r in [await mcp.handle(m, api) for m in msgs] if r]
+    ro = request.query_params.get("scope") == "read"
+    out = [r for r in [await mcp.handle(m, api, read_only=ro) for m in msgs] if r]
     if not out:
         return Response(status_code=202)
     return JSONResponse(out if isinstance(msg, list) else out[0])

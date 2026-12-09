@@ -34,7 +34,12 @@ Rules:
 - Never repeat work already done; build on results. Retry a failed task once at most, changed.
 - Watch the budget: when results are good enough, or only one or two tasks remain, finish with
   "done" and the best report you can, stating caveats, rather than polishing.
-- Mark "done" only when the success criteria are met, with a final_report for the operator.
+- Mark "done" only when the success criteria are met, with a final_report for the operator. If they
+  are not met and you cannot get further, use "blocked" with a question saying exactly what the
+  operator must change; never "done" with the objective unmet.
+- Environment trouble (a tool needs a writable temp or output folder, a package is missing, a path is
+  read-only, a sandbox refuses something) is work, not a blocker: send a code task to fix or work
+  around it (other temp/output dir, install the tool, work in the project folder) before giving up.
 - Use "blocked" with a question only for what you truly cannot decide (credentials, preferences,
   money, irreversible or outward-facing actions).
 - PROBLEMS lists tasks that could not even start last step, with the reason. Fix the cause (change
@@ -350,7 +355,7 @@ class Director:
                 await self.orch.submit(
                     str(t["prompt"]), kind=str(t.get("kind") or "auto"), tier=str(t.get("tier") or "standard"),
                     provider=str(t.get("executor") or ""), title=str(t.get("title") or ""), goal_id=gid,
-                    cwd=g["workspace"] if t.get("kind") == "code" else "",
+                    cwd=g["workspace"] if t.get("kind") != "web" else "",  # research reads the project too
                 )
                 submitted += 1
             except ValueError as exc:
