@@ -12,9 +12,14 @@ on real numbers.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import re
 import time
+from datetime import datetime, timezone
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from . import config, settings_store
 
@@ -54,6 +59,13 @@ def record(event: dict, now: Optional[float] = None) -> Optional[dict]:
     info = event.get("rate_limit_info") or event.get("rateLimitInfo") or {}
     if not isinstance(info, dict):
         return None
+    wins = info.get("unifiedWindows")
+    if isinstance(wins, dict) and wins:  # newer Claude Code: one event carries every window with its utilization
+        out = None
+        for k, w in wins.items():
+            if isinstance(w, dict):
+                out = record({"rate_limit_info": {**w, "rateLimitType": k}}, now) or out
+        return out
     kind = info.get("rate_limit_type") or info.get("rateLimitType") or "unknown"
     util = _num(info.get("utilization"))
     if util is not None and util > 1.0:  # a percentage slipped through
@@ -136,3 +148,50 @@ def reset_for_tests() -> None:
     global _state
     _state = {"windows": {}, "history": []}
     _save()
+
+
+# ---- reading `claude /usage` when no run has reported lately -----------------------------------------------
+_USAGE_RE = re.compile(r"Current (session|week \(all models\)): (\d+)% used(?: · resets ([A-Za-z]{3} \d{1,2}), (\d{1,2}(?::\d{2})?[ap]m) \(([^)]+)\))?")
+_last_try = 0.0
+
+
+def parse_usage_text(text: str, now: Optional[float] = None) -> list[dict]:
+    """`claude -p /usage` prints "Current session: 45% used · resets Dec 10, 1:20am (UTC)"; turn it into rate-limit events."""
+    now = now or time.time()
+    out = []
+    for kind, pct, day, clock, tz in _USAGE_RE.findall(text):
+        resets = None
+        if day:
+            try:
+                zone = ZoneInfo(tz) if tz != "UTC" else timezone.utc
+                fmt = "%b %d %Y %I:%M%p" if ":" in clock else "%b %d %Y %I%p"
+                local = datetime.strptime(f"{day} {datetime.now(zone).year} {clock.upper()}", fmt).replace(tzinfo=zone)
+                resets = local.timestamp()
+                if resets < now - 30 * 86400:  # a reset just after New Year, read in December
+                    resets = local.replace(year=local.year + 1).timestamp()
+            except (ValueError, KeyError):
+                resets = None
+        util = int(pct) / 100
+        out.append({"rate_limit_info": {"rateLimitType": "five_hour" if kind == "session" else WEEK, "utilization": util, "resetsAt": resets,
+                                        "status": "rejected" if util >= 1 else "allowed"}})
+    return out
+
+
+async def refresh(binary: str, max_age: float = 300) -> bool:
+    """Ask Claude Code for /usage (a local lookup, no model call) when our readings are older than `max_age`. True if updated."""
+    global _last_try
+    now = time.time()
+    ws = _load()["windows"].values()
+    if now - _last_try < 60 or (ws and now - max(w.get("at", 0) for w in ws) < max_age):
+        return False
+    _last_try = now
+    try:
+        proc = await asyncio.create_subprocess_exec(binary, "-p", "/usage", cwd=os.path.expanduser("~"),
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), 45)
+    except (OSError, asyncio.TimeoutError):
+        return False
+    events = parse_usage_text(out.decode(errors="replace"), now)
+    for e in events:
+        record(e, now)
+    return bool(events)

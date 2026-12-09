@@ -1201,3 +1201,18 @@ def test_weekly_cap_and_subscription_usage(client):
     finally:
         settings_store.update({"budget": {"sub_daily_usd": 0.0, "sub_weekly_usd": 0.0}})
         providers.set_capped(frozenset())
+
+
+def test_plan_usage_from_unified_windows_and_usage_text():
+    from server import plan_usage
+
+    plan_usage.reset_for_tests()
+    plan_usage.record({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1796865600, "rateLimitType": "five_hour",
+                       "unifiedWindows": {"five_hour": {"utilization": 0.45, "resetsAt": 1796865600, "status": "allowed"},
+                                          "seven_day": {"utilization": 0.14, "resetsAt": 1797256800, "status": "allowed"}}}}, now=1796860000)
+    s = plan_usage.summary(now=1796860001)
+    assert s["windows"]["five_hour"]["utilization"] == 0.45 and s["windows"]["seven_day"]["utilization"] == 0.14 and s["known"]
+    ev = plan_usage.parse_usage_text("Current session: 45% used · resets Dec 10, 1:20am (UTC)\nCurrent week (all models): 14% used · resets Dec 14, 2pm (UTC)\n", now=1796860000)
+    assert [e["rate_limit_info"]["rateLimitType"] for e in ev] == ["five_hour", "seven_day"]
+    assert ev[0]["rate_limit_info"]["utilization"] == 0.45 and ev[1]["rate_limit_info"]["resetsAt"] == 1797256800
+    plan_usage.reset_for_tests()

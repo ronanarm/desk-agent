@@ -849,6 +849,8 @@ async def _subscriptions() -> list[dict]:
 @app.get("/api/usage")
 async def usage(days: int = 14, tz: int = 0) -> dict:
     """Everything the top bar and dashboard charts draw: daily spend, the 7-day model split, plan windows and caps."""
+    if providers.billing("claude") == "subscription" and (binary := providers.registry()["claude"].binary()):
+        await plan_usage.refresh(binary)
     return {**await db.usage(max(1, min(days, 60)), tz), "plan": plan_usage.summary(), "history": plan_usage.history(),
             "budget": settings_store.get().get("budget"), "spent": await db.spent_today(), "spent_week": await db.spent_today(7 * 86400),
             "capped": sorted(providers._capped), "subscriptions": await _subscriptions()}
