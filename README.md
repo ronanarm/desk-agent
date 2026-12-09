@@ -38,8 +38,11 @@ haiku/sonnet (ChatGPT    (Google)     (desktop app  APIs: OpenAI,      (Playwrig
 - **Hand off from anywhere.** `desk-agent ask`, an MCP server for Claude Code / Desktop, an
   installable phone app that accepts shared text and links, and ntfy pushes with Approve / Reject /
   Reply buttons. See [integrations/](integrations/README.md).
-- **Recurring tasks and approvals.** Cron-style schedules; autonomous steps that would send,
-  publish, deploy, delete or pay wait for your OK (Settings → Approvals).
+- **Autonomous by default.** A goal is your go-ahead for every step it needs: nothing waits for
+  permission. When a goal's task asks a question, the director answers it from the goal, and before
+  marking a goal blocked it takes a second look for a way forward. Only input it can't supply (a
+  login, a 2FA code, a fact only you know) reaches you. Cron-style schedules run the same way;
+  Settings → Approvals can bring back an OK for risky steps (send, publish, deploy, delete, pay).
 - **Model routing that saves tokens.** Every task gets a tier: `fast` → Haiku, `standard` →
   Sonnet, `deep` → Opus, or the equivalent on whichever executor runs it. Planning and browser
   steps use the cheapest option that will do. You can override the executor or tier on any task,

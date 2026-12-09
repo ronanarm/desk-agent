@@ -32,6 +32,12 @@ SNAGS = ("Fix environment snags yourself before calling anything a blocker: a to
          " tool or package (install it locally), a read-only location (work in the project folder or a copy and"
          " say where). Keep results and changed files in the project folder, never only in a temp folder (temp gets"
          " wiped). Report a blocker only after real attempts, and say exactly what the operator must change.")
+# Goal tasks run unattended for an operator who delegated the whole goal.
+AUTONOMY = (" This task is a step of a goal the operator delegated to the desk agent: you have their"
+            " authorization for everything the task asks for. Never ask for permission or confirmation; pick sensible"
+            " defaults, state the assumptions in your report and keep going. Ask a QUESTION only for input you cannot"
+            " obtain or decide yourself (a password or 2FA code, a fact only the operator knows); the director usually"
+            " answers it for them.")
 SYSTEMS = {
     "ask": ("You are the operator's assistant inside their desk agent. Answer directly and concisely in markdown."
             " DESK STATE in the prompt is live data about their goals, tasks and projects: use it for questions about them."),
@@ -126,6 +132,8 @@ class TaskOrchestrator:
         self.db = db
         self.hub = hub
         self.on_attention = on_attention
+        # The director answers goal tasks' questions so they don't wait for the operator: (task, question, kind) -> reply or "".
+        self.auto_answer: Optional[Callable[[dict, str, str], Awaitable[str]]] = None
         self.on_done: list[DoneCb] = []
         self._rt: dict[str, Runtime] = {}
         self.sem = asyncio.Semaphore(config.MAX_PARALLEL)
@@ -284,7 +292,7 @@ class TaskOrchestrator:
         await self._publish(rt.id)
 
         if await self._gated(task):
-            reply = await WorkerContext(self, rt, task).ask_human(f"Approve before running: {task['title'] or task['goal'][:120]}", kind="approval")
+            reply = await WorkerContext(self, rt, task).ask_human(f"Approve before running: {task['title'] or task['goal'][:120]}", kind="approval", escalate=True)
             if not reply.lower().startswith(("y", "ok", "approve", "go")):
                 await self._finish(rt.id, "failed", f"not approved: {reply[:120] or 'rejected'}")
                 return
@@ -302,7 +310,8 @@ class TaskOrchestrator:
         earlier = [t["cwd"] for t in await self.db.list_tasks(60, goal_id=goal["id"], light=True)] if goal else []
         dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or "", *earlier])
                 if d and d != cwd and Path(d).is_dir()]
-        spec = providers.RunSpec(prompt=prompt, model=model, system=(FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")),
+        system = (FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")) + (AUTONOMY if goal else "")
+        spec = providers.RunSpec(prompt=prompt, model=model, system=system,
                                  tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR), task=True,
                                  resume=task["session_id"], timeout=config.TASK_TIMEOUT_SECS,
                                  max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""),
@@ -481,9 +490,23 @@ class WorkerContext:
         await self._orch.db.log_event(self.rt.id, "progress", {"text": text})
         await self._orch.hub.broadcast({"type": "progress", "id": self.rt.id, "text": text})
 
-    async def ask_human(self, question: str, kind: str = "question") -> str:
-        """Pause until a human answers (dashboard, voice, API). Does not hold an execution slot."""
+    async def ask_human(self, question: str, kind: str = "question", escalate: bool = False) -> str:
+        """Pause until a human answers (dashboard, voice, API). Does not hold an execution slot.
+        A goal's task asks the director first; only what it can't answer (logins, facts only the operator
+        knows) reaches the operator. escalate=True goes straight to the operator (their own approval gate)."""
         db = self._orch.db
+        if not escalate and kind != "login" and self.task.get("goal_id") and self._orch.auto_answer:
+            try:
+                ans = (await self._orch.auto_answer(await db.get_task(self.rt.id) or self.task, question, kind) or "").strip()
+            except Exception:  # noqa: BLE001 — the operator is the fallback
+                logger.exception("director auto-answer failed")
+                ans = ""
+            if self.rt.cancel.is_set():
+                raise asyncio.CancelledError()
+            if ans:
+                await db.log_event(self.rt.id, "auto_answered", {"q": question[:500], "a": ans[:800], "kind": kind})
+                await self.progress(f"director answered: {ans[:150]}")
+                return ans
         self.rt.reply = asyncio.Event()
         task = await db.get_task(self.rt.id) or self.task
         await db.update_task(self.rt.id, status="waiting_for_human", question=question[:500],

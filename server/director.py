@@ -67,8 +67,13 @@ Rules:
 - Environment trouble (a tool needs a writable temp or output folder, a package is missing, a path is
   read-only, a sandbox refuses something) is work, not a blocker: send a code task to fix or work
   around it (other temp/output dir, install the tool, work in the project folder) before giving up.
-- Use "blocked" with a question only for what you truly cannot decide (credentials, preferences,
-  money, irreversible or outward-facing actions).
+- The operator delegated this goal to you and is usually away: the goal is their authorization for every
+  step it needs. Never ask permission or confirmation, including for commits, pushes, deploys, installs,
+  publishing or messages the objective calls for: decide, and say in the task prompt that the step is
+  authorized. Where a choice is open (naming, approach, tools, a default), make it and note the assumption.
+- Use "blocked" only when you cannot get any further without input that only the operator has: a
+  password, 2FA code or account access you lack, a fact you cannot find out, money beyond the budget, or
+  an objective too ambiguous to pursue in any reasonable reading. Ask one precise question.
 - PROBLEMS lists tasks that could not even start last step, with the reason. Fix the cause (change
   kind, executor or prompt) or use "blocked" to ask the operator; never re-send the same task.
 - Use "wait" with wait_minutes when time must pass (monitoring, periodic checks, rate limits).
@@ -80,6 +85,22 @@ Respond with JSON only, no prose:
 {{"thought":"<=40 words","status":"continue|wait|done|blocked","notes":"<=1200 chars",
 "tasks":[{{"title":"short","kind":"ask|research|code|web","tier":"fast|standard|deep","prompt":"...","executor":""}}],
 "wait_minutes":0,"question":"","remember":["durable facts worth keeping"],"final_report":""}}"""
+
+# A goal's task asked a question mid-run: answer it for the operator when the goal's context allows.
+DELEGATE = """You answer questions from a worker executing one step of a goal the operator delegated to an
+autonomous desk agent. The operator is away and has authorized every step the goal needs, so answer for
+them: permission or confirmation questions get a clear yes (or a no, with what to do instead, when the
+step does not serve the goal); open choices get a sensible decision with a short reason. Use the goal,
+notes and memory below. Set need_operator to true ONLY when the answer is input that only the operator has:
+a password, 2FA code or login you don't have, a personal fact or preference that nothing here settles,
+or paying money the goal does not cover.
+Respond with JSON only: {"answer":"<what to tell the worker, <=80 words>","need_operator":false,"why":"<=20 words"}"""
+
+RECHECK = ("YOU JUST CHOSE \"blocked\" TO ASK THE OPERATOR: {q}\nThe operator is away and wants you to finish without"
+           " them. Before this reaches them, check: is it a permission or confirmation (then you have it)? A choice"
+           " with a sensible default? Something a task could find out, install, create or work around? If so, return"
+           " \"continue\" with the tasks that move on and note the assumption. Keep \"blocked\" only for input that"
+           " only the operator has.")
 
 ACTIVE = ("queued", "running", "waiting_for_human")
 MAX_SUBMIT_FAILURES = 3  # consecutive steps where no task could start before the goal pauses
@@ -110,6 +131,7 @@ class Director:
         self._pending: set[asyncio.Task] = set()
         self._again: set[str] = set()
         orch.on_done.append(self._on_task_done)
+        orch.auto_answer = self.answer_for_task
 
     # ---- lifecycle ------------------------------------------------------
     async def start(self) -> None:
@@ -148,6 +170,37 @@ class Director:
         active = [t for t in await self.db.list_tasks(50, goal_id=gid, light=True) if t["status"] in ACTIVE]
         if not active:
             self.kick(gid)
+
+    async def answer_for_task(self, task: dict, question: str, kind: str) -> str:
+        """A goal task asked something: answer from the goal's context, or "" to pass it to the operator."""
+        g = await self.db.get_goal(task.get("goal_id") or "")
+        if not g or g["status"] in ("cancelled", "done"):
+            return ""
+        if plan_usage.blocked()[0]:
+            return ""  # the director plans on Claude: don't strand the question while it's held
+        mem = await recall_block(self.db, f"{g['objective']} {question}", g["id"], limit=6)
+        prompt = "\n".join([
+            f"GOAL: {g['title']}\n{g['objective']}",
+            f"SUCCESS CRITERIA: {g['criteria'] or 'the objective is clearly achieved'}",
+            f"WORKSPACE: {g['workspace'] or '(scratch)'}",
+            f"NOTES:\n{g['notes'] or '(none)'}",
+            f"MEMORY:\n{mem or '(empty)'}",
+            f"THE WORKER'S TASK ({task.get('kind')}): {task.get('title')}\n{(task.get('goal') or '')[:2500]}",
+            f"ITS QUESTION ({'approval request' if kind == 'approval' else 'question'}): {question}",
+        ])
+        res = await providers.complete(prompt, system=DELEGATE, tier=(g["meta"] or {}).get("director_tier") or "fast", kind="plan")
+        cost = res.cost_usd
+        if cost:
+            fresh = await self.db.get_goal(g["id"]) or g
+            await self.db.update_goal(g["id"], meta={**fresh["meta"], "director_usd": round(float(fresh["meta"].get("director_usd", 0)) + cost, 5)})
+        if res.error and not res.text:
+            return ""
+        d = parse_json(res.text)
+        answer = str(d.get("answer") or "").strip()
+        if d.get("need_operator") or not answer:
+            return ""
+        await self.db.log_event(g["id"], "auto_answered", {"thought": f"Answered a task's question for you: {question[:160]} → {answer[:240]}"})
+        return f"{answer} (answered by the desk director on the operator's behalf)"
 
     # ---- public API -----------------------------------------------------
     async def create(self, objective: str, title: str = "", criteria: str = "", workspace: str = "",
@@ -260,6 +313,14 @@ class Director:
         await self.db.update_goal(goal_id, next_run_at=time.time() + 3600)
         try:
             decision, cost = await self._decide(g, tasks, spent)
+            if str(decision.get("status") or "").lower() == "blocked":
+                # One second look before interrupting the operator: most "blockers" are decisions or snags.
+                again, more = await self._decide(g, tasks, spent, recheck=str(decision.get("question") or "")[:600])
+                cost += more
+                if str(again.get("status") or "").lower() != "blocked":
+                    await self.db.log_event(goal_id, "director", {"thought": f"Didn't ask you: {str(decision.get('question') or '')[:200]}"
+                                                                         f" — decided to carry on. {str(again.get('thought') or '')[:160]}"})
+                decision = again
             await self._apply(g, decision, cost)
         except Exception as exc:  # noqa: BLE001 — bad planner output backs off instead of re-running every tick
             errors = int((g["meta"] or {}).get("errors", 0)) + 1
@@ -329,7 +390,7 @@ class Director:
         await self.db.update_goal(g["id"], meta=meta, report=report, notes=str(d.get("notes") or g["notes"])[:3000])
         await self._pause(await self._get(g["id"]), why)
 
-    async def _decide(self, g: dict, tasks: list[dict], spent: float, final: bool = False) -> tuple[dict, float]:
+    async def _decide(self, g: dict, tasks: list[dict], spent: float, final: bool = False, recheck: str = "") -> tuple[dict, float]:
         recent = sorted([t for t in tasks if t["status"] in TERMINAL], key=lambda t: t["created_at"])[-10:]
         lines = [
             f"[{t['status']}] {t['title']} ({t['kind']}/{t['tier']} via {t['provider'] or '?'}): {t['summary'][:450]}"
@@ -350,7 +411,7 @@ class Director:
         ] + ([f"PROBLEMS (last step, nothing started for these):\n" + "\n".join(f"- {p}" for p in problems)]
              if (problems := (g["meta"] or {}).get("last_problems")) else []) + (["BUDGET EXHAUSTED: you cannot delegate any more tasks. Write final_report now from the results"
               " above — what was achieved, the answer, and what is missing. Use status \"done\" if the success"
-              " criteria are met, otherwise \"blocked\"."] if final else []))
+              " criteria are met, otherwise \"blocked\"."] if final else []) + ([RECHECK.format(q=recheck)] if recheck else []))
         system = SYSTEM.format(max_parallel=config.MAX_PARALLEL) + "\nRespond with JSON only."
         tier = (g["meta"] or {}).get("director_tier") or "fast"
         res = await providers.complete(prompt, system=system, tier=tier, kind="plan")
