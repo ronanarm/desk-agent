@@ -292,7 +292,7 @@ class TaskOrchestrator:
                 raise RuntimeError(f"Claude is held back: {why}. It's free again at {time.strftime('%a %H:%M', time.localtime(until))}"
                                    " (change the daily share in Settings → Budget)") from exc
             if providers._capped:
-                raise RuntimeError(f"daily budget reached for {' and '.join(sorted(providers._capped))} executors — raise it in Settings") from exc
+                raise RuntimeError(f"spend cap (daily or weekly) reached for {' and '.join(sorted(providers._capped))} executors — raise it in Settings") from exc
             raise
         full = providers.full_harness(provider.name) and kind != "web"
         # A full-harness run can write files on any kind of task: give it its own scratch folder, never desk's data dir.
@@ -382,13 +382,14 @@ class TaskOrchestrator:
         return mode == "all" or bool(RISKY_RE.search(task["goal"]))
 
     async def refresh_caps(self) -> None:
-        b, spent = settings_store.get().get("budget", {}), await self.db.spent_today()
+        b, day, week = settings_store.get().get("budget", {}), await self.db.spent_today(), await self.db.spent_today(7 * 86400)
         before = providers._capped
-        providers.set_capped(frozenset(c for c, cap in (("api", b.get("daily_usd")), ("subscription", b.get("sub_daily_usd")))
+        providers.set_capped(frozenset(c for c, cap, spent in (("api", b.get("daily_usd"), day), ("subscription", b.get("sub_daily_usd"), day),
+                                                               ("api", b.get("weekly_usd"), week), ("subscription", b.get("sub_weekly_usd"), week))
                                        if cap and spent[c] >= float(cap)))
         if providers._capped - before:
             names = " and ".join(sorted(providers._capped - before))
-            await self._attention(f"Daily spend cap reached for {names} executors. New work on them is paused.", None)
+            await self._attention(f"Spend cap reached for {names} executors. New work on them is paused.", None)
         held, why, until = plan_usage.blocked()
         if held and not self._plan_held:
             await self._attention(f"Claude paused: {why}. Resumes {time.strftime('%a %H:%M', time.localtime(until))}.", None)

@@ -1172,3 +1172,32 @@ def test_usage_api(client):
     assert len(u["daily"]) == 7 and u["daily"][-1]["tasks"] >= 1
     assert set(u["daily"][0]) == {"day", "sub", "api", "tasks", "tokens"} and "week" in u and "plan" in u and "budget" in u
     assert client.get("/api/usage", params={"days": 999}).json()["daily"].__len__() == 60
+
+
+def test_weekly_cap_and_subscription_usage(client):
+    import asyncio
+    from types import SimpleNamespace
+
+    from server import providers, settings_store
+    from server.orchestrator import TaskOrchestrator
+
+    u = client.get("/api/usage").json()
+    assert isinstance(u["subscriptions"], list) and "spent_week" in u and {"sub_weekly_usd", "weekly_usd"} <= set(u["budget"])
+
+    async def spent_today(secs=86400):
+        return {"api": 0.0, "subscription": 3.0 if secs > 86400 else 1.0}  # 1 today, 3 over the week
+
+    async def attention(*a):
+        pass
+
+    fake = SimpleNamespace(db=SimpleNamespace(spent_today=spent_today), _attention=attention, _plan_held=False)
+    try:
+        settings_store.update({"budget": {"sub_daily_usd": 5.0, "sub_weekly_usd": 2.0}})
+        asyncio.run(TaskOrchestrator.refresh_caps(fake))
+        assert providers._capped == {"subscription"}  # under the daily cap, over the weekly one
+        settings_store.update({"budget": {"sub_weekly_usd": 0.0}})
+        asyncio.run(TaskOrchestrator.refresh_caps(fake))
+        assert not providers._capped
+    finally:
+        settings_store.update({"budget": {"sub_daily_usd": 0.0, "sub_weekly_usd": 0.0}})
+        providers.set_capped(frozenset())

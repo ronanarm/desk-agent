@@ -758,17 +758,23 @@ const usagePct=w=>w&&w.utilization!=null?Math.min(100,w.utilization*100):null;
 function spark(vals,w=64,h=16){const m=Math.max(...vals,.01),n=vals.length,pts=vals.map((v,i)=>`${(1+i*(w-2)/(n-1||1)).toFixed(1)},${(h-2-v/m*(h-4)).toFixed(1)}`).join(" ");
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/></svg>`}
 function gbarHtml(u){
-  const W=u.plan?.windows||{},wk=W.seven_day,fh=W.five_hour,cap=+(u.budget?.sub_daily_usd)||0,sp=u.spent||{},
+  const W=u.plan?.windows||{},B=u.budget||{},sp=u.spent||{},sw=u.spent_week||{},
     run=tasks().filter(t=>["running","queued"].includes(t.status)).length,
     needs=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length,
-    gauge=(label,pct,tip)=>`<span class="g" title="${esc(tip)}">${label}<span class="mini"><i style="width:${pct}%;${pct>=80?"background:var(--warn)":""}"></i></span><b>${Math.round(pct)}%</b></span>`,
-    wp=usagePct(wk),fp=usagePct(fh);
+    bar=(label,pct,txt,tip)=>`<span class="g" title="${esc(tip)}">${label}<span class="mini"><i style="width:${Math.min(100,pct)}%;${pct>=80?"background:var(--warn)":""}"></i></span><b>${txt}</b></span>`,
+    cap=(label,used,limit,what)=>limit>0?bar(label,used/limit*100,`${money(used)} / ${money(limit)}`,`${what}: ≈${money(used)} used of your ${money(limit)} cap, ${money(Math.max(0,limit-used))} left`)
+      :`<span class="g" title="${esc(what)}: no cap set (Settings → Budget)">${label} <b>≈${money(used)}</b></span>`,
+    subs=(u.subscriptions||[]).map(s=>{
+      const w=s.name==="claude"?W.seven_day:null,f=s.name==="claude"?W.five_hour:null,wp=usagePct(w),fp=usagePct(f),
+        tip=[s.label,`Last 24 h: ≈${money(s.day.usd)} (${s.day.tasks} tasks)`,
+          wp!=null?`Weekly remaining: ${Math.round(100-wp)}%${w.resets_at?` · resets in ${resetIn(w.resets_at)}`:""}`:`Weekly remaining: not reported by ${s.label} (≈${money(s.week.usd)} used in 7 days)`,
+          fp!=null?`5-hour window: ${Math.round(fp)}% used${f.resets_at?` · resets in ${resetIn(f.resets_at)}`:""}`:""].filter(Boolean).join("\n");
+      return wp!=null?bar(esc(s.label),wp,`${Math.round(wp)}%`,tip):`<span class="g" title="${esc(tip)}">${esc(s.label)} <b>≈${money(s.day.usd)}</b><small style="color:var(--faint)">24h</small></span>`}).join("");
   return [
-    wp!=null?gauge("Week",wp,`Claude weekly limit${wk.resets_at?" · resets in "+resetIn(wk.resets_at):""}`)
-      :`<span class="g" title="Claude Code hasn't reported weekly use yet, so this is the list-price value of the last 7 days">Week <b>≈${money(u.week.sub)}</b>${spark(u.daily.slice(-7).map(d=>d.sub+d.api))}</span>`,
-    fp!=null?gauge("5 h",fp,`Claude 5-hour window${fh.resets_at?" · resets in "+resetIn(fh.resets_at):""}`):"",
-    cap?gauge("Today",Math.min(100,(sp.subscription||0)/cap*100),`≈${money(sp.subscription)} of your ${money(cap)} daily plan cap`):`<span class="g">Today <b>≈${money(sp.subscription)}</b></span>`,
-    sp.api>0?`<span class="g">API <b>${money(sp.api)}</b></span>`:"",
+    cap("Desk week",sw.subscription||0,+B.sub_weekly_usd||0,"Desk weekly cap on flat-rate plans (list-price value)"),
+    cap("Desk day",sp.subscription||0,+B.sub_daily_usd||0,"Desk daily cap on flat-rate plans (list-price value)"),
+    subs,
+    sp.api>0||sw.api>0?`<span class="g" title="Metered API spend: ${money(sp.api)} in 24 h, ${money(sw.api)} in 7 days">API <b>${money(sp.api)}</b></span>`:"",
     u.capped?.length?`<span class="g warn" title="Raise it in Settings → Budget">Cap reached: ${esc(u.capped.join(", "))}</span>`:"",
     u.plan?.blocked?`<span class="g warn" title="${esc(u.plan.why)}">Claude held back · ${resetIn(u.plan.until)}</span>`:"",
     `<span class="sp"></span>`,
@@ -781,6 +787,7 @@ function usageHtml(u){
     ${wp!=null?`<div><b>${Math.round(100-wp)}%</b> left${wk.resets_at?` · resets in ${resetIn(wk.resets_at)}`:""}</div>`:`<div>Claude Code hasn't reported weekly use yet.</div><div class="hint">It arrives with Claude runs. Until then the charts show list-price value.</div>`}
     ${fp!=null?`<div>5-hour window: <b>${Math.round(fp)}%</b>${fh.resets_at?` · resets in ${resetIn(fh.resets_at)}`:""}</div>`:""}
     <div>Last 7 days: <b>≈${money(u.week.sub)}</b> plan value${u.week.api?` · ${money(u.week.api)} API`:""} · ${u.week.tasks} tasks</div>
+    <div>Desk caps: day <b>≈${money((u.spent||{}).subscription)}</b>${+u.budget?.sub_daily_usd?` / ${money(u.budget.sub_daily_usd)}`:" (no cap)"} · week <b>≈${money((u.spent_week||{}).subscription)}</b>${+u.budget?.sub_weekly_usd?` / ${money(u.budget.sub_weekly_usd)}`:" (no cap)"}</div>
     ${u.plan?.used_last_day!=null?`<div>Last 24 h used <b>${pctOf(u.plan.used_last_day)}</b> of the week${u.plan.day_limit?` (cap ${pctOf(u.plan.day_limit)})`:""}</div>`:""}
     ${u.plan?.blocked?`<div class="warn"><b>Held back:</b> ${esc(u.plan.why)}</div>`:""}</div></div></div>`;
   const Wd=560,H=150,pad=22,mx=Math.max(...D.map(d=>d.sub+d.api),cap||0,.01)*1.12,bw=Wd/n,hh=v=>v/mx*(H-pad-6),yy=v=>H-pad-hh(v);
@@ -1120,6 +1127,8 @@ async function settingsView(page){
   <h2>Budget</h2><div class="set"><div class="row">
     <label class="hint">Daily API cap $ <input class="f" id="bDay" type="number" step="1" min="0" value="${b.daily_usd??25}" style="width:90px"></label>
     <label class="hint">Daily plan cap $ (list price, 0 = off) <input class="f" id="bSub" type="number" step="5" min="0" value="${b.sub_daily_usd??0}" style="width:90px"></label>
+    <label class="hint">Weekly API cap $ (0 = off) <input class="f" id="bDayW" type="number" step="5" min="0" value="${b.weekly_usd??0}" style="width:90px"></label>
+    <label class="hint">Weekly plan cap $ (list price, 0 = off) <input class="f" id="bSubW" type="number" step="5" min="0" value="${b.sub_weekly_usd??0}" style="width:90px"></label>
     <label class="hint">Default per-goal $ <input class="f" id="bGoal" type="number" step="0.5" min="0" value="${b.goal_usd??5}" style="width:90px"></label>
     <label class="hint">Default max tasks per goal <input class="f" id="bTasks" type="number" min="1" value="${b.goal_max_tasks??40}" style="width:90px"></label>
     <label class="hint">Most of Claude's weekly limit in one day % (0 = off) <input class="f" id="bWeek" type="number" step="5" min="0" max="100" value="${b.weekly_day_pct??20}" style="width:90px"></label></div>
@@ -1230,7 +1239,7 @@ async function settingsView(page){
     const kinds={};$$("[data-kind]").forEach(s=>kinds[s.dataset.kind]=s.value);
     const disabled=$$("[data-en]").filter(c=>!c.checked).map(c=>c.dataset.en);
     S.settings=await api("/api/settings",{method:"PUT",body:{routing:{preference:pref,disabled,kinds,models},
-      budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value,weekly_day_pct:+$("#bWeek").value},
+      budget:{daily_usd:+$("#bDay").value,sub_daily_usd:+$("#bSub").value,weekly_usd:+$("#bDayW").value,sub_weekly_usd:+$("#bSubW").value,goal_usd:+$("#bGoal").value,goal_max_tasks:+$("#bTasks").value,weekly_day_pct:+$("#bWeek").value},
       update:{mode:$("#updMode").value},approvals:{mode:$("#apMode").value},...($("#clAccess")?{claude:{access:$("#clAccess").value}}:{}),
       briefing:{enabled:$("#brOn").checked,time:$("#brTime").value||"07:30",push:$("#brPush").checked,speak:$("#brSpeak").checked},
       operator:{name:$("#oName").value.trim(),about:$("#oAbout").value.trim()},

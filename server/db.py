@@ -224,6 +224,12 @@ class Database:
         counts = {x["status"]: x["n"] for x in await self._all("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status")}
         return {"today_tasks": r["n"], "today_usd": round(r["usd"], 4), "today_tokens": r["tok"], "by_status": counts}
 
+    async def provider_spend(self, secs: float) -> dict[str, dict]:
+        """{executor: {'usd', 'tasks'}} over the last `secs`."""
+        rows = await self._all("SELECT provider, COALESCE(SUM(cost_usd),0) AS usd, COUNT(*) AS n FROM tasks WHERE created_at>=? GROUP BY provider",
+                               (time.time() - secs,))
+        return {r["provider"]: {"usd": round(float(r["usd"]), 4), "tasks": int(r["n"])} for r in rows}
+
     async def usage(self, days: int = 14, tz_min: int = 0) -> dict:
         """Spend per local day (subscription = list-price value of flat-rate runs, api = metered) and a 7-day split by model."""
         import datetime
@@ -269,10 +275,10 @@ class Database:
                             " COUNT(*) AS n FROM tasks WHERE goal_id=?", (goal_id,))
         return float(r["api"]), float(r["plan"]), int(r["n"])
 
-    async def spent_today(self) -> dict:
-        """Last 24 h: {'api': real $, 'subscription': list-price value of flat-rate usage}. Untagged old rows count as api."""
+    async def spent_today(self, secs: float = 86400) -> dict:
+        """Last 24 h (or `secs`): {'api': real $, 'subscription': list-price value of flat-rate usage}. Untagged old rows count as api."""
         rows = await self._all("SELECT billing, COALESCE(SUM(cost_usd),0) AS usd FROM tasks WHERE created_at>=? GROUP BY billing",
-                               (time.time() - 86400,))
+                               (time.time() - secs,))
         out = {"api": 0.0, "subscription": 0.0}
         for r in rows:
             if r["billing"] != "free":
