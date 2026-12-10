@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import artifacts, config, desk_context, plan_usage, providers, settings_store, spaces
+from . import artifacts, config, desk_context, plan_usage, providers, settings_store, spaces, worktrees
 from .db import TERMINAL, Database
 from .events import EventHub
 from .providers.base import RunResult
@@ -417,6 +417,7 @@ class TaskOrchestrator:
             parts.append(f"\nCONTEXT FROM MEMORY (may help, verify if critical):\n{mem}")
         if task["cwd"]:
             parts.append(f"\nWorking directory: {task['cwd']}")
+            parts.append(worktrees.note(task["cwd"]))
             if spaces.is_personal(task["cwd"]):
                 parts.append(await spaces.context(task["goal"]))
         missing = (task["meta"] or {}).get("missing_cwd")

@@ -285,6 +285,16 @@ body.art-open .artpane{display:flex}
 .artgrip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:2}.artgrip:hover,.artgrip.drag{background:color-mix(in srgb,var(--accent) 35%,transparent)}
 .vtabs{display:flex;gap:2px;overflow-x:auto;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2);flex:none}.vtabs .vf{flex:none;max-width:200px}
 .artpane .vbody{flex:1}.artpane .vbody.fill{padding:0;overflow:hidden}.artpane .vbody.fill iframe{width:100%;height:100%;min-height:0;border:0;border-radius:0}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(240px,1fr);gap:12px;overflow-x:auto;padding-bottom:6px;margin-top:14px}
+.bcol{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:10px;min-height:140px;display:flex;flex-direction:column;gap:8px}
+.bcol>h3{display:flex;align-items:center;gap:8px;margin:2px 4px 4px;font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim)}.bcol>h3 .n{margin-left:auto;color:var(--faint)}
+.bcol.warn{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}.bcol .empty{font-size:12.5px;padding:10px 4px;text-align:center}
+.bcard{display:block;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:10px 11px;cursor:pointer;color:var(--fg);font:inherit}
+.bcard:hover{border-color:var(--accent);box-shadow:var(--shadow)}.bcard.attn{border-color:var(--warn)}
+.bcard .bs{font-size:11.5px;color:var(--faint);display:flex;gap:6px;align-items:center}.bcard .bn{font-weight:600;font-size:14px;margin-top:3px;line-height:1.3}
+.bcard .bl{font-size:12.5px;color:var(--dim);margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bcard .bm{font-size:11.5px;color:var(--faint);margin-top:6px;display:flex;gap:10px}
+.needs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px;margin-top:14px}
 .gcard{display:block;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px;cursor:pointer;color:var(--fg);font:inherit}
 .gcard:hover{border-color:var(--accent);box-shadow:var(--shadow)}.gcard.attn{border-color:var(--warn)}
 .gcard .gn{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15.5px;font-family:ui-serif,"Iowan Old Style",Georgia,serif}.gcard .gn .spacer{flex:1}
@@ -463,7 +473,7 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
 <script>
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const S={view:"home",tasks:{},goals:{},progress:{},execs:[],health:null,mode:"auto",drawer:null,ws:null,settings:null};
+const S={board:(()=>{try{return localStorage.getItem("desk_board")||"status"}catch{return"status"}})(),view:"home",tasks:{},goals:{},progress:{},execs:[],health:null,mode:"auto",drawer:null,ws:null,settings:null};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ago=t=>{if(!t)return"";const d=Date.now()/1000-t;if(d<60)return"just now";if(d<3600)return`${Math.floor(d/60)}m ago`;if(d<86400)return`${Math.floor(d/3600)}h ago`;return`${Math.floor(d/86400)}d ago`};
 const money=v=>!v?"$0":v<0.01?`$${(+v).toFixed(4)}`:`$${(+v).toFixed(2)}`;
@@ -1055,7 +1065,9 @@ function home(page,full){
   page.innerHTML=`<h1>${greet}${name?", "+esc(name):""}</h1><p class="sub">Your central board: every project, goal and schedule in one place.</p>
   <div id="stats">${homeStats()}</div>
   <div class="usage" id="usage"></div>
-  <div class="cols"><div class="l" id="live">${homeLive()}</div><aside class="r"><div id="side">${homeSide()}</div><div id="brief"></div><div id="schedBox">${schedHtml(null)}</div></aside></div>`;
+  <div id="needs">${homeNeeds()}</div>
+  <div id="live">${homeLive()}</div>
+  <div class="cols" style="margin-top:8px"><div class="l"><div id="brief"></div></div><aside class="r"><div id="side">${homeSide()}</div><div id="schedBox">${schedHtml(null)}</div></aside></div>`;
   setDock(composerBox({id:"composer",tid:"cmd",ph:TOUCH?"Ask, delegate, or set a goal":"Ask, delegate, or set a goal. It goes to the right project on its own",seg:"modeSeg",send:"send",
     extra:`<button type="button" class="btn ghost sm" id="advBtn">Options</button>`,hint:`<span class="hint"><span class="kbd">↵</span> send · <span class="kbd">/</span> focus</span>`,
     adv:`<div class="adv" id="adv">
@@ -1078,7 +1090,7 @@ async function loadBrief(){
 const homeData=()=>{const T=tasks(),G=goals();return{T,G,
   attnT:T.filter(t=>t.status==="waiting_for_human"),attnG:G.filter(g=>["blocked","paused"].includes(g.status)),
   activeG:G.filter(g=>g.status==="active"),run:T.filter(t=>["running","queued"].includes(t.status)&&!t.goal_id)}};
-function homeRefresh(){swapIn($("#stats"),homeStats());swapIn($("#live"),homeLive());swapIn($("#side"),homeSide())}
+function homeRefresh(){swapIn($("#stats"),homeStats());swapIn($("#needs"),homeNeeds());swapIn($("#live"),homeLive());swapIn($("#side"),homeSide())}
 function statsHtml(T,G,c3,c4){
   const cell=(k,v,d,c="")=>`<div class="stat ${c}"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
   const run=T.filter(t=>t.status==="running"),aG=G.filter(g=>g.status==="active"),nT=T.filter(t=>t.status==="waiting_for_human").length,nG=G.filter(g=>["blocked","paused"].includes(g.status)).length,needs=nT+nG;
@@ -1093,18 +1105,27 @@ function homeSide(){
   const {attnT,attnG}=homeData();let h="";
   if(S.execs.length&&!S.execs.some(e=>e.available&&e.enabled))h+=`<div class="set" style="margin-top:26px;border-color:var(--warn)"><h4>No executor available yet</h4>
     <p class="hint">Install <a href="https://docs.anthropic.com/en/docs/claude-code" target="_blank">Claude Code</a> or Codex (the ChatGPT desktop app includes it) and log in, or add an API key.</p><button class="btn" data-view="settings">Open Settings → Executors</button></div>`;
-  if(attnT.length||attnG.length)h+=`<h2>Needs you</h2><div class="cards" style="margin-top:18px">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`;
   return h;
+}
+function homeNeeds(){
+  const {attnT,attnG}=homeData();
+  return attnT.length||attnG.length?`<h2>Needs you <span class="n">${attnT.length+attnG.length}</span></h2><div class="needs">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`:"";
+}
+const bcard=(p,g)=>{const last=g.threads[0],goals=g.threads.filter(t=>t.label==="Goal").length;
+  return `<button class="bcard ${g.attn?"attn":""}" data-proj="${esc(p)}" data-pgroup="${esc(g.name)}"><div class="bs"><span class="dot ${g.attn?"warn":g.busy?"run":""}"></span>${esc(pname(p))}</div>
+  <div class="bn">${esc(g.name)}</div><div class="bl">${esc(g.attn?(last.attn?last.sub:g.threads.find(t=>t.attn).sub)||last.title:last.sub||last.title)}</div>
+  <div class="bm"><span>${g.threads.length} thread${g.threads.length>1?"s":""}</span>${goals?`<span>◎ ${goals}</span>`:""}<span>${ago(g.at)}</span></div></button>`};
+function boardHtml(){
+  const all=navSpaces().flatMap(p=>groupsOf(p).map(g=>[p,g])),week=Date.now()/1000-7*86400,MAX=12;
+  const col=(title,items,cls="",empty="Nothing here")=>`<div class="bcol ${cls}"><h3>${title}<span class="n">${items.length}</span></h3>${items.slice(0,MAX).map(([p,g])=>bcard(p,g)).join("")||`<div class="empty">${empty}</div>`}${items.length>MAX?`<div class="hint" style="text-align:center">+${items.length-MAX} more</div>`:""}</div>`;
+  if(S.board==="space")return `<div class="board">${navSpaces().map(p=>{const G=groupsOf(p);return `<div class="bcol ${G.some(g=>g.attn)?"warn":""}"><h3><button class="link" data-proj="${esc(p)}" style="text-transform:inherit;letter-spacing:inherit">${esc(pname(p))}</button><span class="n">${G.length}</span></h3>${G.slice(0,MAX).map(g=>bcard(p,g)).join("")||`<div class="empty">No tasks yet</div>`}</div>`}).join("")}</div>`;
+  return `<div class="board">${col("Needs you",all.filter(([,g])=>g.attn),"warn","All clear")}${col("Working",all.filter(([,g])=>!g.attn&&g.busy),"","Nothing running")}${col("Done this week",all.filter(([,g])=>!g.attn&&!g.busy&&g.at>week))}${col("Earlier",all.filter(([,g])=>!g.attn&&!g.busy&&g.at<=week))}</div>`;
 }
 function homeLive(){
   const {T,G,activeG,run}=homeData();
   const recent=T.filter(t=>!ACTIVE.includes(t.status)).slice(0,8);
-  let h=projGrid();
-  if(!T.length&&!G.length)h+=`<h2>Try</h2><div class="row" style="margin-top:14px">${EXAMPLES.map(([m,x])=>`<button class="btn" data-example="${esc(m)}|${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
-  if(activeG.length)h+=`<h2>Goals in progress</h2><div class="cards">${activeG.map(g=>goalCard(g)).join("")}</div>`;
-  if(run.length)h+=`<h2>Working on</h2><div class="cards">${run.map(t=>taskCard(t)).join("")}</div>`;
-  h+=`<h2>Recent results</h2>${recent.length?`<div class="cards">${recent.map(t=>taskCard(t)).join("")}</div>`:`<div class="empty" style="margin-top:14px">Nothing yet. Try asking something above.</div>`}`;
-  return h;
+  if(!T.length&&!G.length)return projGrid()+`<h2>Try</h2><div class="row" style="margin-top:14px">${EXAMPLES.map(([m,x])=>`<button class="btn" data-example="${esc(m)}|${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+  return `<div class="row" style="align-items:center;margin-top:30px"><h2 style="margin:0">Board</h2><span class="spacer"></span><div class="seg" id="boardBy">${[["status","By status"],["space","By space"]].map(([k,l])=>`<button data-board="${k}" class="${(S.board||"status")===k?"on":""}">${l}</button>`).join("")}</div><button class="btn sm ghost" id="addProj2">+ Project</button></div>${boardHtml()}`;
 }
 async function send(){
   const cmd=$("#cmd"),text=cmd.value.trim();if(!text)return;
@@ -1509,6 +1530,7 @@ document.addEventListener("click",async e=>{
   const t=e.target;
   if(t.closest("[data-stop]")&&!t.closest("button"))return;
   const v=t.closest("[data-view]");if(v)return setView(v.dataset.view);
+  const bb=t.closest("[data-board]");if(bb){S.board=bb.dataset.board;try{localStorage.setItem("desk_board",S.board)}catch{}return homeRefresh()}
   const pg=t.closest("[data-pgroup]");if(pg){S.pgroup=pg.dataset.pgroup;S.ptab="chat";const pr=pg.dataset.proj??S.proj;if(S.view==="project"&&pr===S.proj)return render(true);return setView("project",pr)}
   const pj=t.closest("[data-proj]");if(pj){S.pgroup="";return setView("project",pj.dataset.proj)}
   if(t.closest("#newChat"))return setView("session","new");

@@ -170,6 +170,10 @@ async def loop(db: Any, every: float = 6 * 3600) -> None:
             n = await asyncio.to_thread(prune, active)
             if n:
                 logger.info(f"removed {n} empty scratch folders")
+            from . import worktrees  # noqa: PLC0415 — it imports this module
+            n = await asyncio.to_thread(worktrees.prune, await worktrees.busy_paths(db), settings_store.get().get("projects", []))
+            if n:
+                logger.info(f"removed {n} merged task worktrees")
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"scratch cleanup failed: {exc}")
         await asyncio.sleep(every)

@@ -1277,3 +1277,27 @@ def test_threads_sort_into_tasks(client):
     assert client.get(f"/api/tasks/{a['id']}").json()["meta"]["group"] == "Travel"
     assert client.post("/api/groups/rename", json={"old": "Travel", "new": "Trips"}).json()["moved"] >= 2
     assert client.get(f"/api/tasks/{c['id']}").json()["meta"]["group"] == "Trips"
+
+
+def test_code_tasks_get_a_worktree_per_project_task(client, tmp_path):
+    import subprocess
+    from server import settings_store, worktrees
+    repo = tmp_path / "wtproj"
+    repo.mkdir()
+    for cmd in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]):
+        subprocess.run(["git", *cmd], cwd=repo, check=True)
+    settings_store.update({"projects": [*settings_store.get().get("projects", []), str(repo)]})
+    a = client.post("/api/command", json={"text": "refactor the parser module and fix the failing tests", "mode": "task", "kind": "code", "cwd": str(repo), "group": "Parser"}).json()["task"]
+    b = client.post("/api/command", json={"text": "add a test for the parser", "mode": "task", "kind": "code", "cwd": str(repo), "group": "Parser"}).json()["task"]
+    q = client.post("/api/command", json={"text": "what does the parser do?", "mode": "ask", "cwd": str(repo), "group": "Parser"}).json()["task"]
+    assert a["cwd"] == b["cwd"] == str(repo / ".desk-worktrees" / "parser") and a["meta"]["worktree"]["branch"] == "desk/parser"
+    assert q["cwd"] == str(repo)  # questions read the main checkout
+    assert "/.desk-worktrees/" in (repo / ".git" / "info" / "exclude").read_text()
+    assert "desk/parser" in worktrees.note(a["cwd"])
+    assert worktrees.prune(set(), [str(repo)]) == 0  # fresh: still within the idle window
+    import os
+    old = time.time() - 5 * 86400
+    os.utime(repo / ".desk-worktrees" / "parser", (old, old))
+    assert worktrees.prune({a["cwd"]}, [str(repo)]) == 0  # in use
+    assert worktrees.prune(set(), [str(repo)]) == 1  # merged (no commits of its own), idle, clean
+    assert not (repo / ".desk-worktrees" / "parser").exists()

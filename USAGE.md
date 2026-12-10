@@ -17,6 +17,21 @@ reports back.
 - **Artifacts** = files an agent created. They show as cards in the thread; click to open the right-hand pane.
   HTML runs live (scripts work, no network).
 
+## Dashboard
+
+The board shows every task across your spaces, live (no refresh): **By status** (Needs you / Working /
+Done this week / Earlier) or **By space** (one column per project). Anything waiting on you is pinned
+above it, answerable in place.
+
+## Git worktrees
+
+Code work (agent tasks and goals) in a git project runs in that task's own worktree at
+`<project>/.desk-worktrees/<task>` on branch `desk/<task>`, so parallel tasks never edit the same
+checkout. Threads in the same task share it. Questions and research read the main checkout. To land
+the work, ask for it ("merge this into main") or run `git merge desk/<task>` in the project. Once a
+branch is merged, clean and idle for 2 days, its worktree and branch are removed. Turn this off with
+`"worktrees": false` in `data/config.json`.
+
 ## Day to day
 
 1. Open a project and type in the box at the bottom (filed automatically), or open a task first to

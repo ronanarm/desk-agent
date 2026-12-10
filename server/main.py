@@ -22,7 +22,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, artifacts, auth, groups, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update
+from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, worktrees
+from . import groups
 from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
 from .db import Database
@@ -368,9 +369,13 @@ async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: 
     if mode == "auto":
         low = f" {text.lower()} "
         mode = "goal" if any(h in low for h in GOAL_HINTS) else "task"
+    # code work in a git project gets its task's own worktree, so parallel tasks never edit the same checkout
+    if meta and "group" in meta and cwd and worktrees.enabled() and (mode == "goal" or (mode != "ask" and (classify(text) if kind == "auto" else kind) == "code")):
+        if wt := await asyncio.to_thread(worktrees.ensure, groups.scope(cwd) or cwd, meta["group"]):
+            cwd, meta = wt["path"], {**meta, "worktree": wt}
     try:
         if mode == "goal":
-            goal = await director.create(text.removeprefix("goal:").strip(), workspace=cwd, meta={"group": meta["group"]} if meta else None)
+            goal = await director.create(text.removeprefix("goal:").strip(), workspace=cwd, meta={k: meta[k] for k in ("group", "worktree") if k in meta} if meta else None)
             return {"type": "goal", "goal": goal, **routed}
         if mode == "ask" and kind == "auto":
             kind = "research" if classify(text) == "research" else "ask"
