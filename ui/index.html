@@ -278,6 +278,16 @@ a.btn{text-decoration:none;color:var(--fg)}
 .vf{text-align:left;border:0;background:none;color:var(--dim);padding:6px 9px;border-radius:8px;cursor:pointer;font:12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vf:hover{background:color-mix(in srgb,var(--fg) 6%,transparent)}.vf.on{background:color-mix(in srgb,var(--fg) 10%,transparent);color:var(--fg)}
 .vbody{overflow:auto;padding:18px 22px;min-width:0}
+.artpane{display:none;flex-direction:column;min-width:0;min-height:0;height:100%;border-left:1px solid var(--line);background:var(--bg);position:relative}
+body.art-open .app{grid-template-columns:220px minmax(0,1fr) var(--artw,min(560px,46vw))}
+body.art-open .artpane{display:flex}
+@media(min-width:801px){body.art-open .scrim{right:var(--artw,min(560px,46vw))}body.art-open .drawer{right:var(--artw,min(560px,46vw));width:min(640px,calc(100vw - var(--artw,min(560px,46vw)) - 240px))}}
+.artgrip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:2}.artgrip:hover,.artgrip.drag{background:color-mix(in srgb,var(--accent) 35%,transparent)}
+.vtabs{display:flex;gap:2px;overflow-x:auto;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2);flex:none}.vtabs .vf{flex:none;max-width:200px}
+.artpane .vbody{flex:1}.artpane .vbody.fill{padding:0;overflow:hidden}.artpane .vbody.fill iframe{width:100%;height:100%;min-height:0;border:0;border-radius:0}
+.gstate{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}.gstate.attn{border-color:var(--warn)}
+.gstate .gh{font-weight:600;display:flex;gap:8px;align-items:center}.gstate p{margin:6px 0 0;color:var(--dim)}.gstate .answer{margin-top:10px}
+.gstate ul{margin:8px 0 0;padding-left:18px;color:var(--dim);font-size:13px}
 .vbody pre{margin:0;font:12.5px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word}
 .vbody img{max-width:100%;border-radius:10px}
 .vbody iframe{width:100%;height:100%;min-height:480px;border:1px solid var(--line);border-radius:10px;background:#fff}
@@ -349,6 +359,8 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
   .thread{gap:20px}
   .u{max-width:88%}
   .drawer{width:100vw}
+  body.art-open .app{grid-template-columns:minmax(0,1fr)}
+  body.art-open .artpane{position:fixed;inset:0;top:var(--app-top,0px);height:var(--app-h,100%);z-index:60}.artgrip{display:none}
   .dh{padding-top:calc(12px + env(safe-area-inset-top))}
   .db{padding:14px 14px calc(18px + env(safe-area-inset-bottom))}
   .blank{padding:8vh 0 2vh}.blank h1{font-size:24px}
@@ -401,6 +413,7 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
     <main id="main"><div class="page" id="page"></div></main>
     <div class="footbar" id="footbar" hidden><button class="tolatest" id="toLatest" hidden aria-label="Jump to latest">↓</button><div class="dock-in" id="dock"></div></div>
   </div>
+  <aside class="artpane" id="artpane"></aside>
 </div>
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer"><div class="dh" id="dh"></div><div class="db" id="db"></div></aside>
@@ -602,35 +615,41 @@ const fileUrl=(id,path,dl)=>`/api/tasks/${id}/files/${path.split("/").map(encode
 const taskArts=t=>(t.meta||{}).artifacts||[];
 const artChips=(t,max=6)=>{const A=taskArts(t);return A.length?`<div class="arts">${A.slice(0,max).map(a=>`<button class="chip" data-art="${t.id}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path.split("/").pop())}</button>`).join("")}${A.length>max?`<button class="chip" data-art="${t.id}|${esc(A[0].path)}">+${A.length-max} more</button>`:""}</div>`:""};
 const IMG=/\.(png|jpe?g|gif|webp|svg|avif)$/i;
+const goalFiles=gid=>{const m=new Map();tasks().filter(t=>t.goal_id===gid).sort((a,b)=>a.updated_at-b.updated_at).forEach(t=>taskArts(t).forEach(a=>m.set(a.path,{...a,tid:t.id})));return[...m.values()].reverse()};
 function openViewer(id,path){
-  const arts=taskArts(S.tasks[id]||{});
-  showFile(fileUrl(id,path),fileUrl(id,path,true),path,arts.map(a=>`<button class="vf ${a.path===path?"on":""}" data-art="${id}|${esc(a.path)}" title="${esc(a.path)}">${esc(a.path)}</button>`).join(""));
+  const t=S.tasks[id]||{},arts=t.goal_id?goalFiles(t.goal_id):taskArts(t).map(a=>({...a,tid:id}));
+  showFile(fileUrl(id,path),fileUrl(id,path,true),path,arts.map(a=>`<button class="vf ${a.path===path?"on":""}" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}">${esc(a.path.split("/").pop())}</button>`).join(""));
 }
 function openProjFile(root,path){
   const dir=path.includes("/")?path.slice(0,path.lastIndexOf("/")+1):"";
   const sibs=(S.fentries||[]).filter(e=>!e.dir).map(e=>dir+e.name);
   showFile(projFileUrl(root,path),projFileUrl(root,path,true),path,sibs.map(f=>`<button class="vf ${f===path?"on":""}" data-pf="${esc(f)}" title="${esc(f)}">${esc(f.split("/").pop())}</button>`).join(""));
 }
+function closeArt(){document.body.classList.remove("art-open");$("#artpane").innerHTML=""}
 async function showFile(url,dl,path,listHtml){
-  let raw="";
-  showModal(`<div class="vhead"><div class="vtitle mono">${esc(path)}</div><span class="spacer"></span><button class="btn sm" id="vSrc" hidden>Source</button><button class="btn sm" id="vCopy" hidden>Copy</button>
-    <a class="btn sm" href="${dl}">Download</a><button class="btn sm ghost" id="vX">✕</button></div>
-    <div class="vwrap"><div class="vlist">${listHtml}</div><div class="vbody" id="vBody">Loading…</div></div>`,true);
-  $("#vX").onclick=closeModal;
+  let raw="";const pane=$("#artpane");
+  pane.innerHTML=`<div class="artgrip" id="artGrip"></div><div class="vhead"><div class="vtitle mono">${esc(path)}</div><span class="spacer"></span><button class="btn sm" id="vSrc" hidden>Source</button><button class="btn sm" id="vCopy" hidden>Copy</button>
+    <a class="btn sm" href="${dl}">Download</a><button class="btn sm ghost" id="vX" aria-label="Close">✕</button></div>${listHtml.includes("data-")&&listHtml.split("</button>").length>2?`<div class="vtabs">${listHtml}</div>`:""}<div class="vbody" id="vBody">Loading…</div>`;
+  document.body.classList.add("art-open");
+  $("#vX").onclick=closeArt;
+  const grip=$("#artGrip");grip.onpointerdown=e=>{grip.setPointerCapture(e.pointerId);grip.classList.add("drag")};
+  grip.onpointermove=e=>{if(grip.classList.contains("drag"))document.documentElement.style.setProperty("--artw",Math.max(320,Math.min(innerWidth-460,innerWidth-e.clientX))+"px")};
+  grip.onpointerup=()=>grip.classList.remove("drag");
   const body=$("#vBody"),isHtml=/\.html?$/i.test(path),isMd=/\.md$/i.test(path);
   if(IMG.test(path)){body.innerHTML=`<img src="${url}" alt="${esc(path)}">`;return}
-  const CSP=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`;
+  const frame=()=>{body.className="vbody fill";body.innerHTML=`<iframe sandbox="allow-scripts allow-forms allow-modals" src="${url}"></iframe>`};
   try{
-    const r=await fetch(url);if(!r.ok){body.textContent="This file no longer exists or is too large to preview.";return}
-    if(!/^text\/|json|xml|javascript|yaml|x-sh|csv/.test(r.headers.get("content-type")||"")){body.innerHTML=`<p class="hint">No preview for this file type. Use Download.</p>`;return}
+    if(isHtml)frame();
+    const r=await fetch(url);if(!r.ok){body.className="vbody";body.textContent="This file no longer exists or is too large to preview.";return}
+    if(!/^text\/|json|xml|javascript|yaml|x-sh|csv/.test(r.headers.get("content-type")||"")){body.className="vbody";body.innerHTML=`<p class="hint">No preview for this file type. Use Download.</p>`;return}
     raw=(await r.text()).slice(0,300000);
-    const show=src=>{body.innerHTML=src||!(isMd||isHtml)?`<pre>${esc(raw)}</pre>`:isMd?`<div class="md">${md(raw)}</div>`:`<iframe sandbox></iframe>`;
-      const fr=body.querySelector("iframe");if(fr)fr.srcdoc=CSP+raw};
-    show(false);
+    const show=src=>{if(isHtml&&!src)return frame();body.className="vbody";body.innerHTML=src||!isMd?`<pre>${esc(raw)}</pre>`:`<div class="md">${md(raw)}</div>`};
+    if(!isHtml)show(false);
     $("#vCopy").hidden=false;$("#vCopy").onclick=()=>navigator.clipboard.writeText(raw).then(()=>toast("Copied"));
     if(isHtml||isMd){let src=false;$("#vSrc").hidden=false;$("#vSrc").onclick=()=>{src=!src;$("#vSrc").textContent=src?"Preview":"Source";show(src)}}
-  }catch{body.textContent="Couldn't load this file."}
+  }catch{body.className="vbody";body.textContent="Couldn't load this file."}
 }
+
 function lastThread(p){return pTasks(p)[0]&&!pTasks(p)[0].goal_id&&pTasks(p)[0].status==="completed"&&pTasks(p)[0].session_id?pTasks(p)[0]:null}
 function syncCont(){const b=$("#pcont");if(!b)return;const t=lastThread(S.proj);b.hidden=!t;b.classList.toggle("on",S.cont!==false)}
 
@@ -1313,14 +1332,22 @@ async function drawGoal(id){
   $("#dh").innerHTML=`<span class="dot ${dotFor(g.status)}"></span><div class="ttl">◎ ${esc(g.title)}</div><span class="pill ${g.status}">${g.status}</span><button class="btn sm ghost" id="dx">✕</button>`;
   const acts={active:["pause","step","cancel"],paused:["resume","cancel"],blocked:["resume","cancel"],done:["resume"],cancelled:["resume"],failed:["resume"]}[g.status]||[];
   const label={pause:"Pause",resume:"Resume",cancel:"Cancel goal",step:"Plan next step now",complete:"Mark done"};
+  const gt=tasks().filter(t=>t.goal_id===id),run=gt.filter(t=>ACTIVE.includes(t.status)),gf=goalFiles(id),lastT=gt.filter(t=>t.summary&&!ACTIVE.includes(t.status))[0];
+  const head={active:run.length?`Working: ${run.length} task${run.length>1?"s":""} running`:"Director is planning the next step",blocked:"Waiting for your answer",paused:"Paused",done:"Done",cancelled:"Cancelled",failed:"Failed"}[g.status]||g.status;
+  const nxt=g.status==="active"&&g.next_run_at>Date.now()/1000?` · next check ${new Date(g.next_run_at*1000).toLocaleTimeString()}`:"";
   if(!patchHTML($("#db"),`
+    <div class="gstate ${["blocked","paused"].includes(g.status)?"attn":""}"><div class="gh"><span class="dot ${dotFor(g.status)}"></span>${esc(head)}<span class="hint" style="font-weight:400">step ${g.steps}${nxt}</span></div>
+      ${g.question&&["blocked","paused"].includes(g.status)?`<p style="color:var(--warn)">❓ ${esc(g.question)}</p>`:(g.meta||{}).last_thought?`<p>${esc(g.meta.last_thought)}</p>`:""}
+      ${run.length?`<ul>${run.slice(0,4).map(t=>`<li>${esc((t.title||t.goal).slice(0,90))}</li>`).join("")}</ul>`:lastT?`<p class="hint">Last result: ${esc(lastT.summary.slice(0,220))}</p>`:""}
+      ${gf.length?`<div style="margin-top:10px"><div class="arts">${gf.slice(0,8).map(a=>`<button class="chip" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path.split("/").pop())}</button>`).join("")}${gf.length>8?`<span class="hint">+${gf.length-8} more in Files below</span>`:""}</div></div>`:""}
+      <div class="answer"><input class="f" id="gFu" placeholder="${g.status==="blocked"?"Answer the director…":g.status==="done"?"Follow up: ask for changes or next steps…":"Message the director: steer, add a requirement, change course…"}"><button class="btn primary" id="gFuGo">${g.status==="blocked"?"Send":"Send follow-up"}</button></div></div>
     <div class="kv"><div><small>Step</small><span>${g.steps}</span></div><div><small>Tasks</small><span>${g.tasks.length} / ${g.max_tasks}</span></div>
       <div><small>Spent</small><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><div class="bar"><i style="width:${pct}%"></i></div>${(()=>{const sp=(g.meta||{}).spend;return sp?`<div class="hint" style="margin-top:4px">${money(sp.api)} API · ${money(sp.plan)} plan runs (list price)${sp.director?` · ${money(sp.director)} planning`:""}</div>`:""})()}</div>
       <div><small>Next check</small><span>${g.status==="active"&&g.next_run_at>Date.now()/1000?new Date(g.next_run_at*1000).toLocaleTimeString():"—"}</span></div>
       <div style="grid-column:span 2"><small>Workspace</small><span class="mono">${esc(g.workspace||"scratch folder")}</span> <button class="link" id="gWsEdit">Change</button></div></div>
     <div class="row">${acts.map(a=>`<button class="btn ${a==="cancel"?"danger":""}" data-goal-act="${a}" data-id="${id}">${label[a]}</button>`).join("")}<button class="btn ghost danger" id="gDel">Delete</button></div>
-    ${g.question&&["blocked","paused"].includes(g.status)?`<div class="set" style="margin-top:14px;border-color:var(--warn)"><b>❓ ${esc(g.question)}</b>${g.status==="blocked"?`<div class="answer"><input class="f" id="gAns" placeholder="Answer…"><button class="btn primary" id="gAnsGo">Send</button></div>`:""}</div>`:""}
     ${g.report?`<div class="section"><h3>Final report</h3><div class="md">${md(g.report)}</div></div>`:""}
+    ${gf.length?`<div class="section"><h3>Files</h3><div class="arts">${gf.map(a=>`<button class="chip" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path)}</button>`).join("")}</div></div>`:""}
     <div class="section"><h3>Objective</h3><div class="md" style="color:var(--dim)">${md(g.objective)}</div>${g.criteria?`<p class="hint">Success: ${esc(g.criteria)}</p>`:""}</div>
     <div class="section"><h3>Director's notes</h3><div class="md">${g.notes?md(g.notes):'<span class="hint">Planning…</span>'}</div></div>
     <div class="section"><h3>Tasks</h3><div class="cards">${g.tasks.length?g.tasks.map(t=>taskCard(S.tasks[t.id]||t)).join(""):'<div class="empty">No tasks yet.</div>'}</div></div>
@@ -1329,7 +1356,7 @@ async function drawGoal(id){
   $("#gWsEdit").onclick=async()=>{const v=prompt("Project folder for this goal's code tasks (empty for a scratch folder):",g.workspace||"");if(v===null)return;
     try{const r=await api("/api/goals/"+id,{method:"PATCH",body:{workspace:v.trim()}});S.goals[id]={...S.goals[id],...r};toast("Workspace updated");refreshDrawer(true)}catch(e){toast(e.message)}};
   $("#gDel").onclick=async()=>{if(!confirm("Delete this goal? Its tasks stay in history."))return;await api("/api/goals/"+id,{method:"DELETE"});delete S.goals[id];closeDrawer();render(true)};
-  if($("#gAnsGo")){const go=async()=>{const v=$("#gAns").value.trim();if(!v)return;try{answered("goal",id,await post(`/api/goals/${id}/answer`,{reply:v}));toast("Sent to director")}catch(x){toast(x.message)}};$("#gAnsGo").onclick=go;onEnter($("#gAns"),go)}
+  {const go=async()=>{const v=$("#gFu").value.trim();if(!v)return;try{answered("goal",id,await post(`/api/goals/${id}/answer`,{reply:v}));toast("Sent to director")}catch(x){toast(x.message)}};$("#gFuGo").onclick=go;onEnter($("#gFu"),go)}
 }
 
 /* ---------- voice ---------- */
@@ -1430,7 +1457,7 @@ document.addEventListener("click",async e=>{
 });
 document.addEventListener("change",e=>{if(e.target.id==="sWhen")$("#sCron").hidden=e.target.value!=="custom"});
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape"){if($("#modal").classList.contains("on"))return closeModal();if(S.drawer)return closeDrawer();navOpen(false)}
+  if(e.key==="Escape"){if($("#modal").classList.contains("on"))return closeModal();if(S.drawer)return closeDrawer();if(document.body.classList.contains("art-open"))return closeArt();navOpen(false)}
   if(e.key==="/"&&!e.target.matches("input,textarea,select")){e.preventDefault();if(!["home","project","session"].includes(S.view))setView("home");setTimeout(()=>($("#cmd")||$("#pcmd")||$("#scmd"))?.focus(),0)}
   if(e.key==="Enter"&&e.target.matches("[data-answer-task],[data-answer-goal],[data-agent]")){const b=e.target.parentElement.querySelector("button");b?.click()}
 });

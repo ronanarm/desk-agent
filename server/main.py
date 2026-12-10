@@ -445,8 +445,8 @@ async def task_file(task_id: str, path: str, download: bool = False) -> Response
     if not f:
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
-    # never let a generated page run as part of the dashboard origin
-    headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+    # generated pages run in an opaque origin with no network, never as part of the dashboard origin
+    headers["Content-Security-Policy"] = artifacts.CSP
     return Response(f.read_bytes(), media_type=artifacts.mime(f), headers=headers)
 
 
@@ -1158,7 +1158,7 @@ async def project_file(root: str, path: str, download: bool = False) -> Response
     if not f:
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
-    headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+    headers["Content-Security-Policy"] = artifacts.CSP
     return Response(f.read_bytes(), media_type=artifacts.mime(f), headers=headers)
 
 
