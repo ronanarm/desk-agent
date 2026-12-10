@@ -87,6 +87,9 @@ async def snapshot(db: Any, question: str, budget: int = 5000) -> str:
         if g["report"]:
             lines.append(f"  final report: {_one(g['report'], 1500)}")
         gt = await db.list_tasks(8, goal_id=g["id"], light=True)
+        running = [t for t in await db.list_tasks(50, goal_id=g["id"], light=True) if t["status"] in ACTIVE]
+        lines.append(f"  RUNNING NOW: {', '.join(f'{t['id']} {_one(t['title'], 60)} [{t['status']}]' for t in running) if running else 'no tasks'}"
+                     + (f"; next director check {time.strftime('%H:%M', time.localtime(g['next_run_at']))}" if g["status"] == "active" and g["next_run_at"] > time.time() else ""))
         for t in gt:
             lines.append(f"  - task {t['id']} [{t['status']}] {_one(t['title'], 80)}: {_one(t['summary'], 220)}")
 

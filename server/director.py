@@ -131,6 +131,7 @@ class Director:
         self._pending: set[asyncio.Task] = set()
         self._again: set[str] = set()
         orch.on_done.append(self._on_task_done)
+        orch.on_unblocked.append(self._wake_waiting)
         orch.auto_answer = self.answer_for_task
 
     # ---- lifecycle ------------------------------------------------------
@@ -146,9 +147,22 @@ class Director:
             if t and not t.done():
                 t.cancel()
 
+    async def _wake_waiting(self) -> None:
+        """A cap, rate limit or plan hold ended: goals that were waiting for it resume now, not at their guessed time."""
+        for g in await self.db.list_goals():
+            if g["status"] != "active" or g["next_run_at"] <= time.time() + 60:
+                continue
+            recent = await self.db.list_tasks(3, goal_id=g["id"], light=True)
+            if any(t["status"] == "failed" for t in recent) or (g["meta"] or {}).get("held_until"):
+                note = f"{g['notes']}\nUPDATE {time.strftime('%H:%M', time.localtime())}: the limit or cap that was blocking work has been lifted. Retry blocked tasks now; do not keep waiting for the old reset time.".strip()
+                await self.db.update_goal(g["id"], next_run_at=0, notes=note[-3000:])
+                await self.db.log_event(g["id"], "waiting", {"thought": "A limit that was blocking work has been lifted; resuming now."})
+                self.kick(g["id"])
+
     async def _scheduler(self) -> None:
         while True:
             try:
+                await self.orch.refresh_caps()
                 for g in await self.db.due_goals(time.time()):
                     if not self._locks.get(g["id"], asyncio.Lock()).locked():  # mid-step: that step sets the next run
                         self.kick(g["id"])

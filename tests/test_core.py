@@ -1190,7 +1190,7 @@ def test_weekly_cap_and_subscription_usage(client):
     async def attention(*a):
         pass
 
-    fake = SimpleNamespace(db=SimpleNamespace(spent_today=spent_today), _attention=attention, _plan_held=False)
+    fake = SimpleNamespace(db=SimpleNamespace(spent_today=spent_today), _attention=attention, _plan_held=False, _limited=False, on_unblocked=[])
     try:
         settings_store.update({"budget": {"sub_daily_usd": 5.0, "sub_weekly_usd": 2.0}})
         asyncio.run(TaskOrchestrator.refresh_caps(fake))
@@ -1237,3 +1237,19 @@ def test_claude_uses_real_plan_percent_not_dollar_cap(monkeypatch):
     rec(0.93)
     assert plan_usage.blocked(now)[0] and "93%" in plan_usage.blocked(now)[1]
     plan_usage.reset_for_tests()
+
+
+def test_lifting_a_limit_wakes_waiting_goals(client):
+    from server import main, providers
+
+    async def go():
+        g = await main.director.create("wake test")
+        await main.director.set_status(g["id"], "paused")
+        await main.orch.db.update_goal(g["id"], status="active", next_run_at=time.time() + 3600, meta={"held_until": time.time() + 3600})
+        main.orch._limited = True
+        providers.set_capped(frozenset())
+        await main.orch.refresh_caps()
+        return await main.orch.db.get_goal(g["id"])
+
+    g = client.portal.call(go)
+    assert g["next_run_at"] < time.time() + 60 and "lifted" in g["notes"]

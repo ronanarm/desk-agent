@@ -144,6 +144,8 @@ class TaskOrchestrator:
         self._rt: dict[str, Runtime] = {}
         self.sem = asyncio.Semaphore(config.MAX_PARALLEL)
         self._plan_held = False
+        self._limited = False
+        self.on_unblocked: list = []
         self.stopping = False
 
     # ---- lifecycle ------------------------------------------------------
@@ -394,6 +396,14 @@ class TaskOrchestrator:
         if held and not self._plan_held:
             await self._attention(f"Claude paused: {why}. Resumes {time.strftime('%a %H:%M', time.localtime(until))}.", None)
         self._plan_held = held
+        limited = bool(providers._capped or held or providers.cooling())
+        if self._limited and not limited:  # a limit was lifted or reset: whoever was waiting on it can go again
+            for cb in self.on_unblocked:
+                try:
+                    await cb()
+                except Exception:  # noqa: BLE001
+                    logger.exception("on_unblocked callback failed")
+        self._limited = limited
 
     async def _prompt(self, task: dict) -> str:
         """The task plus only the memory it needs: pinned profile facts + a few relevant recalls."""
