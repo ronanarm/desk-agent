@@ -7,7 +7,9 @@ from typing import Optional
 
 from server import config
 
-from .base import Provider, ProgressCb, RunResult, RunSpec, find_binary, parse_json_line, stream_lines
+from .base import Provider, ProgressCb, RunResult, RunSpec, clip, find_binary, parse_json_line, stream_lines
+
+TOOL_ITEMS = {"command_execution": "Bash", "web_search": "WebSearch", "file_change": "Edit", "mcp_tool_call": "MCP"}
 
 APP_PATHS = [
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
@@ -41,8 +43,9 @@ class CodexCLI(Provider):
         if spec.tools in ("research", "agent"):
             cmd += ["-c", 'web_search="live"']  # `--search` is a TUI-only flag
         if not spec.resume:
-            cmd += ["-s", "workspace-write" if spec.tools == "agent" else "read-only"]
-            if spec.tools == "agent":  # unattended: never stop for an approval nobody can give
+            write = spec.tools == "agent" and spec.access != "plan"
+            cmd += ["-s", "danger-full-access" if write and spec.access == "full" else "workspace-write" if write else "read-only"]
+            if write:  # unattended: never stop for an approval nobody can give
                 cmd += ["-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=true",
                         "-c", f"sandbox_workspace_write.writable_roots={json.dumps([*spec.dirs, '/tmp', str(Path.home())])}"]
             if spec.cwd:
@@ -58,6 +61,7 @@ class CodexCLI(Provider):
 
     async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:
         res = RunResult(model=spec.model or "codex-default")
+        started: dict = {}
         async for line in stream_lines(self.command(spec), spec.cwd, spec.timeout):
             ev = parse_json_line(line)
             if not ev:
@@ -65,14 +69,26 @@ class CodexCLI(Provider):
             t = ev.get("type")
             if t == "thread.started":
                 res.session_id = ev.get("thread_id", "")
+                if progress and res.session_id:
+                    await progress({"t": "session", "id": res.session_id})
             elif t in ("item.completed", "item.started"):
                 item = ev.get("item") or {}
                 it = item.get("type")
                 if it == "agent_message" and t == "item.completed":
                     res.text = item.get("text") or res.text
-                elif progress and t == "item.started" and it in ("command_execution", "web_search", "file_change", "mcp_tool_call"):
-                    detail = item.get("command") or item.get("query") or it
-                    await progress(f"{it}: {str(detail)[:120]}")
+                    if progress:
+                        await progress({"t": "text", "text": clip(res.text, 8000)})
+                elif progress and it in TOOL_ITEMS:
+                    if t == "item.started" or not started.get(item.get("id")):
+                        started[item.get("id")] = True
+                        detail = item.get("command") or item.get("query") or it
+                        await progress(f"{it}: {str(detail)[:120]}")
+                        inp = {k: item[k] for k in ("command", "query", "changes", "server", "tool", "arguments") if item.get(k)}
+                        await progress({"t": "tool", "id": item.get("id", ""), "name": TOOL_ITEMS[it], "input": clip(inp)})
+                    if t == "item.completed":
+                        out = item.get("aggregated_output") or item.get("result") or item.get("error") or ""
+                        await progress({"t": "result", "id": item.get("id", ""), "out": clip(out),
+                                        "err": item.get("status") == "failed" or bool(item.get("exit_code"))})
             elif t == "turn.completed":
                 u = ev.get("usage") or {}
                 res.tokens_in += int(u.get("input_tokens", 0))

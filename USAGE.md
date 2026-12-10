@@ -4,48 +4,83 @@ desk is an orchestrator on top of Claude Code, Codex and Gemini. You talk to one
 the executor and model, runs agents in parallel, answers their questions from your goal, and
 reports back.
 
-## The model: Project → Task → Thread
+## The model: Project → Session
 
-- **Project** = a folder (or *General* for no folder, *Personal* for mail/calendar/money).
-- **Task** = a group of related work inside a project ("Quest tracker redesign"). New work is filed
-  under the best-matching task automatically (shared words with its name and threads), or starts a new
-  one. Rename a task from its page; move a thread with **Move** in the thread header.
-- **Thread** = one thing you asked for: a chat, an agent run, or a goal. Open it to see the
-  conversation and reply in it.
-- **Agents** = the executor runs a goal's director starts. A goal thread lists them live (executor, model, cost);
-  click one for its report. *Agent runs* in the sidebar lists every run across projects.
-- **Artifacts** = files an agent created. They show as cards in the thread; click to open the right-hand pane.
-  HTML runs live (scripts work, no network).
+- **Project** = a folder (or *General* for no folder, *Personal* for mail/calendar/money). The sidebar lists
+  every project with its sessions underneath. Collapse a project with its arrow; **＋** starts a session in it.
+- **Session** = one conversation with an agent, like a terminal Claude Code or Codex session. Every follow-up
+  continues the same executor session, so it keeps its context. A session in a git project that does code work
+  gets its **own worktree and branch** (`desk/<name>`), so parallel sessions never edit the same checkout.
+- **Autopilot** = a session handed to the director: it plans, runs agents in parallel, answers their questions
+  from your goal and keeps going (with a budget) until it's done. Its agents are listed live inside it.
 
-## Dashboard
+Sidebar status: spinner = working · orange = needs you · blue = finished since you last looked · red = failed.
+*Active* filters the sidebar to sessions that are working, waiting or unread.
 
-The board shows every task across your spaces, live (no refresh): **By status** (Needs you / Working /
-Done this week / Earlier) or **By space** (one column per project). Anything waiting on you is pinned
-above it, answerable in place.
+## Working in a session
+
+- **Live transcript.** Every tool call (command, file read/edit, search, MCP call) streams in as it happens,
+  collapsed into a *steps* line once the turn finishes. Click a step to see its full input and output.
+  The agent's full reply is shown in place, not a summary.
+- **Controls under the message box** apply to the next message and stick for the session:
+  - *Model*: Auto, or a specific executor and model (Claude Code · Opus, Codex · …).
+  - *Access*: **Plan** (read-only, proposes a plan; an *Approve & run* bar appears under it),
+    **Edit** (file edits and core tools), **Full access** (every tool, unattended; the default).
+- **While it works**: <kbd>↵</kbd> queues your message (it sends as soon as the turn ends; remove it with ✕),
+  <kbd>⌘↵</kbd> interrupts and sends now, <kbd>Esc</kbd> or **■** stops. A stopped turn keeps its context:
+  the next message resumes the same executor session.
+- **Fork** (header, or *Fork from here* on any turn) starts a new session from a copy of the conversation;
+  the original is untouched. Good for trying a second approach in parallel.
+- **Questions**: when an agent needs you, the session turns orange and the message box answers it.
+- Right-click a session (or **⋯**) to rename, fork, stop, archive or delete it.
+
+### Slash commands
+
+`/plan` `/edit` `/full` (access, optionally followed by a message) · `/model` · `/autopilot <goal>` ·
+`/fork [message]` · `/stop` · `/retry` · `/rename <name>` · `/archive` · `/new` · `/help`
+
+### Keyboard
+
+| key | |
+|---|---|
+| <kbd>⌘K</kbd> | search sessions, projects and actions |
+| <kbd>C</kbd> | new session (in the current project) |
+| <kbd>J</kbd> / <kbd>K</kbd> | next / previous session |
+| <kbd>I</kbd> | Inbox |
+| <kbd>⌘.</kbd> / <kbd>Esc</kbd> | stop the running turn |
+| <kbd>?</kbd> | all shortcuts |
+
+## Inbox
+
+Everything that needs you, what's working, and what finished, across all projects, live. **By status** or
+**By space**. Questions waiting on you are pinned at the top and can be answered in place.
 
 ## Git worktrees
 
-Code work (agent tasks and goals) in a git project runs in that task's own worktree at
-`<project>/.desk-worktrees/<task>` on branch `desk/<task>`, so parallel tasks never edit the same
-checkout. Threads in the same task share it. Questions and research read the main checkout. To land
-the work, ask for it ("merge this into main") or run `git merge desk/<task>` in the project. Once a
-branch is merged, clean and idle for 2 days, its worktree and branch are removed. Turn this off with
-`"worktrees": false` in `data/config.json`.
+To land a session's work, ask for it in the session ("merge this into main") or run `git merge desk/<name>` in
+the project. Once a branch is merged, clean and idle for 2 days, its worktree and branch are removed. Turn
+worktrees off with `"worktrees": false` in `data/config.json`.
 
-## Day to day
+## Directing many agents
 
-1. Open a project and type in the box at the bottom (filed automatically), or open a task first to
-   start the thread inside it. Pick **Auto** (it decides), or **Ask** (quick answer),
-   **Task** (one job), **Goal** (many steps, hours/days, with a budget).
-2. Work appears as a thread under its task. **Needs you** means an agent or the director has a question only you can answer.
-3. Reply in the thread's box. On a goal it answers the director, steers it, or (when done) asks for changes.
-4. Goal controls are in the thread header: Pause / Resume / Plan next step. *Details* has budget, notes and timeline.
+- **Backlog** (Inbox): paste one task per line; agents pick cards up by priority up to a parallel limit, each in its
+  own worktree. Finished cards wait in *Review* for a one-click done. `/todo <task>` works from any message box.
+  [docs/backlog.md](docs/backlog.md)
+- **Review & land** (under the session header): files changed, colored diff, commit, merge or squash into main,
+  open a PR, discard. `/bestof 3 <prompt>` runs one prompt in 3 isolated worktrees; compare and pick the winner.
+  [docs/review.md](docs/review.md)
+- **Guard**: agents run fully autonomous; only dangerous actions (sudo, `rm -rf` outside the project, force-push,
+  credential files, `curl | sh`) are blocked. Modes auto / strict / off, `/guard` to switch. Claude Code only.
+  [docs/guard.md](docs/guard.md)
+- **Take over** (session header): the exact `claude --resume` / `codex resume` command, open it in Terminal or tmux
+  (the desk run stops first), and a QR code to open the session on your phone. [docs/takeover.md](docs/takeover.md)
 
 ## Choosing models and executors
 
 - Default: `fast` = Haiku, `standard` = Sonnet, `deep` = Opus (or the equivalent elsewhere); the router picks per task.
 - Pin a kind to an executor, set preference order and budgets in **Settings → Executors / Budget**.
-- Per-task override: `desk-agent ask "…" --kind code` or the `kind`, `tier`, `provider` fields on `POST /api/command`.
+- Per-session: the model picker under the message box. API: `kind`, `tier`, `provider`, `model`, `access` on
+  `POST /api/command`; `POST /api/sessions/{id}/send` (`text`, `now`, `access`, `provider`, `tier`) to continue one.
 
 ## Browsing, tools, MCP
 

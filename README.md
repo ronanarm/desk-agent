@@ -31,10 +31,11 @@ haiku/sonnet (ChatGPT    (Google)     (desktop app  APIs: OpenAI,      (Playwrig
 - **One input box.** Type a question, a task, or a goal. *Auto* works out which one you meant
   (or pick it yourself) and also picks the kind of work: **ask**, **research** (web search with
   cited sources), **code** (an agent working in a folder) or **web** (it drives a real browser).
-- **Chat board with project dashboards.** A sidebar lists your projects; each one is a conversation
-  thread (hand off work, get results back inline, answer questions in place) plus an Overview tab
-  with its goals, spend and schedules. The central Dashboard shows every project, what needs you,
-  recurring tasks and the morning briefing.
+- **Sessions you drive like a terminal agent.** The sidebar lists every project and its sessions with live
+  status (working, needs you, unread). Each session streams every tool call and result as it happens, and you
+  pick the model and access (Plan / Edit / Full) per message. Queue messages while it works, interrupt with
+  ⌘↵, stop with Esc, fork a conversation, approve plans in one click, `/` commands and ⌘K to jump anywhere.
+  Code sessions in a git project get their own worktree and branch. See [USAGE.md](USAGE.md).
 - **Hand off from anywhere.** `desk-agent ask`, an MCP server for Claude Code / Desktop, an
   installable phone app that accepts shared text and links, and ntfy pushes with Approve / Reject /
   Reply buttons. See [integrations/](integrations/README.md).
@@ -67,8 +68,9 @@ haiku/sonnet (ChatGPT    (Google)     (desktop app  APIs: OpenAI,      (Playwrig
 - **Morning briefing.** What finished overnight, what needs you and today's calendar, at a set
   time as a push and spoken, on the home page, or by saying "good morning". No model call.
 - **Human in the loop.** Executors can stop and ask you a question. You answer in the app, in
-  the CLI or by voice, and the same session picks up where it left off. Claude Code is blocked
-  from destructive shell commands (`sudo`, `rm -rf /`, force-push, …). The browser worker asks
+  the CLI or by voice, and the same session picks up where it left off. Claude Code runs unattended
+  behind the *guard*, which blocks a few dangerous actions (`sudo`, `rm -rf` outside the working
+  folder, force-push, `curl | sh`, …; see `docs/guard.md`). The browser worker asks
   before it buys, sends or submits anything that can't be undone, and you can take over its
   browser live, for example to log in.
 - **Web search.** Bundled SearXNG (Docker), Brave or Tavily keys, or DuckDuckGo as a
@@ -185,8 +187,8 @@ vault, never in `config.json` or the task database.
 - Binds to `127.0.0.1` by default. If you bind it anywhere else, or set `DESK_PUBLIC_URL`, a token
   is required (`data/token`). See *Remote access* below.
 - Code tasks run with your user's permissions in their working folder, or in a scratch folder
-  under `workdirs/` if you don't set one. Claude Code runs with a denylist for destructive
-  commands. Codex runs in its `workspace-write` sandbox.
+  under `workdirs/` if you don't set one. Claude Code runs behind the guard, a PreToolUse hook that
+  blocks destructive commands (`docs/guard.md`). Codex runs in its `workspace-write` sandbox.
 - Tasks can also write to your project folders, your home folder and `/tmp`. If you turned on Claude Code's own
   sandbox, desk adds those to it (`--add-dir`, `sandbox.filesystem.allowWrite`) without removing
   anything you set. Codex code tasks get them as writable roots, with network access for installs.

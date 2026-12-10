@@ -16,7 +16,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
-ProgressCb = Callable[[str], Awaitable[None]]
+# Called with a one-line status string, or a step dict for the live transcript:
+# {"t": "text", "text"} · {"t": "tool", "id", "name", "input"} · {"t": "result", "id", "out", "err"} · {"t": "session", "id"}
+ProgressCb = Callable[[Any], Awaitable[None]]
 
 
 @dataclass
@@ -47,6 +49,8 @@ class RunSpec:
     task: bool = False  # an operator's task (may get the executor's full harness), not an internal planning call
     dirs: list[str] = field(default_factory=list)  # more folders the run may read and write (projects, the goal's folder)
     mcp_config: str = ""  # an MCP config file to load in addition to the operator's own servers
+    access: str = ""  # plan (read-only, proposes) | edit (file edits, core tools) | full (everything); "" = executor default
+    fork: bool = False  # with resume: branch off a copy of the session instead of continuing it
 
 
 class Provider:
@@ -139,6 +143,11 @@ def parse_json_line(line: str) -> Optional[dict]:
         return obj if isinstance(obj, dict) else None
     except json.JSONDecodeError:
         return None
+
+
+def clip(v: Any, n: int = 2000) -> str:
+    s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+    return s if len(s) <= n else s[:n] + f"… [{len(s) - n} more chars]"
 
 
 def short_tool(name: str, args: Any) -> str:

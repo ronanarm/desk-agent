@@ -32,6 +32,10 @@ SNAGS = ("Fix environment snags yourself before calling anything a blocker: a to
          " tool or package (install it locally), a read-only location (work in the project folder or a copy and"
          " say where). Keep results and changed files in the project folder, never only in a temp folder (temp gets"
          " wiped). Report a blocker only after real attempts, and say exactly what the operator must change.")
+PLAN_NOTE = (" PLAN MODE: the operator wants a plan first. Investigate as much as you need (read files, search, run"
+             " read-only commands) but change nothing: no edits, no writes, no commits. Reply with a concrete, numbered plan"
+             " they can approve, including the files you would touch and how you would verify it.")
+ACCESS = ("plan", "edit", "full")
 # Goal tasks run unattended for an operator who delegated the whole goal.
 AUTONOMY = (" This task is a step of a goal the operator delegated to the desk agent: you have their"
             " authorization for everything the task asks for. Never ask for permission or confirmation; pick sensible"
@@ -147,9 +151,12 @@ class TaskOrchestrator:
         self._limited = False
         self.on_unblocked: list = []
         self.stopping = False
+        self._drain_lock = asyncio.Lock()
+        self.held: set[str] = set()  # sessions taken over in a terminal: their queue waits until they're handed back
 
     # ---- lifecycle ------------------------------------------------------
     async def start(self) -> None:
+        self.stopping = False
         for row in await self.db.unfinished():
             if row["status"] == "queued":
                 self._spawn(row["id"])
@@ -243,14 +250,115 @@ class TaskOrchestrator:
         return await self.submit(t["goal"], t["kind"], t["tier"], (t["meta"] or {}).get("requested_provider", ""),
                                  t["title"], t["goal_id"], t["cwd"])
 
-    async def followup(self, task_id: str, message: str) -> dict:
-        """Continue a finished task in the same executor session (cheap: no re-reading)."""
+    async def followup(self, task_id: str, message: str, access: Optional[str] = None, provider: Optional[str] = None,
+                       tier: Optional[str] = None, kind: Optional[str] = None, model: Optional[str] = None) -> dict:
+        """Continue a session in the same executor session (cheap: no re-reading). Settings carry over unless overridden."""
         t = await self.db.get_task(task_id)
         if not t:
             raise KeyError("no such task")
-        return await self.submit(message, t["kind"], t["tier"], t["provider"] or (t["meta"] or {}).get("ran_on", ""),
-                                 f"↳ {message}", t["goal_id"], t["cwd"], resume=t["session_id"],
-                                 meta={"parent": task_id})
+        m = t["meta"] or {}
+        prov = provider if provider is not None else t["provider"] or m.get("ran_on", "")
+        same = prov == (t["provider"] or m.get("ran_on", ""))
+        keep = {k: v for k, v in (("access", access if access is not None else m.get("access", "")),
+                                  ("model", model if model is not None else m.get("model", "") if same else "")) if v}
+        wt, cwd = m.get("worktree"), t["cwd"]
+        root = await self.db.get_task(m.get("root") or task_id)
+        if wt and (root or {}).get("meta", {}).get("landed"):  # merged or discarded: the worktree is gone, continue in the main checkout
+            wt, cwd = None, wt["repo"]
+        return await self.submit(message, kind or t["kind"], tier or t["tier"], prov, f"↳ {message}", t["goal_id"], cwd,
+                                 resume=t["session_id"] if same else "",
+                                 meta={"parent": task_id, "root": m.get("root") or task_id, **keep, **({"worktree": wt} if wt else {})})
+
+    async def fork(self, task_id: str, message: str, **opts: Any) -> dict:
+        """A new session that starts from a copy of this turn's conversation; the original is untouched."""
+        t = await self.db.get_task(task_id)
+        if not t:
+            raise KeyError("no such task")
+        m = t["meta"] or {}
+        access = opts.get("access") if opts.get("access") is not None else m.get("access", "")
+        return await self.submit(message, opts.get("kind") or t["kind"], opts.get("tier") or t["tier"],
+                                 opts.get("provider") or t["provider"], message, t["goal_id"], t["cwd"], resume=t["session_id"],
+                                 meta={"fork": bool(t["session_id"]), "forked_from": task_id, "group": m.get("group", ""),
+                                       **({"access": access} if access else {}),
+                                       **({"worktree": m["worktree"]} if m.get("worktree") else {})})
+
+    # ---- sessions: a root task and its follow-up turns ------------------
+    async def session_turns(self, root_id: str) -> list[dict]:
+        rows = await self.db.list_tasks(2000, light=True)
+        parent = {t["id"]: (t["meta"] or {}).get("parent") for t in rows}
+
+        def root(i: str) -> str:
+            for _ in range(500):
+                if not parent.get(i):
+                    break
+                i = parent[i]
+            return i
+        return sorted((t for t in rows if not t["goal_id"] and root(t["id"]) == root_id), key=lambda t: t["created_at"])
+
+    async def send(self, root_id: str, text: str, now: bool = False, **opts: Any) -> dict:
+        """A message to a session: answers a waiting question, queues behind a running turn (or interrupts it when
+        `now`), else starts the next turn. Queued messages run in order as soon as the current turn ends."""
+        turns = await self.session_turns(root_id)
+        if not turns:
+            raise KeyError("no such session")
+        self.held.discard(root_id)  # a message from desk means you're back
+        last, opts = turns[-1], {k: v for k, v in opts.items() if v is not None}
+        if last["status"] == "waiting_for_human" and not now:
+            return {"answered": public(await self.answer(last["id"], text))}
+        if last["status"] in TERMINAL:
+            return {"task": public(await self.followup(self._base(turns)["id"], text, **opts))}
+        root = await self.db.get_task(root_id) or turns[0]
+        item = {"text": text, **opts}
+        q = list((root["meta"] or {}).get("queue") or [])
+        q = [item, *q] if now else [*q, item]
+        await self.db.update_task(root_id, meta={**root["meta"], "queue": q[:20]})
+        await self._publish(root_id)
+        if now:
+            await self.cancel(last["id"])  # the queue drains as the turn ends
+        return {"queued": len(q)}
+
+    async def stop(self, root_id: str) -> int:
+        live = [t for t in await self.session_turns(root_id) if t["status"] not in TERMINAL]
+        for t in live:
+            await self.cancel(t["id"])
+        return len(live)
+
+    async def unqueue(self, root_id: str, index: int) -> list:
+        root = await self.db.get_task(root_id)
+        if not root:
+            raise KeyError("no such session")
+        q = list((root["meta"] or {}).get("queue") or [])
+        if 0 <= index < len(q):
+            q.pop(index)
+        await self.db.update_task(root_id, meta={**root["meta"], "queue": q})
+        await self._publish(root_id)
+        return q
+
+    @staticmethod
+    def _base(turns: list[dict]) -> dict:
+        """The turn to continue from: the latest with an executor session, so a stopped turn doesn't lose the context."""
+        return next((t for t in reversed(turns) if t["session_id"]), turns[-1])
+
+    async def _drain(self, task: dict) -> None:
+        if not task or task.get("goal_id") or self.stopping:
+            return
+        async with self._drain_lock:  # a stopped turn can report done twice; the queue must pop once
+            await self._drain_one(task)
+
+    async def _drain_one(self, task: dict) -> None:
+        root_id = (task["meta"] or {}).get("root") or task["id"]
+        root = await self.db.get_task(root_id)
+        q = list(((root or {}).get("meta") or {}).get("queue") or [])
+        if not q or root_id in self.held:
+            return
+        turns = await self.session_turns(root_id)
+        if not turns or any(t["status"] not in TERMINAL for t in turns):
+            return
+        item = q.pop(0)
+        await self.db.update_task(root_id, meta={**root["meta"], "queue": q})
+        await self._publish(root_id)
+        await self.followup(self._base(turns)["id"], item.pop("text"), **{k: v for k, v in item.items() if k in
+                                                                            ("access", "provider", "tier", "kind", "model")})
 
     async def get(self, task_id: str) -> Optional[dict]:
         return await self.db.get_task(task_id)
@@ -296,6 +404,9 @@ class TaskOrchestrator:
             if providers._capped:
                 raise RuntimeError(f"spend cap (daily or weekly) reached for {' and '.join(sorted(providers._capped))} executors — raise it in Settings") from exc
             raise
+        meta = task["meta"] or {}
+        if meta.get("model") and provider.name == task["provider"]:
+            model = meta["model"]
         full = providers.full_harness(provider.name) and kind != "web"
         # A full-harness run can write files on any kind of task: give it its own scratch folder, never desk's data dir.
         cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" or full else "")
@@ -323,12 +434,14 @@ class TaskOrchestrator:
         earlier = [t["cwd"] for t in await self.db.list_tasks(60, goal_id=goal["id"], light=True)] if goal else []
         dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or "", *earlier])
                 if d and d != cwd and Path(d).is_dir()]
-        system = (FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")) + (AUTONOMY if goal else "")
+        access = meta.get("access", "") if meta.get("access") in ACCESS else ""
+        system = (FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")) + (AUTONOMY if goal else "") + (PLAN_NOTE if access == "plan" else "")
         spec = providers.RunSpec(prompt=prompt, model=model, system=system,
                                  tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR), task=True,
                                  resume=task["session_id"], timeout=config.TASK_TIMEOUT_SECS,
                                  max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""),
-                                 dirs=dirs if (full or kind == "code") else [], mcp_config=desk_context.mcp_config() if full else "")
+                                 dirs=dirs if (full or kind == "code") else [], mcp_config=desk_context.mcp_config() if full else "",
+                                 access=access, fork=bool(meta.get("fork")) and bool(task["session_id"]))
         if spec.resume and task["provider"] and provider.name != task["provider"]:
             spec.resume = ""  # session belongs to another executor that is unavailable now; start fresh
         if spec.resume or spec.cloud:
@@ -346,6 +459,7 @@ class TaskOrchestrator:
                     res = await provider.run(spec, ctx.progress)
                 except RuntimeError as exc:
                     res = RunResult(error=str(exc))
+                spec.fork = False  # forked once; later runs continue the new session
             if res.error and providers.LIMIT_RE.search(res.error) and limited < 3:
                 # plan or API limit: park this executor and carry on with the next one
                 limited += 1
@@ -465,6 +579,10 @@ class TaskOrchestrator:
         await self._notify_done(t)
 
     async def _notify_done(self, task: Optional[dict]) -> None:
+        try:
+            await self._drain(task or {})
+        except Exception:  # noqa: BLE001
+            logger.exception("queue drain failed")
         for cb in self.on_done:
             try:
                 await cb(task or {})
@@ -508,7 +626,9 @@ class WorkerContext:
     def cancelled(self) -> bool:
         return self.rt.cancel.is_set()
 
-    async def progress(self, text: str) -> None:
+    async def progress(self, text: Any) -> None:
+        if isinstance(text, dict):
+            return await self.step(text)
         text = " ".join((text or "").split())[:200]
         now = time.time()
         if not text or text == self.rt.progress or now - self.rt.last_progress_at < 0.5:
@@ -516,6 +636,17 @@ class WorkerContext:
         self.rt.progress, self.rt.last_progress_at = text, now
         await self._orch.db.log_event(self.rt.id, "progress", {"text": text})
         await self._orch.hub.broadcast({"type": "progress", "id": self.rt.id, "text": text})
+
+    async def step(self, step: dict) -> None:
+        """One entry of the live transcript: the agent's text, a tool call, or a tool's result."""
+        db = self._orch.db
+        if step.get("t") == "session":  # known from the start, so a stopped turn can still be continued
+            if step.get("id"):
+                await db.update_task(self.rt.id, session_id=step["id"])
+            return
+        step = {**step, "at": time.time()}
+        await db.log_event(self.rt.id, "step", step)
+        await self._orch.hub.broadcast({"type": "step", "id": self.rt.id, "step": step})
 
     async def ask_human(self, question: str, kind: str = "question", escalate: bool = False) -> str:
         """Pause until a human answers (dashboard, voice, API). Does not hold an execution slot.

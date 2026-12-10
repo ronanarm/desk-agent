@@ -10,6 +10,7 @@ import ipaddress
 import secrets
 import subprocess
 import time
+import uuid
 from pathlib import Path
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -23,10 +24,10 @@ from loguru import logger
 from pydantic import BaseModel
 
 from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, worktrees
-from . import groups
+from . import ext, groups
 from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
-from .db import Database
+from .db import TERMINAL, Database
 from .director import Director
 from .events import EventHub
 from .orchestrator import TaskOrchestrator, classify, public
@@ -50,6 +51,18 @@ class CommandIn(BaseModel):
     route: bool = False  # pick the project / personal space from the text when no cwd is given
     parent: str = ""  # continue a chat session: same folder, linked to the previous turn
     group: str = ""  # the project task (group of threads) this starts in; empty sorts it automatically
+    access: str = ""  # plan | edit | full: what the agent may do (empty: the executor's default, full)
+    model: str = ""  # an exact model for the chosen executor, instead of the tier's
+
+
+class SendIn(BaseModel):
+    text: str
+    now: bool = False  # interrupt the running turn instead of queueing behind it
+    access: Optional[str] = None
+    provider: Optional[str] = None
+    tier: Optional[str] = None
+    kind: Optional[str] = None
+    model: Optional[str] = None
 
 
 class TaskIn(BaseModel):
@@ -169,6 +182,7 @@ async def lifespan(app: FastAPI):
     orch.on_attention = _attention
     await orch.start()
     await director.start()
+    await ext.start(_ctx())
     try:
         if n := await groups.backfill(db):
             logger.info(f"sorted {n} earlier threads into tasks")
@@ -182,12 +196,17 @@ async def lifespan(app: FastAPI):
     yield
     for t in bg:
         t.cancel()
+    await ext.stop()
     await director.shutdown()
     await orch.shutdown()  # waits for task handles before the DB closes
     from .workers import web_worker
 
     await web_worker.shutdown()
     await db.close()
+
+
+def _ctx() -> SimpleNamespace:
+    return SimpleNamespace(db=db, hub=hub, orch=orch, director=director, run_command=lambda *a, **k: _run_command(*a, **k))
 
 
 async def _attention(spoken: str, task: dict) -> None:
@@ -218,6 +237,7 @@ def _actions(task: dict) -> tuple[list, str]:
 
 
 app = FastAPI(title="Desk Agent", version=__version__, lifespan=lifespan)
+ext.load(app, _ctx())
 app.include_router(setup_router)
 app.add_middleware(GZipMiddleware, minimum_size=1500)
 
@@ -356,7 +376,8 @@ async def ws_events(ws: WebSocket) -> None:
 
 # ---- the one input box --------------------------------------------------
 async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: str = "auto", provider: str = "",
-                       cwd: str = "", meta: Optional[dict] = None, route: bool = False, group: str = "") -> dict:
+                       cwd: str = "", meta: Optional[dict] = None, route: bool = False, group: str = "",
+                       access: str = "", model: str = "") -> dict:
     text = text.strip()
     if not text:
         raise HTTPException(400, "say something")
@@ -369,9 +390,10 @@ async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: 
     if mode == "auto":
         low = f" {text.lower()} "
         mode = "goal" if any(h in low for h in GOAL_HINTS) else "task"
-    # code work in a git project gets its task's own worktree, so parallel tasks never edit the same checkout
-    if meta and "group" in meta and cwd and worktrees.enabled() and (mode == "goal" or (mode != "ask" and (classify(text) if kind == "auto" else kind) == "code")):
-        if wt := await asyncio.to_thread(worktrees.ensure, groups.scope(cwd) or cwd, meta["group"]):
+    meta = {**(meta or {}), **{k: v for k, v in (("access", access), ("model", model)) if v}}
+    # code work in a git project gets the session's own worktree (and branch), so parallel sessions never edit the same checkout
+    if "parent" not in meta and cwd and worktrees.enabled() and (mode == "goal" or (mode != "ask" and (classify(text) if kind == "auto" else kind) == "code")):
+        if wt := await asyncio.to_thread(worktrees.ensure, groups.scope(cwd) or cwd, f"{groups.label(text)}-{uuid.uuid4().hex[:4]}"):
             cwd, meta = wt["path"], {**meta, "worktree": wt}
     try:
         if mode == "goal":
@@ -394,7 +416,55 @@ async def command(body: CommandIn) -> dict:
             raise HTTPException(404, "no such task")
         meta, cwd = {"parent": prev["id"]}, cwd or prev["cwd"]
     return await _run_command(body.text, body.mode, body.kind, body.tier, body.provider, cwd, meta=meta, route=body.route and not body.parent,
-                              group=body.group)
+                              group=body.group, access=body.access, model=body.model)
+
+
+# ---- sessions: talk to one like a terminal agent --------------------------
+@app.post("/api/sessions/{root_id}/send")
+async def session_send(root_id: str, body: SendIn) -> dict:
+    if not body.text.strip():
+        raise HTTPException(400, "empty message")
+    try:
+        return await orch.send(root_id, body.text.strip(), now=body.now, access=body.access, provider=body.provider,
+                               tier=body.tier, kind=body.kind, model=body.model)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/sessions/{root_id}/stop")
+async def session_stop(root_id: str) -> dict:
+    return {"stopped": await orch.stop(root_id)}
+
+
+@app.delete("/api/sessions/{root_id}/queue/{index}")
+async def session_unqueue(root_id: str, index: int) -> dict:
+    try:
+        return {"queue": await orch.unqueue(root_id, index)}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.get("/api/sessions/{root_id}/transcript")
+async def session_transcript(root_id: str) -> dict:
+    """Every turn's full reply and live steps (tool calls, results, the agent's own words)."""
+    turns = await orch.session_turns(root_id)
+    if not turns:
+        raise HTTPException(404, "no such session")
+    steps = await db.steps_for([t["id"] for t in turns])
+    full = {t["id"]: t for t in [await db.get_task(t["id"]) for t in turns] if t}
+    return {"turns": [{"id": t["id"], "result": full.get(t["id"], {}).get("result", ""), "steps": steps.get(t["id"], [])} for t in turns]}
+
+
+@app.post("/api/tasks/{task_id}/fork")
+async def fork_task(task_id: str, body: SendIn) -> dict:
+    await _task(task_id)
+    try:
+        return public(await orch.fork(task_id, body.text.strip() or "Continue from here.", access=body.access,
+                                      provider=body.provider, tier=body.tier, kind=body.kind))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 class GroupRename(BaseModel):
@@ -416,6 +486,61 @@ async def move_thread(thread_id: str, body: TextIn) -> dict:
     else:
         raise HTTPException(404, "no such thread")
     return {"ok": True, "group": body.value[:60]}
+
+
+class ArchiveIn(BaseModel):
+    archived: bool = True
+
+
+async def _thread(thread_id: str) -> tuple[str, dict]:
+    if t := await db.get_task(thread_id):
+        return "task", t
+    if g := await db.get_goal(thread_id):
+        return "goal", g
+    raise HTTPException(404, "no such thread")
+
+
+async def _save_thread(kind: str, thread_id: str, **fields) -> None:
+    await (db.update_goal if kind == "goal" else db.update_task)(thread_id, **fields)
+    await (director if kind == "goal" else orch)._publish(thread_id)
+
+
+@app.post("/api/threads/{thread_id}/rename")
+async def rename_thread(thread_id: str, body: TextIn) -> dict:
+    if not body.value:
+        raise HTTPException(400, "give it a name")
+    kind, _ = await _thread(thread_id)
+    await _save_thread(kind, thread_id, title=body.value[:120])
+    return {"ok": True}
+
+
+@app.post("/api/threads/{thread_id}/archive")
+async def archive_thread(thread_id: str, body: ArchiveIn) -> dict:
+    kind, row = await _thread(thread_id)
+    meta = {k: v for k, v in (row["meta"] or {}).items() if k != "archived"} | ({"archived": True} if body.archived else {})
+    await _save_thread(kind, thread_id, meta=meta)
+    return {"ok": True}
+
+
+@app.delete("/api/threads/{thread_id}")
+async def delete_thread(thread_id: str) -> dict:
+    """A thread and everything in it: a chat's turns, or a goal and the tasks it ran."""
+    kind, _ = await _thread(thread_id)
+    rows = await db.list_tasks(1000, light=True)
+    if kind == "goal":
+        ids = [t["id"] for t in rows if t["goal_id"] == thread_id]
+    else:
+        ids = [t["id"] for t in await orch.session_turns(thread_id)] or [thread_id]
+    for t in rows:
+        if t["id"] in ids and t["status"] not in TERMINAL:
+            await orch.cancel(t["id"])
+    if kind == "goal":
+        await director.set_status(thread_id, "cancelled")
+        await db.delete_goal(thread_id)
+    if ids:
+        await db.delete_tasks(ids)
+    await hub.broadcast({"type": "deleted", "ids": [thread_id, *ids]})
+    return {"ok": True, "deleted": len(ids) + (kind == "goal")}
 
 
 @app.post("/api/groups/rename")
@@ -1352,6 +1477,13 @@ async def reply_submit(kind: str, ident: str, request: Request, sig: str = "") -
 
 
 # ---- UI -------------------------------------------------------------------
+@app.get("/ext.js")
+async def ext_js() -> Response:
+    """The browser halves of the extensions (ui/ext/*.js), as one script."""
+    parts = [f"/* {f.name} */\n{f.read_text()}" for f in sorted((UI_DIR / "ext").glob("*.js"))]
+    return Response("\n".join(parts), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-cache"})

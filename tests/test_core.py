@@ -81,6 +81,22 @@ def test_failure_and_retry(client):
     assert client.post(f"/api/tasks/{tid}/retry").json()["id"] != tid
 
 
+def test_thread_rename_archive_delete(client):
+    tid = client.post("/api/command", json={"text": "what is the capital of Spain", "mode": "ask"}).json()["task"]["id"]
+    wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "completed")
+    f = client.post(f"/api/tasks/{tid}/followup", json={"text": "and Portugal?"}).json()
+    wait_for(lambda: client.get(f"/api/tasks/{f['id']}").json()["status"] == "completed")
+    assert client.post(f"/api/threads/{tid}/rename", json={"text": "Capitals"}).json()["ok"]
+    assert client.get(f"/api/tasks/{tid}").json()["title"] == "Capitals"
+    client.post(f"/api/threads/{tid}/archive", json={"archived": True})
+    assert client.get(f"/api/tasks/{tid}").json()["meta"]["archived"] is True
+    client.post(f"/api/threads/{tid}/archive", json={"archived": False})
+    assert "archived" not in client.get(f"/api/tasks/{tid}").json()["meta"]
+    assert client.delete(f"/api/threads/{tid}").json()["deleted"] == 2
+    assert client.get(f"/api/tasks/{tid}").status_code == 404
+    assert client.get(f"/api/tasks/{f['id']}").status_code == 404
+
+
 def test_goal_runs_to_completion(client):
     g = client.post("/api/goals", json={"objective": "learn about widgets", "max_usd": 1}).json()
     done = wait_for(lambda: (x := client.get(f"/api/goals/{g['id']}").json())["status"] == "done" and x, timeout=15)
@@ -834,7 +850,8 @@ def test_executors_can_write_projects_and_tmp(monkeypatch):
     monkeypatch.setitem(settings_store.get(), "claude", {"access": "full"})
     cmd = p.command(RunSpec(prompt="go", task=True, dirs=["/w/arcasia"], mcp_config="/d/desk-mcp.json"))
     assert cmd[cmd.index("--add-dir") + 1] == "/w/arcasia" and cmd[cmd.index("--mcp-config") + 1] == "/d/desk-mcp.json"
-    assert json.loads(cmd[cmd.index("--settings") + 1]) == {"sandbox": {"filesystem": {"allowWrite": ["/tmp", str(Path.home())]}}}
+    cfg = json.loads(cmd[cmd.index("--settings") + 1])
+    assert cfg["sandbox"] == {"filesystem": {"allowWrite": ["/tmp", str(Path.home())]}} and "PreToolUse" in cfg["hooks"]  # + the guard hook
     assert cmd[-2:] == ["--", "go"]
 
     c = codex_cli.CodexCLI()
@@ -1279,7 +1296,7 @@ def test_threads_sort_into_tasks(client):
     assert client.get(f"/api/tasks/{c['id']}").json()["meta"]["group"] == "Trips"
 
 
-def test_code_tasks_get_a_worktree_per_project_task(client, tmp_path):
+def test_code_sessions_get_their_own_worktree(client, tmp_path):
     import subprocess
     from server import settings_store, worktrees
     repo = tmp_path / "wtproj"
@@ -1287,17 +1304,69 @@ def test_code_tasks_get_a_worktree_per_project_task(client, tmp_path):
     for cmd in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]):
         subprocess.run(["git", *cmd], cwd=repo, check=True)
     settings_store.update({"projects": [*settings_store.get().get("projects", []), str(repo)]})
-    a = client.post("/api/command", json={"text": "refactor the parser module and fix the failing tests", "mode": "task", "kind": "code", "cwd": str(repo), "group": "Parser"}).json()["task"]
-    b = client.post("/api/command", json={"text": "add a test for the parser", "mode": "task", "kind": "code", "cwd": str(repo), "group": "Parser"}).json()["task"]
-    q = client.post("/api/command", json={"text": "what does the parser do?", "mode": "ask", "cwd": str(repo), "group": "Parser"}).json()["task"]
-    assert a["cwd"] == b["cwd"] == str(repo / ".desk-worktrees" / "parser") and a["meta"]["worktree"]["branch"] == "desk/parser"
+    a = client.post("/api/command", json={"text": "refactor the parser module and fix the failing tests", "mode": "task", "kind": "code", "cwd": str(repo)}).json()["task"]
+    b = client.post("/api/command", json={"text": "add a test for the parser", "mode": "task", "kind": "code", "cwd": str(repo)}).json()["task"]
+    q = client.post("/api/command", json={"text": "what does the parser do?", "mode": "ask", "cwd": str(repo)}).json()["task"]
+    wt = repo / ".desk-worktrees"
+    assert a["cwd"] != b["cwd"] and Path(a["cwd"]).parent == Path(b["cwd"]).parent == wt  # parallel sessions never share a checkout
+    assert a["meta"]["worktree"]["branch"].startswith("desk/refactor-parser")
     assert q["cwd"] == str(repo)  # questions read the main checkout
+    wait_for(lambda: client.get(f"/api/tasks/{a['id']}").json()["status"] == "completed")
+    f = client.post(f"/api/sessions/{a['id']}/send", json={"text": "also update the docs"}).json()["task"]
+    assert f["cwd"] == a["cwd"] and f["meta"]["worktree"]["branch"] == a["meta"]["worktree"]["branch"]  # follow-ups stay on the branch
     assert "/.desk-worktrees/" in (repo / ".git" / "info" / "exclude").read_text()
-    assert "desk/parser" in worktrees.note(a["cwd"])
+    assert a["meta"]["worktree"]["branch"] in worktrees.note(a["cwd"])
+    wait_for(lambda: all(client.get(f"/api/tasks/{i}").json()["status"] == "completed" for i in (b["id"], f["id"])))
     assert worktrees.prune(set(), [str(repo)]) == 0  # fresh: still within the idle window
     import os
     old = time.time() - 5 * 86400
-    os.utime(repo / ".desk-worktrees" / "parser", (old, old))
-    assert worktrees.prune({a["cwd"]}, [str(repo)]) == 0  # in use
-    assert worktrees.prune(set(), [str(repo)]) == 1  # merged (no commits of its own), idle, clean
-    assert not (repo / ".desk-worktrees" / "parser").exists()
+    for d in wt.iterdir():
+        os.utime(d, (old, old))
+    assert worktrees.prune({a["cwd"]}, [str(repo)]) == 1  # a's in use; b's is merged (no commits of its own), idle, clean
+    assert Path(a["cwd"]).exists() and not Path(b["cwd"]).exists()
+
+
+def test_session_transcript_steps_and_access(client):
+    from server.providers import mock
+    tid = client.post("/api/command", json={"text": "what is in the readme", "mode": "task", "kind": "ask", "access": "plan"}).json()["task"]["id"]
+    t = wait_for(lambda: (x := client.get(f"/api/tasks/{tid}").json())["status"] == "completed" and x)
+    assert t["meta"]["access"] == "plan" and mock.SEEN[-1].access == "plan" and t["summary"].startswith("Plan:")
+    tr = client.get(f"/api/sessions/{tid}/transcript").json()["turns"]
+    assert [s["t"] for s in tr[0]["steps"]] == ["tool", "result"] and tr[0]["steps"][0]["name"] == "Read" and tr[0]["result"]
+    # approving the plan: the next turn runs with edit access on the same executor session
+    f = client.post(f"/api/sessions/{tid}/send", json={"text": "Approved, go ahead", "access": "edit"}).json()["task"]
+    assert f["meta"]["access"] == "edit" and f["meta"]["root"] == tid and f["session_id"] == "mock-1"
+    wait_for(lambda: client.get(f"/api/tasks/{f['id']}").json()["status"] == "completed")
+    g = client.post(f"/api/sessions/{tid}/send", json={"text": "and one more"}).json()["task"]
+    assert g["meta"]["access"] == "edit"  # settings carry over
+    wait_for(lambda: client.get(f"/api/tasks/{g['id']}").json()["status"] == "completed")
+    assert len(client.get(f"/api/sessions/{tid}/transcript").json()["turns"]) == 3
+
+
+def test_session_queue_interrupt_and_fork(client):
+    tid = client.post("/api/command", json={"text": "SLOW_ME build the thing", "mode": "task", "kind": "ask"}).json()["task"]["id"]
+    wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] == "running")
+    assert client.post(f"/api/sessions/{tid}/send", json={"text": "first queued"}).json()["queued"] == 1
+    assert client.post(f"/api/sessions/{tid}/send", json={"text": "second queued"}).json()["queued"] == 2
+    assert client.delete(f"/api/sessions/{tid}/queue/1").json()["queue"] == [{"text": "first queued"}]
+    # the queue drains in order once the running turn ends
+    wait_for(lambda: len(turns := [t for t in client.get("/api/tasks").json()["tasks"] if (t["meta"] or {}).get("root") == tid]) == 1
+             and turns[0]["status"] == "completed", timeout=10)
+    assert not client.get(f"/api/tasks/{tid}").json()["meta"].get("queue")
+    # interrupt: "now" stops the running turn and sends straight away, resuming the stopped turn's session
+    s2 = client.post("/api/command", json={"text": "SLOW_ME another long one", "mode": "task", "kind": "ask"}).json()["task"]["id"]
+    wait_for(lambda: client.get(f"/api/tasks/{s2}").json()["session_id"])  # the executor session is known as soon as it starts
+    client.post(f"/api/sessions/{s2}/send", json={"text": "change of plan", "now": True})
+    assert client.get(f"/api/tasks/{s2}").json()["status"] == "cancelled"
+    nxt = wait_for(lambda: [t for t in client.get("/api/tasks").json()["tasks"] if (t["meta"] or {}).get("root") == s2])
+    assert len(nxt) == 1 and nxt[0]["goal"] == "change of plan" and nxt[0]["session_id"] == "mock-1"
+    # stop
+    s3 = client.post("/api/command", json={"text": "SLOW_ME third", "mode": "task", "kind": "ask"}).json()["task"]["id"]
+    wait_for(lambda: client.get(f"/api/tasks/{s3}").json()["status"] == "running")
+    assert client.post(f"/api/sessions/{s3}/stop").json()["stopped"] == 1
+    # fork: a new session that starts from a copy of this one
+    fk = client.post(f"/api/tasks/{tid}/fork", json={"text": "try it another way"}).json()
+    assert fk["meta"]["forked_from"] == tid and fk["meta"]["fork"] is True and "parent" not in fk["meta"]
+    wait_for(lambda: client.get(f"/api/tasks/{fk['id']}").json()["status"] == "completed")
+    from server.providers import mock
+    assert any(s.fork and s.resume == "mock-1" for s in mock.SEEN)

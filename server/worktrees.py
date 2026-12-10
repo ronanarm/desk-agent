@@ -1,7 +1,7 @@
-"""One git worktree per project task, so parallel work in the same repo never collides.
+"""One git worktree per code session, so parallel sessions in the same repo never collide.
 
 Worktrees live inside the project at .desk-worktrees/<task> (hidden from git via .git/info/exclude),
-on branch desk/<task>. Threads in the same task share it. Merged, idle ones are removed.
+on branch desk/<session>. A session's follow-up turns share it. Merged, idle ones are removed.
 """
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ def note(cwd: str) -> str:
     if not is_worktree(cwd):
         return ""
     repo, name = cwd.split(f"/{DIR}/")[0], cwd.split(f"/{DIR}/")[1].split("/")[0]
-    return (f"\nGIT WORKTREE: you are in a worktree of {repo} on branch desk/{name}, private to this task so parallel work"
+    return (f"\nGIT WORKTREE: you are in a worktree of {repo} on branch desk/{name}, private to this session so parallel work"
             f" in the same repo doesn't collide. Commit your work here. The main checkout is {repo}; to land this work on"
             f" the main branch, merge from there (git -C {repo} merge desk/{name}) only when the request asks for it."
             " Dependencies (node_modules, venvs, build output) are not shared: install them here if you need them.")

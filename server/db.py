@@ -324,6 +324,12 @@ class Database:
         await self.conn.execute("DELETE FROM goals WHERE id=?", (goal_id,))
         await self.conn.commit()
 
+    async def delete_tasks(self, ids: list[str]) -> None:
+        q = ",".join("?" * len(ids))
+        await self.conn.execute(f"DELETE FROM tasks WHERE id IN ({q})", ids)
+        await self.conn.execute(f"DELETE FROM events WHERE task_id IN ({q})", ids)
+        await self.conn.commit()
+
     # ---- schedules ------------------------------------------------------
     async def create_schedule(self, prompt: str, cron: str, next_run: float, mode: str = "task", cwd: str = "") -> dict:
         sid, now = new_id(), time.time()
@@ -360,6 +366,17 @@ class Database:
             "SELECT kind, payload, created_at FROM events WHERE task_id=? ORDER BY id DESC LIMIT ?", (task_id, limit)
         )).fetchall()
         return [{"kind": r["kind"], "payload": json.loads(r["payload"]), "at": r["created_at"]} for r in reversed(rows)]
+
+    async def steps_for(self, task_ids: list[str], limit: int = 400) -> dict[str, list[dict]]:
+        """The live-transcript steps of these turns (the latest `limit` per turn)."""
+        if not task_ids:
+            return {}
+        q = ",".join("?" * len(task_ids))
+        rows = await self._all(f"SELECT task_id, payload FROM events WHERE kind='step' AND task_id IN ({q}) ORDER BY id", tuple(task_ids))
+        out: dict[str, list[dict]] = {}
+        for r in rows:
+            out.setdefault(r["task_id"], []).append(json.loads(r["payload"]))
+        return {k: v[-limit:] for k, v in out.items()}
 
     # ---- memory ---------------------------------------------------------
     async def remember(self, text: str, kind: str = "fact", source: str = "", goal_id: str = "", pinned: bool = False) -> int:

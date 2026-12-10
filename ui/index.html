@@ -192,7 +192,7 @@ h2{font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;color:var
 .planrow .hint{grid-column:1/-1;margin-top:-2px}.planrow .bar{height:6px}b.warn{color:var(--warn)}
 #pmiss{flex:1 0 100%;min-width:0;max-width:100%}#pmiss:empty{display:none}
 .warnbox{border-color:var(--warn);margin:0;overflow-wrap:anywhere}.phead .warnbox .hint,.warnbox .hint{white-space:normal;overflow:visible;text-overflow:clip}.warnbox .row{flex-wrap:wrap}
-#projNav{display:flex;flex-direction:column;gap:1px}
+#sessNav{display:flex;flex-direction:column;gap:1px}
 /* stats */
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:22px 0 0}
 .stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
@@ -260,6 +260,12 @@ select.f.sm{padding:4px 8px;font-size:12.5px;border-radius:99px}
 .mbox h3{margin:0 0 4px;font-size:18px;letter-spacing:-.01em}
 .mbox .f{width:100%}
 .mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.ctx{position:fixed;z-index:75;min-width:190px;max-width:280px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px;display:none}
+.ctx.on{display:block}
+.ctx button{display:block;width:100%;padding:6px 10px;border:0;background:none;border-radius:6px;text-align:left;font-size:13px;color:var(--fg);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctx button:hover,.ctx button:focus{background:var(--panel2);outline:none}
+.ctx button.danger{color:var(--bad)}
+.ctx hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
 .merr{color:var(--bad);font-size:13px;min-height:18px;margin-top:8px}
 .chk{display:flex;align-items:center;gap:8px;margin-top:12px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -421,6 +427,86 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
 .uchart{display:block;overflow:visible}.legend{margin-left:auto;font-weight:400;color:var(--faint);display:flex;align-items:center;gap:5px}.legend i{width:8px;height:8px;border-radius:2px;display:inline-block}
 .umrow{display:grid;grid-template-columns:minmax(80px,150px) 1fr 56px 30px;gap:4px 10px;align-items:center;margin:5px 0;font-size:12.5px}.umrow .bar{margin:0}.umrow .hint{text-align:right}
 @media(max-width:1000px){.usage{grid-template-columns:1fr}}
+/* ---------- sessions: sidebar, transcript, controls, palette ---------- */
+.navtools{display:flex;gap:6px;margin:0 0 8px}.navtools .newchat{margin:0;flex:1}
+.navtools .iconbtn2{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:0 10px;cursor:pointer;color:var(--dim);font-size:12px;display:flex;align-items:center;gap:6px}
+.navtools .iconbtn2:hover{color:var(--fg);border-color:var(--accent)}
+.snav-h{display:flex;align-items:center;gap:6px;padding:10px 8px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.snav-h .seg button{padding:1px 8px;font-size:11px;text-transform:none;letter-spacing:0}
+.pj{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;color:var(--dim);font-size:13px;font-weight:600;cursor:pointer;border:0;background:none;width:100%;text-align:left}
+.pj:hover{background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--fg)}.pj.on{color:var(--fg)}
+.pj .car{width:10px;font-size:9px;color:var(--faint);transition:transform .15s}.pj.shut .car{transform:rotate(-90deg)}
+.pj .pjn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pj .padd{opacity:0;border:0;background:none;color:var(--dim);cursor:pointer;font-size:15px;line-height:1;padding:0 3px;border-radius:5px}
+.pj:hover .padd,.pj .padd:focus{opacity:1}.pj .padd:hover{color:var(--accent)}
+.pj .n{font-size:10.5px;background:var(--warn);color:#fff;border-radius:99px;padding:0 6px}
+.srow{display:flex;align-items:center;gap:8px;padding:5px 8px 5px 22px;border-radius:8px;color:var(--dim);font-size:13px;cursor:pointer;border:0;background:none;width:100%;text-align:left;min-width:0}
+.srow:hover{background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--fg)}
+.srow.on{background:color-mix(in srgb,var(--fg) 10%,transparent);color:var(--fg)}
+.srow .sn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow.unread .sn{color:var(--fg);font-weight:600}
+.srow .sa{font-size:11px;color:var(--faint);flex:none}
+.srow .sq{font-size:10.5px;color:var(--run);flex:none}
+.sg{width:12px;height:12px;flex:none;display:grid;place-items:center}
+.sg::before{content:"";width:6px;height:6px;border-radius:50%;background:color-mix(in srgb,var(--faint) 60%,transparent)}
+.sg.run::before{width:9px;height:9px;background:none;border:2px solid color-mix(in srgb,var(--run) 30%,transparent);border-top-color:var(--run);animation:spin .8s linear infinite}
+.sg.warn::before{width:8px;height:8px;background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 25%,transparent)}
+.sg.bad::before{background:var(--bad)}.sg.unread::before{width:7px;height:7px;background:var(--run)}
+.sg.goal::before{content:"◎";width:auto;height:auto;background:none;font-size:11px;color:var(--faint);line-height:1}
+.sg.goal.run::before{content:"";width:9px;height:9px}
+.smore{padding:3px 8px 3px 42px;font-size:12px;color:var(--faint);border:0;background:none;cursor:pointer;text-align:left}.smore:hover{color:var(--fg)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.shead{display:flex;align-items:flex-start;gap:12px;margin-bottom:18px}
+.shead .sttl{cursor:text;border-radius:6px;margin:0}.shead .sttl:hover{background:color-mix(in srgb,var(--fg) 5%,transparent)}
+.smeta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:var(--dim)}
+.tag{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:99px;padding:1px 8px;font-size:12px;color:var(--dim);background:var(--panel);white-space:nowrap;cursor:default}
+button.tag{cursor:pointer}button.tag:hover{border-color:var(--accent);color:var(--fg)}
+.tag.plan{color:var(--run);border-color:color-mix(in srgb,var(--run) 40%,transparent)}.tag.full{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+.tag.mono{font-family:var(--mono);font-size:11.5px}
+.sact{display:flex;gap:6px;flex:none}
+.act{margin:6px 0 8px;border-left:2px solid var(--line);padding-left:12px}
+.act>summary{cursor:pointer;list-style:none;font-size:12.5px;color:var(--dim);display:flex;align-items:center;gap:6px;user-select:none}
+.act>summary::-webkit-details-marker{display:none}.act>summary::before{content:"▸";font-size:10px;transition:transform .15s}.act[open]>summary::before{transform:rotate(90deg)}
+.act>summary:hover{color:var(--fg)}
+.sx{margin:6px 0;font-size:13px;min-width:0}
+.sx.txt{color:var(--dim)}.sx.txt p{margin:4px 0}
+.sx.tool>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;min-width:0;padding:3px 0}
+.sx.tool>summary::-webkit-details-marker{display:none}
+.sx.tool .tn{font-weight:600;font-size:12.5px;flex:none}
+.sx.tool .ti2{font-family:var(--mono);font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.sx.tool .ts2{flex:none;font-size:11px}.ts2.ok{color:var(--ok)}.ts2.bad{color:var(--bad)}.ts2.run{color:var(--run)}
+.sx.tool pre{margin:4px 0 6px;max-height:280px;overflow:auto;font-size:11.5px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-word}
+.sx.tool pre.err{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+.tacts{display:flex;gap:4px;margin-top:6px;opacity:.0;transition:opacity .15s}.a.turn:hover .tacts,.tacts:focus-within{opacity:1}
+.tacts button{border:0;background:none;color:var(--faint);font-size:12px;cursor:pointer;padding:2px 6px;border-radius:6px}.tacts button:hover{color:var(--fg);background:var(--panel2)}
+.planbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--run) 35%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--run) 6%,transparent);align-items:center}
+.planbar .hint{flex:1;min-width:160px;margin:0}
+.u.queued{opacity:.6;border-style:dashed;display:flex;gap:8px;align-items:center}
+.u.queued .qx{border:0;background:none;color:var(--dim);cursor:pointer;font-size:13px}
+.u.queued .ql{font-size:11px;color:var(--run)}
+.ctl{appearance:none;border:1px solid var(--line);background:var(--panel2);border-radius:99px;padding:3px 24px 3px 10px;font-size:12.5px;color:var(--dim);cursor:pointer;max-width:220px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--faint) 50%),linear-gradient(135deg,var(--faint) 50%,transparent 50%);background-position:calc(100% - 12px) 55%,calc(100% - 8px) 55%;background-size:4px 4px;background-repeat:no-repeat}
+.ctl:hover,.ctl:focus{border-color:var(--accent);color:var(--fg);outline:none}
+.ctl.plan{color:var(--run)}.ctl.full{color:var(--warn)}
+.tog{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel2);border-radius:99px;padding:3px 10px;font-size:12.5px;color:var(--dim);cursor:pointer}
+.tog.on{background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:var(--accent);color:var(--fg)}
+.stopb{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--fg);cursor:pointer;flex:none;font-size:12px}
+.stopb:hover{border-color:var(--bad);color:var(--bad)}
+.slash{position:absolute;bottom:100%;left:0;right:0;margin-bottom:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:4px;display:none;max-height:260px;overflow:auto;z-index:5}
+.slash.on{display:block}
+.slash button,.pal-list button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;padding:7px 10px;border-radius:8px;text-align:left;cursor:pointer;color:var(--fg);font-size:13px}
+.slash button small,.pal-list button small{color:var(--faint);margin-left:auto;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%}
+.slash button.on,.pal-list button.on{background:var(--panel2)}
+.slash code{font-family:var(--mono);font-size:12.5px;color:var(--accent)}
+.composer{position:relative}
+.pal{position:fixed;inset:0;z-index:80;display:none;background:rgba(0,0,0,.25);align-items:flex-start;justify-content:center;padding-top:12vh}
+.pal.on{display:flex}
+.pal-box{width:min(620px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 60px rgba(0,0,0,.3);overflow:hidden}
+.pal-box input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;padding:16px 18px;font-size:16px;outline:none;color:var(--fg)}
+.pal-list{max-height:52vh;overflow:auto;padding:6px}
+.pal-list .ph{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);padding:8px 10px 4px}
+.pal-foot{border-top:1px solid var(--line);padding:7px 14px;font-size:11.5px;color:var(--faint);display:flex;gap:14px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:13.5px;margin-top:10px}.keys .kbd{justify-self:start}
 </style>
 </head>
 <body>
@@ -428,15 +514,12 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
   <div class="scrim" id="navScrim"></div><!-- inside the fixed shell so it stacks under the menu, not over it -->
   <nav id="nav">
     <div class="brand"><div class="logo"></div>desk<button class="iconbtn navx" id="navX" aria-label="Close menu">✕</button></div>
-    <button class="newchat" id="newChat">New chat</button>
-    <button class="nav-item on" data-view="home">Dashboard <span class="n" id="nAttn" hidden></span></button>
-    <div class="navsec">Spaces</div>
-    <div id="projNav"></div>
-    <div id="recentNav"></div>
+    <div class="navtools"><button class="newchat" id="newChat" title="New session (C)">＋ New session</button><button class="iconbtn2" id="palBtn" title="Search sessions, projects and actions">⌘K</button></div>
+    <button class="nav-item on" data-view="home">Inbox <span class="n" id="nAttn" hidden></span></button>
+    <div class="snav-h">Sessions<span class="spacer"></span><div class="seg" id="sfilt"><button data-sf="all">All</button><button data-sf="active">Active</button></div></div>
+    <div id="sessNav"></div>
     <div class="navsec">Workspace</div>
-    <button class="nav-item" data-view="goals">Goals <span class="n blue" id="nGoals" hidden></span></button>
-    <button class="nav-item" data-view="tasks">Agent runs <span class="n blue" id="nRun" hidden></span></button>
-    <button class="nav-item" data-view="agents">Agents</button>
+    <button class="nav-item" data-view="agents" title="Claude Code, Codex and other agent sessions on this machine">Agents</button>
     <button class="nav-item" data-view="memory">Memory</button>
     <button class="nav-item" data-view="settings">Settings</button>
     <div class="nav-foot">
@@ -458,6 +541,9 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
 <aside class="drawer" id="drawer"><div class="dh" id="dh"></div><div class="db" id="db"></div></aside>
 <div class="toast" id="toast"></div>
 <div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
+<div class="ctx" id="ctx" role="menu"></div>
+<div class="pal" id="pal"><div class="pal-box"><input id="palIn" placeholder="Jump to a session or project, or run a command…" autocomplete="off" spellcheck="false"><div class="pal-list" id="palList"></div>
+  <div class="pal-foot"><span><span class="kbd">↑↓</span> move</span><span><span class="kbd">↵</span> open</span><span><span class="kbd">esc</span> close</span><span class="spacer"></span><span><span class="kbd">?</span> shortcuts</span></div></div></div>
 <div class="vorb" id="vorb" hidden><div class="vcap"><div class="vs"><span id="vState">off</span><span class="spacer"></span><button class="btn sm ghost" id="vOff" title="Turn voice off">✕</button></div>
   <div class="vl" id="vLog"></div><input class="f" id="vText" placeholder="…or type to Jarvis" /></div><button class="orb" id="orb" title="Click to talk"></button></div>
 <div class="overlay" id="login"><form class="login" id="loginForm" autocomplete="on">
@@ -502,7 +588,7 @@ function wireComposer(tid,sendId,segId,onSend,maxH=260){
   c.addEventListener("input",()=>{fit();setDraft(k,c.value)});
   c.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&!TOUCH){e.preventDefault();onSend()}});
   const b=$("#"+sendId);b.onclick=onSend;b.addEventListener("mousedown",e=>{if(document.activeElement===c)e.preventDefault()});  // keep the keyboard up
-  $$(`#${segId} button`).forEach(x=>x.onclick=()=>{S.mode=x.dataset.mode;$$(`#${segId} button`).forEach(y=>y.classList.toggle("on",y===x))});
+  if(segId)$$(`#${segId} button`).forEach(x=>x.onclick=()=>{S.mode=x.dataset.mode;$$(`#${segId} button`).forEach(y=>y.classList.toggle("on",y===x))});
   if(c.value)fit();return c}
 
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("on");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("on"),2600)}
@@ -557,6 +643,9 @@ function connect(){
     if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);render()}
     else if(m.type==="task"){S.tasks[m.task.id]=m.task;if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
     else if(m.type==="goal"){S.goals[m.goal.id]=m.goal;schedule()}
+    else if(m.type==="deleted"){forget(m.ids)}
+    else if(m.type==="ext"){hooks("ws",m)}
+    else if(m.type==="step"){const cur=S.view==="session"&&S.tasks[m.id]&&rootOf(S.tasks[m.id]).id===S.sess;if(cur&&!S.steps[m.id])S.steps[m.id]=[];if(S.steps[m.id]){S.steps[m.id].push(m.step);if(cur)schedule()}}
     else if(m.type==="progress"){S.progress[m.id]=m.text;const el=document.querySelector(`[data-prog="${m.id}"]`);if(el)el.textContent="› "+m.text;
       if(S.drawer?.type==="task"&&S.drawer.id===m.id)appendLog(m.text)}
     else if(m.type==="attention"){toast(m.body);notify(m.title,m.body)}
@@ -615,8 +704,45 @@ const pGoals=p=>goals().filter(g=>projOf(g.workspace)===p);
 const pAttn=p=>pTasks(p).filter(t=>t.status==="waiting_for_human").length+pGoals(p).filter(g=>["blocked","paused"].includes(g.status)).length;
 const pBusy=p=>pTasks(p).some(t=>["running","queued"].includes(t.status))||pGoals(p).some(g=>g.status==="active");
 const scrollEnd=(smooth)=>{const m=$("#main");m.scrollTo({top:m.scrollHeight,behavior:smooth?"smooth":"auto"});S.atEnd=true;$("#toLatest").hidden=true};
-function projNav(){$("#projNav").innerHTML=navSpaces().map(p=>{const a=pAttn(p);
-  return `<button class="nav-item pn ${S.view==="project"&&S.proj===p?"on":""}" data-proj="${esc(p)}" title="${esc(p)}"><span class="dot ${a?"warn":pBusy(p)?"run":""}"></span><span class="pnm">${esc(pname(p))}</span>${S.missing?.[p]?`<span class="miss" title="Folder not found on this machine">!</span>`:""}${a?`<span class="n">${a}</span>`:""}</button>`}).join("")+`<button class="nav-item pn newp" id="addProj"><span class="plus">+</span><span class="pnm">New project</span></button>`}
+/* ---------- sessions: one row per conversation (a chat/agent session or an autopilot goal) ---------- */
+S.seen=(()=>{try{return JSON.parse(localStorage.getItem("desk_seen")||"{}")}catch{return{}}})();
+S.seenBase=+(localStorage.getItem("desk_seen_base")||0)||(()=>{const t=Date.now()/1000;try{localStorage.setItem("desk_seen_base",t)}catch{}return t})();
+S.shut=(()=>{try{return JSON.parse(localStorage.getItem("desk_shut")||"{}")}catch{return{}}})();
+S.more={};S.sfilt=localStorage.getItem("desk_sfilt")||"all";
+const seenAt=id=>Math.max(S.seen[id]||0,S.seenBase);
+function markSeen(id){if(!id||id==="new")return;S.seen[id]=Date.now()/1000+1;const k=Object.keys(S.seen);if(k.length>400)k.slice(0,k.length-400).forEach(x=>delete S.seen[x]);try{localStorage.setItem("desk_seen",JSON.stringify(S.seen))}catch{}}
+function sInfo(r,L){
+  const g=r.objective!==undefined,last=L?L[L.length-1]:r;
+  const attn=g?["blocked","paused"].includes(r.status):last.status==="waiting_for_human";
+  const busy=g?r.status==="active":L.some(t=>["queued","running"].includes(t.status));
+  const failed=g?r.status==="failed":last.status==="failed";
+  const at=Math.max(...(L||[r]).map(t=>t.updated_at||0));
+  return {id:r.id,r,g,turns:L||[],last,title:(r.title||r.objective||r.goal||"Untitled").replace(/^↳\s*/,""),proj:projOf(g?r.workspace:r.cwd),attn,busy,failed,at,arch:isArch(r),
+    q:((r.meta||{}).queue||[]).length,unread:!busy&&!attn&&at>seenAt(r.id)&&!(S.view==="session"&&S.sess===r.id)};
+}
+function sessionList(){
+  const by={};Object.values(S.tasks).forEach(t=>{if(t.goal_id)return;const r=rootOf(t).id;(by[r]=by[r]||[]).push(t)});
+  const out=[];for(const[id,L]of Object.entries(by)){const r=S.tasks[id];if(r){L.sort((a,b)=>a.created_at-b.created_at);out.push(sInfo(r,L))}}
+  Object.values(S.goals).forEach(g=>out.push(sInfo(g,null)));return out}
+const sOrder=(a,b)=>b.attn-a.attn||b.busy-a.busy||b.at-a.at;
+const sess=id=>{const g=S.goals[id];if(g)return sInfo(g,null);const r=S.tasks[id];return r?sInfo(r,sessTurns(id)):null};
+const agoS=t=>{if(!t)return"";const d=Date.now()/1000-t;return d<60?"now":d<3600?`${Math.floor(d/60)}m`:d<86400?`${Math.floor(d/3600)}h`:`${Math.floor(d/86400)}d`};
+const sglyph=x=>`sg ${x.g?"goal ":""}${x.attn?"warn":x.busy?"run":x.failed?"bad":x.unread?"unread":""}`;
+const sstate=x=>x.attn?"needs you":x.busy?"working":x.failed?"failed":x.g?x.r.status:x.last.status==="cancelled"?"stopped":"done";
+const srow=x=>`<button class="srow ${S.view==="session"&&S.sess===x.id?"on":""} ${x.unread?"unread":""}" data-sess="${x.id}" title="${esc(x.title.slice(0,200))} · ${sstate(x)}"><span class="${sglyph(x)}"></span><span class="sn">${esc(x.title)}</span>${x.q?`<span class="sq">+${x.q}</span>`:""}<span class="sa">${x.attn?"you":agoS(x.at)}</span></button>`;
+function projNav(){
+  const all=sessionList().filter(x=>!x.arch),f=S.sfilt;let h="";
+  $$("#sfilt button").forEach(b=>b.classList.toggle("on",b.dataset.sf===f));
+  for(const p of navSpaces()){
+    let L=all.filter(x=>x.proj===p).sort(sOrder);const live=L.filter(x=>x.attn||x.busy||x.unread);
+    if(f==="active"){L=live;if(!L.length)continue}
+    const shut=!!S.shut[p],n=L.filter(x=>x.attn).length,shown=shut?L.filter(x=>x.attn||x.busy):S.more[p]?L:L.slice(0,Math.max(5,live.length));
+    h+=`<div class="pj ${shut?"shut":""} ${S.view==="project"&&S.proj===p?"on":""}" data-pjt="${esc(p)}" title="${esc(p||"No project folder")}"><span class="car">▾</span><span class="pjn" data-proj="${esc(p)}">${esc(pname(p))}</span>${S.missing?.[p]?`<span class="miss" title="Folder not found on this machine">!</span>`:""}${n?`<span class="n">${n}</span>`:""}<button class="padd" data-padd="${esc(p)}" title="New session in ${esc(pname(p))}">＋</button></div>`
+      +shown.map(srow).join("")+(!shut&&L.length>5&&(S.more[p]||L.length>shown.length)?`<button class="smore" data-smore="${esc(p)}">${S.more[p]?"Show less":`${L.length-shown.length} more`}</button>`:"");
+  }
+  $("#sessNav").innerHTML=h+(f==="active"&&!h?`<div class="hint" style="padding:4px 10px">Nothing running or waiting.</div>`:"")+`<button class="pj" id="addProj"><span class="car">＋</span><span class="pjn" style="font-weight:500">Add project</span></button>`;
+}
+function stepSess(d){const L=$$("#sessNav [data-sess]").map(b=>b.dataset.sess);if(!L.length)return;const i=L.indexOf(S.sess);setView("session",L[i<0?(d>0?0:L.length-1):(i+d+L.length)%L.length])}
 function showModal(html,wide=false){const b=$("#mbox");b.className="mbox"+(wide?" wide":"");b.innerHTML=html;$("#modal").classList.add("on")}
 function closeModal(){$("#modal").classList.remove("on");$("#mbox").innerHTML=""}
 $("#modal").addEventListener("mousedown",e=>{if(e.target.id==="modal")closeModal()});
@@ -704,18 +830,7 @@ function projGrid(){
       <div class="meta"><span>${T.length} tasks</span>${run?`<span>${run} running</span>`:""}<span>${pGoals(p).length} goals</span>${last?`<span>${ago(last.updated_at)}</span>`:""}</div></button>`}).join("")}
     <button class="pcard add" id="addProj2">+ Add project</button></div>`;
 }
-function msgTask(t){
-  const kind=(t.meta||{}).question_kind,prog=S.progress[t.id];
-  const head=`<div class="mh"><span class="dot ${dotFor(t.status)}"></span>${esc(t.provider||t.kind)}${t.model?" · "+esc(t.model):""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</div>`;
-  let body;
-  if(["queued","running"].includes(t.status))body=`<div class="think"><i></i><i></i><i></i><span data-prog="${t.id}">${esc(prog||"Working…")}</span></div>`;
-  else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}<div class="answer" data-stop>${kind==="approval"
-    ?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`
-    :`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div></div>`;
-  else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.summary||t.status)}</div><button class="link" data-open-task="${t.id}">Details</button>`;
-  else body=`<div class="md">${md(t.summary||"Done.")}</div>${artCards(taskFiles(t))}${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
-  return `<div class="u" ${S.view==="session"?"":`data-sess="${rootOf(t).id}" title="Open this conversation"`}>${esc(t.goal)}</div>${qaHtml(t)}<div class="a">${head}${body}</div>`;
-}
+
 /* An answer was accepted: leave the field (live updates wait while you type in one) and show the new state now. */
 function answered(type,id,res){
   const a=document.activeElement;if(a&&a.matches("input,textarea"))a.blur();
@@ -750,33 +865,23 @@ function goalThreadHtml(g){
 async function loadGoalEv(id){
   const g=S.goals[id];if(!g||S.gev[id+"@"]===g.updated_at)return;S.gev[id+"@"]=g.updated_at;
   try{const r=await api("/api/goals/"+id);S.gev[id]=r.events||[];if(S.view==="session"&&S.sess===id)sessRefresh()}catch{}}
-const THREAD_ICON={goal:"◎",ask:"💬",research:"🔎",code:"⌨",web:"🌐"};
-function threadsOf(p){
-  const T=pTasks(p).filter(t=>!t.goal_id&&!parentOf(t)).map(r=>{const turns=sessTurns(r.id),last=turns[turns.length-1]||r;
-    return{id:r.id,icon:THREAD_ICON[r.kind]||"💬",title:r.title||r.goal,sub:["failed","cancelled"].includes(last.status)?last.summary||last.status:last.status==="waiting_for_human"?last.question:last.summary||(ACTIVE.includes(last.status)?"Working…":""),
-      status:last.status,at:last.updated_at,attn:turns.some(t=>t.status==="waiting_for_human"),busy:turns.some(t=>["queued","running"].includes(t.status)),n:turns.length,label:r.kind==="ask"?"Chat":"Task",group:(r.meta||{}).group||"Other"}});
-  const G=pGoals(p).map(g=>({id:g.id,icon:"◎",title:g.title,sub:["blocked","paused"].includes(g.status)&&g.question?g.question:(g.meta||{}).last_thought||g.objective,
-    status:g.status,at:g.updated_at,attn:["blocked","paused"].includes(g.status),busy:g.status==="active",n:g.steps,label:"Goal",group:(g.meta||{}).group||"Other"}));
-  return[...T,...G].sort((a,b)=>b.at-a.at)}
-const trow=t=>`<button class="trow ${t.attn?"attn":""}" data-sess="${t.id}"><span class="ti">${t.icon}</span><span class="tb"><span class="tt">${esc(t.title)}</span><span class="ts">${esc((t.sub||"").replace(/\s+/g," ").slice(0,140))||"&nbsp;"}</span></span>
-  <span class="tm"><span class="pill ${t.status}">${t.attn?"needs you":t.busy?"working":t.status==="completed"?"done":t.status.replace(/_/g," ")}</span><span>${t.label==="Task"?"Agent":t.label} · ${ago(t.at)}</span></span></button>`;
-function groupsOf(p){
-  const m=new Map();threadsOf(p).forEach(t=>{const g=m.get(t.group)||{name:t.group,threads:[],at:0,attn:0,busy:0};g.threads.push(t);g.at=Math.max(g.at,t.at);g.attn+=t.attn;g.busy+=t.busy&&!t.attn;m.set(t.group,g)});
-  return[...m.values()].sort((a,b)=>(b.attn>0)-(a.attn>0)||(b.busy>0)-(a.busy>0)||b.at-a.at)}
-const gcard=g=>{const last=g.threads[0];return `<button class="gcard ${g.attn?"attn":""}" data-pgroup="${esc(g.name)}"><div class="gn">${esc(g.name)}<span class="spacer"></span>${g.attn?`<span class="pill waiting_for_human">${g.attn} need${g.attn>1?"":"s"} you</span>`:g.busy?`<span class="pill running">${g.busy} working</span>`:""}</div>
-  <div class="gl">${esc(last.title)}${last.sub?` — ${esc(last.sub.replace(/\s+/g," ").slice(0,120))}`:""}</div>
-  <div class="gm"><span>${g.threads.length} thread${g.threads.length>1?"s":""}</span>${g.threads.some(t=>t.label==="Goal")?`<span>◎ ${g.threads.filter(t=>t.label==="Goal").length} goal${g.threads.filter(t=>t.label==="Goal").length>1?"s":""}</span>`:""}<span>${ago(g.at)}</span></div></button>`};
+
+
+const trow=x=>{const L=x.last,sub=x.g?(x.attn&&x.r.question?x.r.question:(x.r.meta||{}).last_thought||x.r.objective):x.attn?L.question:["failed","cancelled"].includes(L.status)?L.summary||L.status:L.summary||(x.busy?S.progress[L.id]||"Working…":"");
+  return `<button class="trow ${x.attn?"attn":""}" data-sess="${x.id}"><span class="${sglyph(x)}" style="margin-top:3px"></span><span class="tb"><span class="tt">${esc(x.title)}</span><span class="ts">${esc((sub||"").replace(/\s+/g," ").slice(0,140))||"&nbsp;"}</span></span>
+  <span class="tm"><span class="pill ${x.attn?"waiting_for_human":x.busy?"running":x.failed?"failed":"completed"}">${sstate(x)}</span><span>${x.g?"Autopilot":`${x.turns.length} turn${x.turns.length===1?"":"s"}`} · ${ago(x.at)}</span></span></button>`};
+
+
 function chatHtml(p){
-  const G=groupsOf(p),cur=S.pgroup&&G.find(g=>g.name===S.pgroup);
-  if(cur){const L=cur.threads,sec=(h,a)=>a.length?`<div class="tgroup">${h}</div>${a.map(trow).join("")}`:"";
-    return sec("Needs you",L.filter(t=>t.attn))+sec("In progress",L.filter(t=>!t.attn&&t.busy))+sec("Earlier",L.filter(t=>!t.attn&&!t.busy))}
-  if(G.length)return `<div class="tgroup">Tasks</div>${G.map(gcard).join("")}`;
+  const all=sessionList().filter(x=>x.proj===p).sort(sOrder),L=all.filter(x=>!x.arch),A=all.filter(x=>x.arch),sec=(h,a)=>a.length?`<div class="tgroup">${h}</div>${a.map(trow).join("")}`:"";
+  const arch=A.length?`<button class="link" data-arch-toggle style="margin-top:14px">${S.showArch?"Hide":"Show"} ${A.length} archived</button>${S.showArch?sec("Archived",A):""}`:"";
+  if(all.length)return sec("Needs you",L.filter(x=>x.attn))+sec("Working",L.filter(x=>!x.attn&&x.busy))+sec("Sessions",L.filter(x=>!x.attn&&!x.busy))+arch;
   if(p&&p===PERS())return `<div class="blank"><h1>Personal</h1><p class="sub">Ask about your mail, calendar and money. Drop statements or exports into the folder below and ask about them.</p>
     <div class="hint mono" style="margin-bottom:14px">${esc(p)}</div>
     ${(S.settings?.mail||[]).length?"":`<p class="hint">No mail connected yet: <a href="/setup#mail">connect an account</a>.</p>`}
     <div class="chips" style="justify-content:center">${["Anything urgent in my inbox?","What's on my calendar this week?","Summarise my spending from the latest statement"].map(x=>`<button class="chip" data-fillp="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`;
   return `<div class="blank"><h1>${p?esc(pname(p)):"What can I take off your plate?"}</h1>
-    <p class="sub">${p?"Each thing you ask, delegate or set as a goal becomes its own thread here.":"Ask a question, hand off a task, or set a goal to work on overnight."}</p></div>`;
+    <p class="sub">${p?"Every conversation with an agent is a session here. Code sessions get their own git branch.":"Ask a question, hand off a task, or put something on autopilot overnight."}</p></div>`;
 }
 function overviewHtml(p){
   const T=pTasks(p),G=pGoals(p),day=Date.now()/1000-86400,cost=T.reduce((a,t)=>a+(t.cost_usd||0),0);
@@ -789,37 +894,27 @@ function overviewHtml(p){
    +`<h2>Recent tasks</h2><div class="cards">${T.slice(0,10).map(t=>taskCard(t)).join("")||`<div class="empty">Nothing yet.</div>`}</div>`;
 }
 function projectView(page,full){
-  const p=S.proj,tab=S.ptab||"chat",key=`p|${p}|${tab}|${S.pgroup||""}`;
-  if(S.pgroup&&!groupsOf(p).some(g=>g.name===S.pgroup))S.pgroup="";
+  const p=S.proj,tab=S.ptab||"chat",key=`p|${p}|${tab}`;
   if(!full&&page._k===key){projRefresh();return}
   page._k=key;page.className="page"+(tab==="chat"?" chat":" wide");
   const ch=chatHtml(p);
-  const grp=tab==="chat"&&S.pgroup;
-  page.innerHTML=`${grp?`<div class="crumb"><button data-pgroup="">← ${esc(pname(p))}</button><span>/</span><span>Tasks</span></div>`:""}<div class="phead"><div><h1>${esc(grp||pname(p))}</h1><div class="hint ${grp?"":"mono"}">${grp?`A task in ${esc(pname(p))}: its threads (chats, agents and goals) live here.`:esc(p===PERS()?"Mail, calendar, money and your personal folder":p||"Questions and research without a project folder")}</div></div><span class="spacer"></span>${grp?`<button class="btn sm ghost" id="gRename">Rename</button>`:p&&p!==PERS()?`<button class="btn sm ghost" id="rmProj" title="Remove this project from desk">Remove</button>`:""}
+  page.innerHTML=`<div class="phead"><div><h1>${esc(pname(p))}</h1><div class="hint mono">${esc(p===PERS()?"Mail, calendar, money and your personal folder":p||"Questions and research without a project folder")}</div></div><span class="spacer"></span>${p&&p!==PERS()?`<button class="btn sm ghost" id="rmProj" title="Remove this project from desk">Remove</button>`:""}
     <div id="pmiss"></div>
-    ${grp?"":`<div class="seg" id="ptab">${[["chat","Tasks"],["files","Files"],["overview","Overview"]].map(([x,l])=>`<button data-t="${x}" class="${tab===x?"on":""}">${l}</button>`).join("")}</div>`}</div>
+    <div class="seg" id="ptab">${[["chat","Sessions"],["files","Files"],["overview","Overview"]].map(([x,l])=>`<button data-t="${x}" class="${tab===x?"on":""}">${l}</button>`).join("")}</div></div>
     ${tab==="chat"?`<div class="thread" id="thread">${ch}</div>`:tab==="files"?`<div id="pfiles"><div class="empty">Loading…</div></div>`:`<div id="povr">${overviewHtml(p)}</div>`}`;
-  setDock(tab==="chat"?composerBox({tid:"pcmd",ph:grp?`New thread in “${grp}”: ask, delegate, or set a goal`:`Start something in ${pname(p)}: it's filed under the right task automatically`,seg:"pmode",send:"psend"}):"");
-  if($("#gRename"))$("#gRename").onclick=async()=>{const v=prompt("Rename this task:",grp);if(!v||v.trim()===grp)return;
-    try{await post("/api/groups/rename",{project:p,old:grp,new:v.trim()});const n=v.trim().slice(0,60);[...Object.values(S.tasks),...Object.values(S.goals)].forEach(x=>{if((x.meta||{}).group===grp)x.meta={...x.meta,group:n}});S.pgroup=n;projectView(page,true)}catch(e){toast(e.message)}};
+  if(tab==="chat")S.opt.new={...newOpt(),proj:p};
+  setDock(tab==="chat"?newComposer("pcmd",`New session in ${pname(p)}…`):"");
   if($("#rmProj"))$("#rmProj").onclick=()=>removeProjectModal(p);
   if(p&&p!==PERS())loadMissing().then(()=>missBanner(p));
   $$("#ptab button").forEach(b=>b.onclick=()=>{S.ptab=b.dataset.t;S.fsub="";projectView(page,true)});
   if(tab==="chat"){
-    $("#thread")._h=ch;const c=wireComposer("pcmd","psend","pmode",sendProject,240);
+    $("#thread")._h=ch;const c=wireNew("pcmd");
     scrollEnd();autoFocus(c);
   }else if(tab==="files")loadFiles(p,S.fsub||"");else reloadScheds(p);
 }
 function projRefresh(){
   const th=$("#thread");if(th)patchThread(th,chatHtml(S.proj));
   const po=$("#povr");if(po)patchHTML(po,overviewHtml(S.proj));
-}
-async function sendProject(){
-  const c=$("#pcmd"),text=c.value.trim();if(!text)return;$("#psend").disabled=true;
-  try{const r=await post("/api/command",{text,mode:S.mode,cwd:S.proj,group:S.pgroup||""});c.value="";c.style.height="auto";setDraft(draftKey(),"");
-    if(r.goal)S.goals[r.goal.id]=r.goal;else{S.tasks[r.task.id]=r.task;folderNotice(r.task)}
-    const it=r.goal||r.task;if(!S.pgroup)toast(`Filed under “${(it.meta||{}).group||"Other"}”`);setView("session",it.id)}
-  catch(e){toast(e.message)}finally{if($("#psend"))$("#psend").disabled=false}
 }
 
 /* ---------- projects whose folder isn't on this machine ---------- */
@@ -947,54 +1042,189 @@ const projFileUrl=(root,path,dl)=>`/api/projects/file?root=${encodeURIComponent(
 const parentOf=t=>(t.meta||{}).parent;
 function rootOf(t){let x=t,seen=0;while(parentOf(x)&&S.tasks[parentOf(x)]&&seen++<200)x=S.tasks[parentOf(x)];return x}
 const sessTurns=id=>Object.values(S.tasks).filter(t=>!t.goal_id&&rootOf(t).id===id).sort((a,b)=>a.created_at-b.created_at);
-const recentSessions=()=>[...tasks().filter(t=>!t.goal_id&&!parentOf(t)),...goals()].sort((a,b)=>b.updated_at-a.updated_at).slice(0,12);
-function recentNav(){const R=recentSessions();$("#recentNav").innerHTML=R.length?`<div class="navsec">Recent</div>`+R.map(r=>{const isG=r.objective!==undefined,T=isG?[]:sessTurns(r.id),last=T[T.length-1]||r;
-  return `<button class="nav-item pn ${S.view==="session"&&S.sess===r.id?"on":""}" data-sess="${r.id}" title="${esc((r.objective||r.goal).slice(0,200))}"><span class="dot ${dotFor(last.status)==="ok"?"":dotFor(last.status)}"></span><span class="pnm">${isG?"◎ ":""}${esc((r.title||r.goal).slice(0,48))}</span></button>`}).join(""):""}
-const spaceOpts=sel=>[["auto","Auto"],...spaces().map(p=>[p,pname(p)]),["","General"]].map(([v,l])=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(l)}</option>`).join("");
-function sessComposer(ph,first){return composerBox({tid:"scmd",ph,rows:first&&!TOUCH?2:1,seg:"smode",send:"ssend",
-  extra:first?`<select class="f sm" id="sSpace" title="Where this chat lives">${spaceOpts(S.newSpace??"auto")}</select>`:""})}
+const isArch=x=>!!(x.meta||{}).archived;
+
+
+const spaceOpts=sel=>[["auto","Auto-pick project"],...spaces().map(p=>[p,pname(p)]),["","No project"]].map(([v,l])=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(l)}</option>`).join("");
+
+/* ---------- controls: executor/model, access, autopilot; shared by every composer ---------- */
+const ACC=[["plan","Plan","Read-only: investigates and proposes a plan for you to approve"],["edit","Edit","Edits files and runs core tools"],["full","Full access","Every tool, unattended (default)"]];
+const ACC_L={plan:"Plan",edit:"Edit",full:"Full"};
+S.opt={};
+/* Extension hooks (ui/ext/*.js, served as /ext.js). hook(name, fn) registers; hooks(name, ...args) runs all and returns their results.
+   sessAct(x) → buttons in the session header · sessPanel(x) → html under it · home() → html on the Inbox · pal(q) → palette items
+   ctl(o,isNew) → extra controls in the message box · newBody(body,o) → edit the new-session request · ws(m) → every live event
+   click(e) → return true if handled · slash is the SLASHX map: SLASHX.name={desc,run(arg,composer,session)} */
+const HOOKS={},SLASHX={};
+const hook=(n,f)=>(HOOKS[n]=HOOKS[n]||[]).push(f);
+const hooks=(n,...a)=>(HOOKS[n]||[]).map(f=>{try{return f(...a)}catch(e){console.error("hook",n,e)}});
+const hookHtml=(n,...a)=>hooks(n,...a).filter(Boolean).join("");
+const newOpt=()=>{try{return{agent:"",access:"full",proj:"auto",auto:false,...JSON.parse(localStorage.getItem("desk_opt")||"{}")}}catch{return{agent:"",access:"full",proj:"auto",auto:false}}};
+const saveNewOpt=o=>{try{localStorage.setItem("desk_opt",JSON.stringify({agent:o.agent,access:o.access}))}catch{}};
+function sessOpt(x){const L=x.last,m=L.meta||{},req=m.requested_provider;return{agent:req?`${req}|${L.tier}`:"",access:m.access||"full"}}
+const optKey=()=>S.view==="session"&&S.sess!=="new"?S.sess:"new";
+const curOpt=()=>S.opt[optKey()]||(S.opt[optKey()]=optKey()==="new"?newOpt():sessOpt(sess(S.sess)));
+function agentOpts(sel){const E=S.execs.filter(e=>e.available&&e.enabled!==false);
+  const o=[["","Auto model"],...E.flatMap(e=>["fast","standard","deep"].filter(t=>(e.models||{})[t]||e.name==="mock").map(t=>[`${e.name}|${t}`,`${e.label} · ${(e.models||{})[t]||t}`]))];
+  if(sel&&!o.some(x=>x[0]===sel))o.push([sel,sel.replace("|"," · ")]);
+  return o.map(([v,l])=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(l)}</option>`).join("")}
+function ctlRow(o,isNew){return `${isNew?`<select class="ctl" id="cProj" title="Project (folder) this session works in">${spaceOpts(o.proj)}</select>`:""}
+  <select class="ctl" id="cAgent" title="Executor and model (/model)">${agentOpts(o.agent)}</select>
+  <select class="ctl ${o.access}" id="cAcc" title="What the agent may do (/plan /edit /full)">${ACC.map(([v,l,d])=>`<option value="${v}" ${v===o.access?"selected":""} title="${esc(d)}">${l}</option>`).join("")}</select>
+  ${hookHtml("ctl",o,isNew)}${isNew?`<button type="button" class="tog ${o.auto?"on":""}" id="cAuto" title="Autopilot: a director plans, runs agents in parallel and keeps going until it's done, within a budget">◎ Autopilot</button>`:""}`}
+function wireCtl(){const o=curOpt(),k=optKey(),save=()=>{if(k==="new")saveNewOpt(o)};
+  if($("#cProj"))$("#cProj").onchange=e=>o.proj=e.target.value;
+  if($("#cAgent"))$("#cAgent").onchange=e=>{o.agent=e.target.value;save()};
+  if($("#cAcc"))$("#cAcc").onchange=e=>{o.access=e.target.value;e.target.className="ctl "+o.access;save()};
+  if($("#cAuto"))$("#cAuto").onclick=e=>{o.auto=!o.auto;e.currentTarget.classList.toggle("on",o.auto)}}
+function setAccess(a){const o=curOpt();o.access=a;const c=$("#cAcc");if(c){c.value=a;c.className="ctl "+a}toast(`Access: ${ACC.find(x=>x[0]===a)[1]}`)}
+
+/* ---------- composer: Enter sends (queues while the agent works), ⌘↵ interrupts and sends now, / for commands ---------- */
+function bigComposer(tid,ph,{isNew=false,busy=false,hint=true}={}){
+  return composerBox({tid,ph,rows:isNew&&!TOUCH?2:1,send:"ssend",extra:ctlRow(curOpt(),isNew)+`<div class="slash" id="slash"></div>`,
+    hint:(hint&&!TOUCH?`<span class="hint">${busy?`<span class="kbd">↵</span> queue · <span class="kbd">⌘↵</span> send now`:`<span class="kbd">↵</span> send · <span class="kbd">/</span> commands`}</span>`:"")+(busy?`<button type="button" class="stopb" data-sstop title="Stop (Esc)">■</button>`:"")})}
+const newComposer=(tid,ph)=>bigComposer(tid,ph,{isNew:true});
+function wireBig(tid,onSend){const c=wireComposer(tid,"ssend","",()=>onSend(false),300);wireCtl();wireSlash(c,onSend);
+  c.addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)&&!e.isComposing){e.preventDefault();onSend(true)}});return c}
+const wireNew=tid=>wireBig(tid,()=>sendNew(tid));
+async function sendNew(tid){
+  const c=$("#"+tid),text=c.value.trim();if(!text)return;if(text.startsWith("/")&&await runSlash(text,c))return;
+  const o=curOpt(),[prov,tier]=(o.agent||"").split("|"),sp=o.proj??"auto";$("#ssend").disabled=true;
+  try{const body={text,mode:o.auto?"goal":"task",route:sp==="auto",cwd:sp==="auto"?"":sp,provider:prov||"",tier:tier||"auto",access:o.access==="full"?"":o.access};hooks("newBody",body,o);
+    const r=await post("/api/command",body);
+    c.value="";c.style.height="auto";setDraft(draftKey(),"");o.auto=false;
+    const it=r.goal||r.task;if(r.goal)S.goals[it.id]=it;else{S.tasks[it.id]=it;folderNotice(it)}
+    if(r.routed?.why)toast(`→ ${pname(projOf(r.goal?it.workspace:it.cwd))} (${r.routed.why})`);markSeen(it.id);setView("session",it.id)}
+  catch(e){toast(e.message)}finally{if($("#ssend"))$("#ssend").disabled=false}}
+
+/* ---------- slash commands ---------- */
+const SLASH=[["plan","Plan access: read-only, proposes a plan to approve"],["edit","Edit access: edits files, core tools"],["full","Full access: every tool"],
+  ["model","Pick the executor and model"],["autopilot","Hand a goal to a director that keeps going until it's done"],["fork","Fork this session into a new one"],
+  ["stop","Stop the running turn"],["retry","Retry the last turn"],["rename","Rename this session"],["archive","Archive this session"],["new","Start a new session"],["help","Keyboard shortcuts"]];
+function wireSlash(c,onSend){const box=$("#slash");let sel=0,L=[];
+  const paint=()=>{const v=c.value;if(!/^\/\S*$/.test(v)){box.classList.remove("on");L=[];return}
+    L=[...SLASH,...Object.entries(SLASHX).map(([k,x])=>[k,x.desc])].filter(([k])=>k.startsWith(v.slice(1).toLowerCase()));sel=Math.min(sel,Math.max(0,L.length-1));
+    box.innerHTML=L.map(([k,d],i)=>`<button type="button" data-sl="${k}" class="${i===sel?"on":""}"><code>/${k}</code><small>${esc(d)}</small></button>`).join("");box.classList.toggle("on",!!L.length)};
+  const pick=k=>{c.value=`/${k} `;box.classList.remove("on");c.focus();if((["stop","retry","archive","new","help","model","plan","edit","full","fork"].includes(k)||SLASHX[k]?.bare)&&!/\S/.test(c.value.slice(k.length+2)))onSend(false)};
+  c.addEventListener("input",paint);c.addEventListener("blur",()=>setTimeout(()=>box.classList.remove("on"),150));
+  c.addEventListener("keydown",e=>{if(!L.length||!box.classList.contains("on"))return;
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();sel=(sel+(e.key==="ArrowDown"?1:L.length-1))%L.length;paint()}
+    else if((e.key==="Enter"||e.key==="Tab")&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey){e.preventDefault();e.stopImmediatePropagation();pick(L[sel][0])}
+    else if(e.key==="Escape"){e.stopPropagation();box.classList.remove("on")}},true);
+  box.onmousedown=e=>{const b=e.target.closest("[data-sl]");if(b){e.preventDefault();pick(b.dataset.sl)}}}
+async function runSlash(text,c){
+  const m=text.match(/^\/(\w+)\s*([\s\S]*)$/);if(!m)return false;const[,cmd,rest]=m,arg=rest.trim(),x=S.view==="session"&&S.sess!=="new"?sess(S.sess):null;
+  const clear=()=>{c.value=arg;c.style.height="auto";c.dispatchEvent(new Event("input"))};
+  switch(cmd){
+    case"plan":case"edit":case"full":setAccess(cmd);if(!arg){c.value="";return true}c.value=arg;return false;
+    case"model":c.value="";$("#cAgent")?.focus();try{$("#cAgent")?.showPicker()}catch{}return true;
+    case"autopilot":if(!arg){c.value="";const t=$("#cAuto");if(t){t.click();toast(curOpt().auto?"Autopilot on":"Autopilot off")}else toast("Type /autopilot <goal>");return true}
+      try{const r=await post("/api/command",{text:arg,mode:"goal",cwd:x?(x.g?x.r.workspace:x.last.cwd):(curOpt().proj==="auto"?"":curOpt().proj),route:!x&&curOpt().proj==="auto"});c.value="";S.goals[r.goal.id]=r.goal;setView("session",r.goal.id)}catch(e){toast(e.message)}return true;
+    case"fork":if(!x||x.g)return toast("Open a session to fork it"),true;c.value="";await forkTurn(x.last.id,arg);return true;
+    case"stop":c.value="";if(x)await stopSess(x.id);return true;
+    case"retry":c.value="";if(x&&!x.g)await retryTurn(x.last.id);return true;
+    case"rename":if(x){c.value="";if(arg){try{await post(`/api/threads/${x.id}/rename`,{text:arg});x.r.title=arg;render(true)}catch(e){toast(e.message)}}else renameThread(x.r)}return true;
+    case"archive":c.value="";if(x)await archiveThread(x.r,true);return true;
+    case"new":c.value="";newSess();return true;
+    case"help":c.value="";showKeys();return true;
+  }
+  if(SLASHX[cmd]){c.value="";try{await SLASHX[cmd].run(arg,c,x)}catch(e){toast(e.message)}return true}
+  return false;
+}
+
+/* ---------- the transcript: every turn, its live tool calls and the full reply ---------- */
+S.steps={};S.res={};S.trAt={};S.openD={};
+async function loadTranscript(root,force){
+  const k=root+"@"+sessTurns(root).map(t=>t.id+t.status).join();if(!force&&S.trAt[root]===k)return;S.trAt[root]=k;
+  try{const r=await api(`/api/sessions/${root}/transcript`);r.turns.forEach(t=>{S.steps[t.id]=t.steps;if(t.result)S.res[t.id]=t.result})}catch{return}
+  if(S.view==="session"&&S.sess===root)sessRefresh(true);
+}
+document.addEventListener("toggle",e=>{const d=e.target;if(d.dataset?.dk)S.openD[d.dataset.dk]=d.open},true);
+const dOpen=(k,def)=>(S.openD[k]??def)?"open":"";
+function toolLabel(input){let v=input;try{v=JSON.parse(input)}catch{}
+  if(v&&typeof v==="object"){for(const k of["command","file_path","path","pattern","url","query","description","prompt","skill","tool"])if(v[k])return String(Array.isArray(v[k])?v[k].join(" "):v[k]);
+    if(v.changes)return v.changes.map(c=>c.path).join(", ");return JSON.stringify(v)}
+  return String(v||"")}
+const prettyIn=input=>{try{return JSON.stringify(JSON.parse(input),null,2)}catch{return String(input||"")}};
+function stepsHtml(t){
+  const L=S.steps[t.id]||[];if(!L.length)return"";const live=ACTIVE.includes(t.status),res={};L.forEach(x=>{if(x.t==="result")res[x.id]=x});
+  const lastTxt=live?-1:L.map(x=>x.t).lastIndexOf("text"),final=(S.res[t.id]||"").trim();
+  const items=L.map((x,i)=>{
+    if(x.t==="text")return i===lastTxt||x.text.trim()===final?"":`<div class="sx txt md">${md(x.text)}</div>`;
+    if(x.t!=="tool")return"";const r=res[x.id],st=r?(r.err?"bad":"ok"):live?"run":"";
+    return `<details class="sx tool" data-dk="${t.id}:${i}" ${dOpen(t.id+":"+i,false)}><summary><span class="tn">${esc(x.name)}</span><span class="ti2">${esc(toolLabel(x.input).replace(/\s+/g," ").slice(0,200))}</span><span class="ts2 ${st}">${st==="ok"?"✓":st==="bad"?"✗":st==="run"?"…":""}</span></summary><pre>${esc(prettyIn(x.input))}</pre>${r?`<pre class="${r.err?"err":""}">${esc(r.out||"(no output)")}</pre>`:""}</details>`}).join("");
+  const n=L.filter(x=>x.t==="tool").length,d=(t.meta||{}).duration_s;
+  return items?`<details class="act" data-dk="act:${t.id}" ${dOpen("act:"+t.id,live)}><summary>${live?`<span class="sg run"></span>Working · `:""}${n} step${n===1?"":"s"}${!live&&d?" · "+dur(d):""}</summary>${items}</details>`:"";
+}
+function turnHtml(t,isLast){
+  const m=t.meta||{},acc=m.access||"",kind=m.question_kind,prog=S.progress[t.id];
+  const head=`<div class="mh"><span class="dot ${dotFor(t.status)}"></span>${esc(t.provider||t.kind)}${t.model?" · "+esc(t.model):""}${acc&&acc!=="full"?` · <span class="tag ${acc}">${ACC_L[acc]}</span>`:""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</div>`;
+  let body;
+  if(["queued","running"].includes(t.status))body=`<div class="think"><i></i><i></i><i></i><span data-prog="${t.id}">${esc(prog||(t.status==="queued"?"Queued…":"Working…"))}</span></div>`;
+  else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}${kind==="approval"?`<div class="answer" data-stop><button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button></div>`:`<div class="hint" style="margin-top:6px">Reply below to answer.</div>`}</div>`;
+  else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.status==="cancelled"?"Stopped.":t.summary||t.status)}</div>`;
+  else body=`<div class="md">${md(S.res[t.id]||t.summary||"Done.")}</div>${artCards(taskFiles(t))}`
+    +(isLast&&acc==="plan"?`<div class="planbar"><p class="hint">This was a plan. Approve it to let the agent make the changes in this session.</p><button class="btn primary" data-approve-plan="edit">Approve &amp; run</button><button class="btn" data-approve-plan="full">Run with full access</button></div>`:"");
+  const acts=[["Copy",`data-copyturn="${t.id}"`],t.session_id&&["Fork from here",`data-fork="${t.id}"`],["failed","cancelled"].includes(t.status)&&["Retry",`data-retry="${t.id}"`],["Details",`data-open-task="${t.id}"`]].filter(Boolean);
+  return `<div class="u">${esc(t.goal)}</div>${qaHtml(t)}<div class="a turn">${head}${stepsHtml(t)}${body}<div class="tacts">${acts.map(([l,a])=>`<button type="button" ${a}>${l}</button>`).join("")}</div></div>`;
+}
+function sessHtml(){const x=sess(S.sess);if(!x)return"";if(x.g)return goalThreadHtml(x.r);
+  return x.turns.map((t,i)=>turnHtml(t,i===x.turns.length-1)).join("")+((x.r.meta||{}).queue||[]).map((q,i)=>`<div class="u queued"><span>${esc(q.text)}</span><span class="ql">queued${q.access&&q.access!=="full"?" · "+ACC_L[q.access]:""}</span><button class="qx" data-unq="${i}" title="Remove from queue">✕</button></div>`).join("")}
+function sessHead(x){const r=x.r,wt=(r.meta||{}).worktree||(x.last.meta||{}).worktree,cost=x.g?0:x.turns.reduce((a,t)=>a+(t.cost_usd||0),0),fk=(r.meta||{}).forked_from;
+  const gb=x.g?({active:["pause","step"],paused:["resume"],blocked:[],cancelled:["resume"],failed:["resume"]}[r.status]||[]).map(a=>`<button class="btn sm" data-goal-act="${a}" data-id="${r.id}">${{pause:"Pause",resume:"Resume",step:"Plan next step"}[a]}</button>`).join("")+`<button class="btn sm ghost" data-open-goal="${r.id}">Details</button>`
+    :(x.busy?`<button class="btn sm" data-sstop title="Stop (Esc)">■ Stop</button>`:"")+(x.last.session_id?`<button class="btn sm ghost" data-fork="${x.last.id}" title="Start a new session from a copy of this conversation">⑂ Fork</button>`:"");
+  return `<div class="shead"><div style="min-width:0;flex:1"><h1 class="sttl" id="sTitle" title="Click to rename">${esc(x.title)}</h1><div class="smeta">
+    <button class="tag" data-proj="${esc(x.proj)}">${esc(pname(x.proj))}</button>${wt?`<span class="tag mono" title="Git worktree: ${esc(wt.path)}">⎇ ${esc(wt.branch)}</span>`:""}
+    ${x.g?`<span class="tag">◎ Autopilot · ${esc(r.status)} · step ${r.steps} · ${money(r.spent_usd)} of ${money(r.max_usd)}</span>`:`<span class="tag">${x.turns.length} turn${x.turns.length===1?"":"s"}</span>${cost?`<span class="tag">${money(cost)}</span>`:""}`}
+    ${fk&&S.tasks[fk]?`<button class="tag" data-sess="${rootOf(S.tasks[fk]).id}" title="Forked from">⑂ ${esc((rootOf(S.tasks[fk]).title||"").slice(0,30))}</button>`:""}${x.arch?`<span class="tag">archived</span>`:""}
+  </div></div><div class="sact">${gb}${hookHtml("sessAct",x)}<button class="btn sm ghost" data-smenu title="More actions">⋯</button></div></div><div id="sext">${hookHtml("sessPanel",x)}</div>`}
 function sessionView(page,full){
   const key="s|"+S.sess;
   if(!full&&page._k===key){sessRefresh();return}
   page.className="page chat";
   if(S.sess==="new"){
-    page._k=key;
-    page.innerHTML=`<div class="blank" style="padding-top:14vh"><h1>What can I do for you?</h1><p class="sub">Starts a new conversation. Auto picks the project, or Personal for mail, calendar and money.</p></div>`;
-    setDock(sessComposer("Ask, delegate, or set a goal",true));
-  }else{
-    const g=S.goals[S.sess],r=g||S.tasks[S.sess];
-    if(!r){page._k="";setDock("");page.innerHTML=`<div class="empty">This chat isn't loaded. It may be older than the last 100 tasks.</div>`;return}
-    page._k=key;
-    const ch=sessHtml();
-    page.innerHTML=`<div class="phead"><div style="min-width:0"><h1 class="sttl">${esc(r.title||r.goal)}</h1><div class="crumb"><button data-proj="${esc(projOf(g?g.workspace:r.cwd))}">${esc(pname(projOf(g?g.workspace:r.cwd)))}</button><span>/</span><button data-proj="${esc(projOf(g?g.workspace:r.cwd))}" data-pgroup="${esc((r.meta||{}).group||"Other")}">${esc((r.meta||{}).group||"Other")}</button><span>·</span><button id="tMove" title="Move this thread to another task">Move</button></div></div>${g?`<span class="spacer"></span><div class="row">${({active:["pause","step"],paused:["resume"],cancelled:["resume"],failed:["resume"]}[g.status]||[]).map(a=>`<button class="btn sm" data-goal-act="${a}" data-id="${g.id}">${{pause:"Pause",resume:"Resume",step:"Plan next step"}[a]}</button>`).join("")}<button class="btn sm ghost" data-open-goal="${g.id}">Details</button></div>`:""}</div>
-      <div class="thread" id="sthread">${ch}</div>`;
-    $("#sthread")._h=ch;if(g)loadGoalEv(g.id);
-    $("#tMove").onclick=async()=>{const proj=projOf(g?g.workspace:r.cwd),names=groupsOf(proj).map(x=>x.name);
-      const v=prompt(`Move to which task? Existing: ${names.join(", ")}\n(type a new name to start a new task)`,(r.meta||{}).group||"");if(!v||!v.trim())return;
-      try{await post(`/api/threads/${r.id}/group`,{text:v.trim()});r.meta={...(r.meta||{}),group:v.trim().slice(0,60)};toast(`Moved to “${v.trim()}”`);sessionView(page,true)}catch(e){toast(e.message)}};
-    setDock(g?composerBox({tid:"scmd",ph:g.status==="blocked"?"Answer the director…":g.status==="done"?"Ask for changes or next steps…":"Steer it: add a requirement or change course…",send:"ssend"}):sessComposer("Reply…",false));
+    page._k=key;const o=curOpt();
+    page.innerHTML=`<div class="blank" style="padding-top:14vh"><h1>New session</h1><p class="sub">Talk to an agent like you would in a terminal: it works in your project, streams every step, and you stay in control.<br>Pick the project, model and access below, or turn on Autopilot for long goals.</p>
+      <div class="chips" style="justify-content:center">${EXAMPLES.map(([,x])=>`<button class="chip" data-fillp="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`;
+    setDock(newComposer("scmd","What should the agent do?"));const c=wireNew("scmd");scrollEnd();autoFocus(c);return;
   }
-  const c=wireComposer("scmd","ssend","smode",sendSession,260);
-  if($("#sSpace"))$("#sSpace").onchange=e=>S.newSpace=e.target.value;
-  scrollEnd();autoFocus(c);
+  const x=sess(S.sess);
+  if(!x){page._k="";setDock("");page.innerHTML=`<div class="empty">This session isn't loaded. It may be older than the last 100 tasks.</div>`;return}
+  page._k=key;markSeen(x.id);
+  const ch=sessHtml();
+  page.innerHTML=`<div id="shead">${sessHead(x)}</div><div class="thread" id="sthread">${ch}</div>`;
+  $("#sthread")._h=ch;$("#shead")._h=sessHead(x);if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);
+  dockFor(x,true);scrollEnd();autoFocus($("#scmd"));
 }
-const sessHtml=()=>S.goals[S.sess]?goalThreadHtml(S.goals[S.sess]):sessTurns(S.sess).map(t=>msgTask(t)).join("");
-function sessRefresh(){const th=$("#sthread");if(th){if(S.goals[S.sess])loadGoalEv(S.sess);patchThread(th,sessHtml())}}
-async function sendSession(){
-  const c=$("#scmd"),text=c.value.trim();if(!text)return;$("#ssend").disabled=true;
-  try{let r;
-    if(S.goals[S.sess]){answered("goal",S.sess,await post(`/api/goals/${S.sess}/answer`,{reply:text}));c.value="";c.style.height="auto";setDraft(draftKey(),"");return scrollEnd()}
-    if(S.sess==="new"){const sp=S.newSpace??"auto";r=await post("/api/command",{text,mode:S.mode,route:sp==="auto",cwd:sp==="auto"?"":sp})}
-    else{const T=sessTurns(S.sess),last=T[T.length-1];
-      r=last&&last.status==="completed"&&last.session_id&&S.mode!=="goal"?{task:await post(`/api/tasks/${last.id}/followup`,{text})}:await post("/api/command",{text,mode:S.mode,parent:last.id})}
-    c.value="";c.style.height="auto";setDraft(draftKey(),"");
-    if(r.goal){S.goals[r.goal.id]=r.goal;toast("Goal created: the director is on it");return openGoal(r.goal.id)}
-    S.tasks[r.task.id]=r.task;
-    if(S.sess==="new"){if(r.routed?.why)toast(`→ ${pname(projOf(r.task.cwd))} (${r.routed.why})`);return setView("session",r.task.id)}
-    render();scrollEnd();
+function dockFor(x,force){
+  const k=`${x.id}|${x.g?x.r.status:x.busy+"|"+x.last.status}`;if(!force&&$("#dock")._k===k)return;
+  const c=$("#scmd"),keep=c?c.value:null,had=c&&document.activeElement===c;$("#dock")._k=k;
+  const ph=x.g?(x.r.status==="blocked"?"Answer the director…":x.r.status==="done"?"Ask for changes or next steps…":"Steer it: add a requirement or change course…")
+    :x.attn?"Answer the agent…":x.busy?"Queue a message — it sends when this turn ends (⌘↵ interrupts)":"Reply, or / for commands…";
+  setDock(x.g?composerBox({tid:"scmd",ph,send:"ssend"}):bigComposer("scmd",ph,{busy:x.busy}));
+  const nc=x.g?wireComposer("scmd","ssend","",()=>sendSession(false),260):wireBig("scmd",sendSession);
+  if(keep!=null&&keep!==nc.value){nc.value=keep;nc.dispatchEvent(new Event("input"))}if(had)nc.focus();
+}
+function sessRefresh(){const th=$("#sthread");if(!th)return;const x=sess(S.sess);if(!x)return;markSeen(x.id);
+  if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);patchHTML($("#shead"),sessHead(x));patchThread(th,sessHtml());dockFor(x)}
+async function sendSession(now){
+  const c=$("#scmd"),text=c.value.trim();if(!text)return;
+  if(text.startsWith("/")&&await runSlash(text,c))return;const t2=c.value.trim();if(!t2)return;
+  const x=sess(S.sess);$("#ssend").disabled=true;
+  try{
+    if(x.g){answered("goal",x.id,await post(`/api/goals/${x.id}/answer`,{reply:t2}))}
+    else{const o=curOpt(),base=sessOpt(x),body={text:t2,now:!!now};
+      if(o.access!==base.access)body.access=o.access;
+      if(o.agent!==base.agent&&o.agent){const[p,t]=o.agent.split("|");body.provider=p;body.tier=t}
+      const r=await post(`/api/sessions/${x.id}/send`,body);
+      if(r.task)S.tasks[r.task.id]=r.task;else if(r.answered)answered("task",r.answered.id,r.answered);else if(r.queued)toast(now?"Interrupting…":"Queued: sends when this turn ends");}
+    const cc=$("#scmd")||c;cc.value="";cc.style.height="auto";setDraft(draftKey(),"");render();scrollEnd();
   }catch(e){toast(e.message)}finally{if($("#ssend"))$("#ssend").disabled=false}
 }
-
+async function stopSess(id){try{const r=await post(`/api/sessions/${id}/stop`);toast(r.stopped?"Stopped":"Nothing running")}catch(e){toast(e.message)}}
+async function forkTurn(tid,text){try{const t=await post(`/api/tasks/${tid}/fork`,{text:text||"Continue from here."});S.tasks[t.id]=t;toast("Forked into a new session");setView("session",t.id)}catch(e){toast(e.message)}}
+async function retryTurn(tid){try{const t=await post(`/api/tasks/${tid}/retry`);S.tasks[t.id]=t;render(true)}catch(e){toast(e.message)}}
+const newSess=(p)=>{S.opt.new={...newOpt(),...(p!==undefined?{proj:p}:{})};setView("session","new")};
 /* ---------- recurring tasks ---------- */
 const CRON_LABEL={"0 * * * *":"Hourly","0 9 * * *":"Daily 09:00","0 9 * * 1-5":"Weekdays 09:00","0 9 * * 1":"Mondays 09:00"};
 function schedHtml(p){
@@ -1021,8 +1251,7 @@ function fromHash(){const h=location.hash.slice(1);return h.startsWith("p/")?["p
 window.addEventListener("hashchange",()=>{const r=fromHash();if(r&&(r[0]!==S.view||r[1]!==(S.view==="session"?S.sess:S.proj)))setView(...r)});
 function render(full){
   const attn=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length;
-  const run=tasks().filter(t=>t.status==="running").length, ag=goals().filter(g=>g.status==="active").length;
-  const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);n("#nRun",run);n("#nGoals",ag);projNav();recentNav();
+  const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);projNav();
   document.title=attn?`(${attn}) Desk Agent`:"Desk Agent";$("#menuBtn").classList.toggle("attn",!!attn);
   const page=$("#page");
   if(!full&&touchBusy())return laterTouch(schedule);
@@ -1032,7 +1261,7 @@ function render(full){
   VIEWS[S.view](page,full);setTitle();
 }
 function setTitle(){const v=S.view,r=S.goals[S.sess]||S.tasks[S.sess];
-  $("#tbTitle").textContent=v==="home"?"Dashboard":v==="project"?pname(S.proj):v==="session"?(S.sess==="new"?"New chat":r?(r.title||r.goal):"Chat"):v[0].toUpperCase()+v.slice(1)}
+  $("#tbTitle").textContent=v==="home"?"Inbox":v==="project"?pname(S.proj):v==="session"?(S.sess==="new"?"New session":r?(r.title||r.objective||r.goal):"Session"):v[0].toUpperCase()+v.slice(1)}
 const navOpen=on=>document.body.classList.toggle("nav-open",!!on);
 /* ---------- live updates never fight your typing ----------
    One rule for every region that refreshes on its own (chat threads, cards, overviews, schedules, the
@@ -1062,24 +1291,17 @@ function home(page,full){
   const name=(S.settings?.operator?.name||"").split(" ")[0];
   const h=new Date().getHours(),greet=h<5?"Working late":h<12?"Good morning":h<18?"Good afternoon":"Good evening";
   page.className="page wide";
-  page.innerHTML=`<h1>${greet}${name?", "+esc(name):""}</h1><p class="sub">Your central board: every project, goal and schedule in one place.</p>
+  page.innerHTML=`<h1>${greet}${name?", "+esc(name):""}</h1><p class="sub">Everything that needs you, what's running, and what finished, across every project.</p>
   <div id="stats">${homeStats()}</div>
   <div class="usage" id="usage"></div>
   <div id="needs">${homeNeeds()}</div>
+  <div id="hext">${hookHtml("home")}</div>
   <div id="live">${homeLive()}</div>
   <div class="cols" style="margin-top:8px"><div class="l"><div id="brief"></div></div><aside class="r"><div id="side">${homeSide()}</div><div id="schedBox">${schedHtml(null)}</div></aside></div>`;
-  setDock(composerBox({id:"composer",tid:"cmd",ph:TOUCH?"Ask, delegate, or set a goal":"Ask, delegate, or set a goal. It goes to the right project on its own",seg:"modeSeg",send:"send",
-    extra:`<button type="button" class="btn ghost sm" id="advBtn">Options</button>`,hint:`<span class="hint"><span class="kbd">↵</span> send · <span class="kbd">/</span> focus</span>`,
-    adv:`<div class="adv" id="adv">
-      <select class="f" id="optKind"><option value="auto">Kind: auto</option><option value="ask">💬 Ask</option><option value="research">🔎 Research</option><option value="code">⌨ Code</option><option value="web">🌐 Browser</option></select>
-      <select class="f" id="optTier"><option value="auto">Model tier: auto</option><option value="fast">Fast (Haiku-class)</option><option value="standard">Standard (Sonnet-class)</option><option value="deep">Deep (Opus-class)</option></select>
-      <select class="f" id="optProv"><option value="">Executor: auto</option>${S.execs.filter(e=>e.available).map(e=>`<option value="${esc(e.name)}">${esc(e.label)}</option>`).join("")}</select>
-      <input class="f" id="optCwd" placeholder="Working folder (for code), e.g. ~/code/app" style="flex:1;min-width:200px" list="projList">
-      <datalist id="projList">${(S.settings?.projects||[]).map(p=>`<option value="${esc(p)}">`).join("")}</datalist>
-    </div>`}));
+  S.opt.new={...newOpt(),proj:"auto"};
+  setDock(newComposer("cmd",TOUCH?"Start a session":"Start a session: it goes to the right project on its own"));
   paintUsage();loadUsage();loadBrief();reloadScheds(null);
-  autoFocus(wireComposer("cmd","send","modeSeg",send,300));
-  $("#advBtn").onclick=()=>$("#adv").classList.toggle("on");
+  autoFocus(wireNew("cmd"));
 }
 async function loadBrief(){
   try{const b=await api("/api/briefing");if(!$("#brief")||!(b.finished||b.failed||b.needs_you))return;
@@ -1090,7 +1312,7 @@ async function loadBrief(){
 const homeData=()=>{const T=tasks(),G=goals();return{T,G,
   attnT:T.filter(t=>t.status==="waiting_for_human"),attnG:G.filter(g=>["blocked","paused"].includes(g.status)),
   activeG:G.filter(g=>g.status==="active"),run:T.filter(t=>["running","queued"].includes(t.status)&&!t.goal_id)}};
-function homeRefresh(){swapIn($("#stats"),homeStats());swapIn($("#needs"),homeNeeds());swapIn($("#live"),homeLive());swapIn($("#side"),homeSide())}
+function homeRefresh(){swapIn($("#hext"),hookHtml("home"));swapIn($("#stats"),homeStats());swapIn($("#needs"),homeNeeds());swapIn($("#live"),homeLive());swapIn($("#side"),homeSide())}
 function statsHtml(T,G,c3,c4){
   const cell=(k,v,d,c="")=>`<div class="stat ${c}"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
   const run=T.filter(t=>t.status==="running"),aG=G.filter(g=>g.status==="active"),nT=T.filter(t=>t.status==="waiting_for_human").length,nG=G.filter(g=>["blocked","paused"].includes(g.status)).length,needs=nT+nG;
@@ -1111,31 +1333,20 @@ function homeNeeds(){
   const {attnT,attnG}=homeData();
   return attnT.length||attnG.length?`<h2>Needs you <span class="n">${attnT.length+attnG.length}</span></h2><div class="needs">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`:"";
 }
-const bcard=(p,g)=>{const last=g.threads[0],goals=g.threads.filter(t=>t.label==="Goal").length;
-  return `<button class="bcard ${g.attn?"attn":""}" data-proj="${esc(p)}" data-pgroup="${esc(g.name)}"><div class="bs"><span class="dot ${g.attn?"warn":g.busy?"run":""}"></span>${esc(pname(p))}</div>
-  <div class="bn">${esc(g.name)}</div><div class="bl">${esc(g.attn?(last.attn?last.sub:g.threads.find(t=>t.attn).sub)||last.title:last.sub||last.title)}</div>
-  <div class="bm"><span>${g.threads.length} thread${g.threads.length>1?"s":""}</span>${goals?`<span>◎ ${goals}</span>`:""}<span>${ago(g.at)}</span></div></button>`};
+const bcard=x=>`<button class="bcard ${x.attn?"attn":""}" data-sess="${x.id}"><div class="bs"><span class="${sglyph(x)}"></span>${esc(pname(x.proj))}${(x.last.meta||{}).worktree?` · ⎇ ${esc((x.last.meta||{}).worktree.branch.replace(/^desk\//,""))}`:""}</div>
+  <div class="bn">${esc(x.title)}</div><div class="bl">${esc((x.g?(x.attn?x.r.question:(x.r.meta||{}).last_thought):x.attn?x.last.question:x.busy?S.progress[x.last.id]||"Working…":x.last.summary)||"")}</div>
+  <div class="bm"><span>${x.g?"◎ Autopilot":`${x.turns.length} turn${x.turns.length===1?"":"s"}`}</span><span>${ago(x.at)}</span></div></button>`;
 function boardHtml(){
-  const all=navSpaces().flatMap(p=>groupsOf(p).map(g=>[p,g])),week=Date.now()/1000-7*86400,MAX=12;
-  const col=(title,items,cls="",empty="Nothing here")=>`<div class="bcol ${cls}"><h3>${title}<span class="n">${items.length}</span></h3>${items.slice(0,MAX).map(([p,g])=>bcard(p,g)).join("")||`<div class="empty">${empty}</div>`}${items.length>MAX?`<div class="hint" style="text-align:center">+${items.length-MAX} more</div>`:""}</div>`;
-  if(S.board==="space")return `<div class="board">${navSpaces().map(p=>{const G=groupsOf(p);return `<div class="bcol ${G.some(g=>g.attn)?"warn":""}"><h3><button class="link" data-proj="${esc(p)}" style="text-transform:inherit;letter-spacing:inherit">${esc(pname(p))}</button><span class="n">${G.length}</span></h3>${G.slice(0,MAX).map(g=>bcard(p,g)).join("")||`<div class="empty">No tasks yet</div>`}</div>`}).join("")}</div>`;
-  return `<div class="board">${col("Needs you",all.filter(([,g])=>g.attn),"warn","All clear")}${col("Working",all.filter(([,g])=>!g.attn&&g.busy),"","Nothing running")}${col("Done this week",all.filter(([,g])=>!g.attn&&!g.busy&&g.at>week))}${col("Earlier",all.filter(([,g])=>!g.attn&&!g.busy&&g.at<=week))}</div>`;
+  const all=sessionList().filter(x=>!x.arch).sort(sOrder),week=Date.now()/1000-7*86400,MAX=12;
+  const col=(title,items,cls="",empty="Nothing here")=>`<div class="bcol ${cls}"><h3>${title}<span class="n">${items.length}</span></h3>${items.slice(0,MAX).map(bcard).join("")||`<div class="empty">${empty}</div>`}${items.length>MAX?`<div class="hint" style="text-align:center">+${items.length-MAX} more</div>`:""}</div>`;
+  if(S.board==="space")return `<div class="board">${navSpaces().map(p=>{const L=all.filter(x=>x.proj===p);return `<div class="bcol ${L.some(x=>x.attn)?"warn":""}"><h3><button class="link" data-proj="${esc(p)}" style="text-transform:inherit;letter-spacing:inherit">${esc(pname(p))}</button><span class="n">${L.length}</span></h3>${L.slice(0,MAX).map(bcard).join("")||`<div class="empty">No sessions yet</div>`}</div>`}).join("")}</div>`;
+  return `<div class="board">${col("Needs you",all.filter(x=>x.attn),"warn","All clear")}${col("Working",all.filter(x=>!x.attn&&x.busy),"","Nothing running")}${col("Done this week",all.filter(x=>!x.attn&&!x.busy&&x.at>week))}${col("Earlier",all.filter(x=>!x.attn&&!x.busy&&x.at<=week))}</div>`;
 }
 function homeLive(){
   const {T,G,activeG,run}=homeData();
   const recent=T.filter(t=>!ACTIVE.includes(t.status)).slice(0,8);
   if(!T.length&&!G.length)return projGrid()+`<h2>Try</h2><div class="row" style="margin-top:14px">${EXAMPLES.map(([m,x])=>`<button class="btn" data-example="${esc(m)}|${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
   return `<div class="row" style="align-items:center;margin-top:30px"><h2 style="margin:0">Board</h2><span class="spacer"></span><div class="seg" id="boardBy">${[["status","By status"],["space","By space"]].map(([k,l])=>`<button data-board="${k}" class="${(S.board||"status")===k?"on":""}">${l}</button>`).join("")}</div><button class="btn sm ghost" id="addProj2">+ Project</button></div>${boardHtml()}`;
-}
-async function send(){
-  const cmd=$("#cmd"),text=cmd.value.trim();if(!text)return;
-  const cwd=$("#optCwd").value.trim(),body={text,mode:S.mode,kind:$("#optKind").value,tier:$("#optTier").value,provider:$("#optProv").value,cwd,route:!cwd};
-  $("#send").disabled=true;
-  try{const r=await post("/api/command",body);cmd.value="";cmd.style.height="auto";setDraft("home","");
-    if(r.goal)S.goals[r.goal.id]=r.goal;else{S.tasks[r.task.id]=r.task;folderNotice(r.task)}
-    const dest=projOf(r.goal?r.goal.workspace:r.task.cwd);
-    toast(`→ ${pname(dest)}${r.routed?.why?` (${r.routed.why})`:""}`);if(r.goal){S.ptab="chat";setView("project",dest)}else setView("session",r.task.id);
-  }catch(e){toast(e.message)}finally{$("#send").disabled=false}
 }
 
 function goalListHtml(){const G=goals();return G.length?G.map(g=>goalCard(g,{answer:true})).join(""):`<div class="empty">No goals yet.</div>`}
@@ -1526,18 +1737,139 @@ $("#vText").onkeydown=e=>{if(e.key==="Enter"&&e.target.value.trim()){vSend({type
 document.addEventListener("pointerdown",()=>{V.out?.resume();V.ctx?.resume()},{capture:true});
 
 /* ---------- global delegation ---------- */
+/* ---------- command palette (⌘K) and shortcuts ---------- */
+function palItems(q){
+  const words=q.toLowerCase().split(/\s+/).filter(Boolean),hit=s=>words.every(w=>s.toLowerCase().includes(w));
+  const A=[["New session","c",()=>newSess()],["Inbox","i",()=>setView("home")],["Autopilot goals","",()=>setView("goals")],["All agent runs","",()=>setView("tasks")],
+    ["Agents on this machine","",()=>setView("agents")],["Memory","",()=>setView("memory")],["Settings","",()=>setView("settings")],["Add project","",()=>addProjectModal()],
+    ["Toggle theme","",()=>$("#theme").click()],["Keyboard shortcuts","?",()=>showKeys()]];
+  const x=S.view==="session"&&sess(S.sess);
+  if(x&&!x.g)A.unshift(...[x.busy&&["Stop this session","esc",()=>stopSess(x.id)],x.last.session_id&&["Fork this session","",()=>forkTurn(x.last.id)],["Rename this session","",()=>renameThread(x.r)],
+    [x.arch?"Unarchive this session":"Archive this session","",()=>archiveThread(x.r,!x.arch)],...ACC.map(([a,l])=>[`Access: ${l}`,"/"+a,()=>setAccess(a)])].filter(Boolean));
+  A.push(...hooks("pal",q).flat().filter(Boolean));
+  const L=sessionList().sort((a,b)=>b.attn-a.attn||b.busy-a.busy||b.at-a.at).filter(s=>hit(`${s.title} ${pname(s.proj)}`)).slice(0,words.length?30:10);
+  return[["Sessions",L.map(s=>({label:s.title,hint:`${pname(s.proj)} · ${sstate(s)}${s.arch?" · archived":""}`,cls:sglyph(s),run:()=>setView("session",s.id)}))],
+    ["Projects",navSpaces().filter(p=>hit(pname(p))).map(p=>({label:pname(p),hint:"project",run:()=>setView("project",p)}))],
+    ["Actions",A.filter(a=>hit(a[0])).map(([l,k,run])=>({label:l,hint:k,run}))]].filter(g=>g[1].length)}
+function openPal(){const p=$("#pal"),i=$("#palIn");p.classList.add("on");i.value="";S.palSel=0;paintPal();i.focus()}
+function closePal(){$("#pal").classList.remove("on")}
+function paintPal(){const G=palItems($("#palIn").value);S.palFlat=G.flatMap(g=>g[1]);S.palSel=Math.min(S.palSel,Math.max(0,S.palFlat.length-1));let n=0;
+  $("#palList").innerHTML=G.map(([h,L])=>`<div class="ph">${h}</div>`+L.map(it=>`<button data-pi="${n}" class="${n++===S.palSel?"on":""}">${it.cls?`<span class="${it.cls}"></span>`:""}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.label)}</span><small>${esc(it.hint||"")}</small></button>`).join("")).join("")||`<div class="empty">No matches</div>`;
+  $("#palList .on")?.scrollIntoView({block:"nearest"})}
+function palGo(i){const it=S.palFlat?.[i];if(!it)return;closePal();it.run()}
+$("#palIn").addEventListener("input",()=>{S.palSel=0;paintPal()});
+$("#palIn").addEventListener("keydown",e=>{const n=S.palFlat?.length||0;
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();if(n){S.palSel=(S.palSel+(e.key==="ArrowDown"?1:n-1))%n;paintPal()}}
+  else if(e.key==="Enter"){e.preventDefault();palGo(S.palSel)}else if(e.key==="Escape"){e.preventDefault();closePal()}});
+$("#palList").addEventListener("click",e=>{const b=e.target.closest("[data-pi]");if(b)palGo(+b.dataset.pi)});
+$("#pal").addEventListener("mousedown",e=>{if(e.target.id==="pal")closePal()});
+function showKeys(){const K=[["⌘K","Search sessions, projects and actions"],["C","New session (in the current project)"],["J / K","Next / previous session"],["I","Inbox"],["↵","Send · queues while the agent is working"],
+  ["⌘↵","Interrupt and send now"],["Esc","Stop the running turn"],["⌘.","Stop the running turn"],["/","Commands in the message box: /plan /edit /full /model /fork /stop /autopilot …"],["?","This list"]];
+  showModal(`<h3>Keyboard shortcuts</h3><div class="keys">${K.map(([k,d])=>`<span class="kbd">${k}</span><span>${d}</span>`).join("")}</div><div class="mfoot"><button class="btn" onclick="closeModal()">Close</button></div>`)}
+/* ---------- right-click menus ---------- */
+function ctxMenu(x,y,items){
+  items=items.filter((it,i,a)=>it?true:i&&a[i-1]&&i<a.length-1);
+  const m=$("#ctx");m.innerHTML=items.map((it,i)=>it?`<button role="menuitem" data-ci="${i}" class="${it.danger?"danger":""}">${esc(it.label)}</button>`:"<hr>").join("");
+  m.classList.add("on");const r=m.getBoundingClientRect();
+  m.style.left=Math.max(4,Math.min(x,innerWidth-r.width-4))+"px";m.style.top=Math.max(4,Math.min(y,innerHeight-r.height-4))+"px";
+  m.onclick=e=>{const b=e.target.closest("[data-ci]");if(b){closeCtx();items[b.dataset.ci].run()}};
+  m.querySelector("button")?.focus({preventScroll:true});
+}
+function closeCtx(){$("#ctx").classList.remove("on")}
+function askText(title,value="",{hint="",ok="Save",options=[]}={}){return new Promise(res=>{
+  showModal(`<h3>${esc(title)}</h3>${hint?`<p class="hint" style="margin:0 0 10px">${esc(hint)}</p>`:""}<input class="f" id="atIn" style="width:100%" value="${esc(value)}" autocomplete="off" ${options.length?`list="atList"`:""}>${options.length?`<datalist id="atList">${options.map(o=>`<option value="${esc(o)}">`).join("")}</datalist>`:""}
+    <div class="mfoot"><button class="btn" id="atNo">Cancel</button><button class="btn primary" id="atOk">${esc(ok)}</button></div>`);
+  const i=$("#atIn"),done=v=>{closeModal();res(v)};i.focus();i.select();
+  onEnter(i,()=>done(i.value.trim()||null));$("#atOk").onclick=()=>done(i.value.trim()||null);$("#atNo").onclick=()=>done(null)})}
+function askSure(title,body,ok){return new Promise(res=>{
+  showModal(`<h3>${esc(title)}</h3><p class="hint" style="margin:0">${esc(body)}</p><div class="mfoot"><button class="btn" id="asNo">Cancel</button><button class="btn danger" id="asOk">${esc(ok)}</button></div>`);
+  $("#asNo").onclick=()=>{closeModal();res(false)};$("#asOk").onclick=()=>{closeModal();res(true)};$("#asOk").focus()})}
+const copyText=s=>navigator.clipboard.writeText(s).then(()=>toast("Copied"),()=>toast("Couldn't copy"));
+const thTitle=r=>r.title||r.objective||r.goal;
+function forget(ids){
+  if(S.view==="session"&&ids.includes(S.sess))setView("home");
+  ids.forEach(id=>{delete S.tasks[id];delete S.goals[id]});if(S.drawer&&ids.includes(S.drawer.id))closeDrawer();schedule();
+}
+async function renameThread(r){const v=await askText(r.objective!==undefined?"Rename goal":"Rename chat",thTitle(r));if(!v||v===thTitle(r))return;
+  try{await post(`/api/threads/${r.id}/rename`,{text:v});r.title=v.slice(0,120);render(true)}catch(e){toast(e.message)}}
+
+async function archiveThread(r,on){
+  try{await post(`/api/threads/${r.id}/archive`,{archived:on});r.meta={...(r.meta||{})};if(on)r.meta.archived=true;else delete r.meta.archived;toast(on?"Archived":"Unarchived");render(true)}catch(e){toast(e.message)}}
+async function deleteThread(r){
+  const g=r.objective!==undefined,n=g?tasks().filter(t=>t.goal_id===r.id).length:sessTurns(r.id).length;
+  if(!await askSure(`Delete “${thTitle(r).slice(0,60)}”?`,`This removes the ${g?"goal and the "+n+" task"+(n===1?"":"s")+" it ran":n>1?"chat and its "+n+" turns":"chat"} for good, stopping anything still running. Files on disk are untouched.`,"Delete"))return;
+  const proj=projOf(r.workspace??r.cwd);
+  if(S.view==="session"&&S.sess===r.id)setView("project",proj);
+  try{await api(`/api/threads/${r.id}`,{method:"DELETE"});forget([r.id,...(g?tasks().filter(t=>t.goal_id===r.id):sessTurns(r.id)).map(t=>t.id)]);toast("Deleted")}catch(e){toast(e.message)}}
+async function goalAct(id,a){try{S.goals[id]=await post(`/api/goals/${id}/${a}`);render(true);refreshDrawer(true)}catch(e){toast(e.message)}}
+async function stopTasks(L){try{for(const t of L)S.tasks[t.id]=await post(`/api/tasks/${t.id}/cancel`);toast("Stopped");render(true)}catch(e){toast(e.message)}}
+
+function threadMenu(id){
+  const g=S.goals[id],r=g||S.tasks[id];if(!r)return;
+  const live=g?[]:sessTurns(id).filter(t=>ACTIVE.includes(t.status)),arch=isArch(r);
+  return[{label:"Open",run:()=>setView("session",id)},{label:"Details",run:()=>g?openGoal(id):openTask(sessTurns(id).at(-1)?.id||id)},null,
+    {label:"Rename…",run:()=>renameThread(r)},!g&&r.session_id!==undefined&&sessTurns(id).at(-1)?.session_id&&{label:"Fork",run:()=>forkTurn(sessTurns(id).at(-1).id)},
+    g?.status==="active"&&{label:"Pause",run:()=>goalAct(id,"pause")},
+    g&&["paused","cancelled","failed"].includes(g.status)&&{label:"Resume",run:()=>goalAct(id,"resume")},
+    live.length&&{label:"Stop",run:()=>stopSess(id)},
+    {label:arch?"Unarchive":"Archive",run:()=>archiveThread(r,!arch)},
+    {label:"Copy link",run:()=>copyText(location.origin+location.pathname+"#s/"+id)},null,
+    {label:"Delete…",danger:true,run:()=>deleteThread(r)}].filter(x=>x||x===null)}
+function agentMenu(t){return[{label:"Details",run:()=>openTask(t.id)},S.goals[t.goal_id]&&{label:"Open goal",run:()=>setView("session",t.goal_id)},
+  ACTIVE.includes(t.status)&&{label:"Stop",run:()=>stopTasks([t])},
+  ["failed","cancelled"].includes(t.status)&&{label:"Retry",run:async()=>{try{S.tasks[t.id]=await post(`/api/tasks/${t.id}/retry`);render(true)}catch(e){toast(e.message)}}}].filter(Boolean)}
+
+function projMenu(p){return[{label:"New session here",run:()=>newSess(p)},{label:"Open",run:()=>setView("project",p)},p&&{label:"Copy path",run:()=>copyText(p)},
+  p&&p!==PERS()&&null,p&&p!==PERS()&&{label:"Remove from desk…",danger:true,run:()=>removeProjectModal(p)}].filter(x=>x||x===null)}
+/* Cards that already carry their own buttons (memory, schedules): the menu just offers those. */
+function cardMenu(c){return[...c.querySelectorAll("[data-medit],[data-mpin],[data-mdel],[data-sch-run],[data-sch-tog],[data-sch-del]")].map(b=>({
+  label:b.dataset.medit?"Edit":b.dataset.mpin?(b.dataset.v==="1"?"Pin":"Unpin"):b.dataset.mdel?"Delete":b.textContent.trim(),danger:b.classList.contains("danger"),run:()=>b.click()}))}
+function ctxFor(t){
+  const ss=t.closest("[data-sess]");if(ss)return threadMenu(ss.dataset.sess);
+  if(t.closest(".sttl,[data-smenu]")&&S.view==="session")return threadMenu(S.sess);
+  const ot=t.closest("[data-open-task]");if(ot){const x=S.tasks[ot.dataset.openTask];return x&&(x.goal_id?agentMenu(x):threadMenu(rootOf(x).id))}
+  const og=t.closest("[data-open-goal]");if(og)return threadMenu(og.dataset.openGoal);
+  const pj=t.closest("[data-proj],[data-pjt]");if(pj)return projMenu(pj.dataset.proj??pj.dataset.pjt);
+  const c=t.closest(".card");if(c){const m=cardMenu(c);return m.length&&m}
+}
+document.addEventListener("contextmenu",e=>{
+  const sel=getSelection();if(e.target.closest("#ctx,input,textarea,select,a[href]")||!sel.isCollapsed&&sel.containsNode(e.target,true)){closeCtx();return}
+  const items=ctxFor(e.target);if(!items||!items.length){closeCtx();return}
+  e.preventDefault();ctxMenu(e.clientX,e.clientY,items);
+});
+document.addEventListener("pointerdown",e=>{if(!e.target.closest("#ctx"))closeCtx()},true);
+addEventListener("blur",closeCtx);addEventListener("resize",closeCtx);document.addEventListener("scroll",closeCtx,true);
+$("#ctx").addEventListener("keydown",e=>{const B=[...$$("#ctx button")],i=B.indexOf(document.activeElement);
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();B[(i+(e.key==="ArrowDown"?1:B.length-1))%B.length]?.focus()}
+  else if(e.key==="Escape"){e.stopPropagation();closeCtx()}else if(e.key==="Tab")closeCtx()});
+
 document.addEventListener("click",async e=>{
   const t=e.target;
+  if(hooks("click",e).some(Boolean))return;
+  if(t.closest("[data-arch-toggle]")){S.showArch=!S.showArch;return render(true)}
   if(t.closest("[data-stop]")&&!t.closest("button"))return;
   const v=t.closest("[data-view]");if(v)return setView(v.dataset.view);
   const bb=t.closest("[data-board]");if(bb){S.board=bb.dataset.board;try{localStorage.setItem("desk_board",S.board)}catch{}return homeRefresh()}
-  const pg=t.closest("[data-pgroup]");if(pg){S.pgroup=pg.dataset.pgroup;S.ptab="chat";const pr=pg.dataset.proj??S.proj;if(S.view==="project"&&pr===S.proj)return render(true);return setView("project",pr)}
-  const pj=t.closest("[data-proj]");if(pj){S.pgroup="";return setView("project",pj.dataset.proj)}
-  if(t.closest("#newChat"))return setView("session","new");
+  const pa=t.closest("[data-padd]");if(pa)return newSess(pa.dataset.padd);
+  const pj=t.closest("[data-proj]");if(pj)return setView("project",pj.dataset.proj);
+  const pt=t.closest("[data-pjt]");if(pt){const p=pt.dataset.pjt;S.shut[p]=!S.shut[p];try{localStorage.setItem("desk_shut",JSON.stringify(S.shut))}catch{}return projNav()}
+  const sm=t.closest("[data-smore]");if(sm){S.more[sm.dataset.smore]=!S.more[sm.dataset.smore];return projNav()}
+  const sf=t.closest("[data-sf]");if(sf){S.sfilt=sf.dataset.sf;try{localStorage.setItem("desk_sfilt",S.sfilt)}catch{}return projNav()}
+  if(t.closest("#newChat"))return newSess();
+  if(t.closest("#palBtn"))return openPal();
+  if(t.closest("[data-sstop]"))return stopSess(S.sess);
+  if(t.closest("[data-smenu]")){const r=t.closest("[data-smenu]").getBoundingClientRect(),it=threadMenu(S.sess);return it&&ctxMenu(r.left,r.bottom+4,it)}
+  if(t.closest("#sTitle")){const x=sess(S.sess);return x&&renameThread(x.r)}
+  const fk=t.closest("[data-fork]");if(fk)return forkTurn(fk.dataset.fork);
+  const rt=t.closest("[data-retry]");if(rt)return retryTurn(rt.dataset.retry);
+  const ct=t.closest("[data-copyturn]");if(ct){const id=ct.dataset.copyturn;return copyText(S.res[id]||S.tasks[id]?.summary||"")}
+  const uq=t.closest("[data-unq]");if(uq){try{await api(`/api/sessions/${S.sess}/queue/${uq.dataset.unq}`,{method:"DELETE"})}catch(x){toast(x.message)}return}
+  const apl=t.closest("[data-approve-plan]");if(apl){try{const r=await post(`/api/sessions/${S.sess}/send`,{text:"Approved. Go ahead and implement the plan.",access:apl.dataset.approvePlan});if(r.task)S.tasks[r.task.id]=r.task;
+    const o=S.opt[S.sess];if(o)o.access=apl.dataset.approvePlan;render(true)}catch(x){toast(x.message)}return}
   const ss=t.closest("[data-sess]");if(ss)return setView("session",ss.dataset.sess);
   const pd=t.closest("[data-pdir]");if(pd){S.fsub=pd.dataset.pdir;return loadFiles(S.proj,S.fsub)}
   const pf=t.closest("[data-pf]");if(pf)return openProjFile(S.proj,pf.dataset.pf);
-  const fp=t.closest("[data-fillp]");if(fp){const c=$("#pcmd");c.value=fp.dataset.fillp;c.dispatchEvent(new Event("input"));c.focus();return}
+  const fp=t.closest("[data-fillp]");if(fp){const c=$("#pcmd")||$("#scmd")||$("#cmd");c.value=fp.dataset.fillp;c.dispatchEvent(new Event("input"));c.focus();return}
   if(t.closest("#addProj,#addProj2"))return addProjectModal();
   const fl=t.closest("[data-fill]");if(fl){$("#mpPath").value=fl.dataset.fill;$("#mpPath").focus();return}
   const ar=t.closest("[data-art]");if(ar){e.stopPropagation();const[id,...rest]=ar.dataset.art.split("|");return openViewer(id,rest.join("|"))}
@@ -1547,7 +1879,7 @@ document.addEventListener("click",async e=>{
   const sd=t.closest("[data-sch-del]");if(sd){await api(`/api/schedules/${sd.dataset.schDel}`,{method:"DELETE"}).catch(x=>toast(x.message));return reloadScheds(schedScope())}
   if(t.closest("#sAdd")){const when=$("#sWhen").value,cron=when==="custom"?$("#sCron").value.trim():when,prompt=$("#sPrompt").value.trim();if(!prompt)return toast("Say what to run");
     try{await post("/api/schedules",{prompt,cron,cwd:S.view==="project"?S.proj:""});toast("Scheduled");reloadScheds(schedScope())}catch(x){toast(x.message)}return}
-  const ex=t.closest("[data-example]");if(ex){const[m,x]=ex.dataset.example.split("|");S.mode=m;$$("#modeSeg button").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));$("#cmd").value=x;$("#cmd").dispatchEvent(new Event("input"));$("#cmd").focus();return}
+  const ex=t.closest("[data-example]");if(ex){const[m,x]=ex.dataset.example.split("|");if(m==="goal"&&$("#cAuto")&&!curOpt().auto)$("#cAuto").click();$("#cmd").value=x;$("#cmd").dispatchEvent(new Event("input"));$("#cmd").focus();return}
   const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){try{const r=await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()});inp.value="";answered("task",st.dataset.sendTask,r);toast("Sent")}catch(x){toast(x.message)}}return}
   const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){try{const r=await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()});inp.value="";answered("goal",sg.dataset.sendGoal,r);toast("Sent to director")}catch(x){toast(x.message)}}return}
   const ga=t.closest("[data-goal-act]");if(ga){e.stopPropagation();try{const g=await post(`/api/goals/${ga.dataset.id}/${ga.dataset.goalAct}`);S.goals[g.id]=g;toast(`Goal ${ga.dataset.goalAct}`);render(true);refreshDrawer(true)}catch(x){toast(x.message)}return}
@@ -1561,7 +1893,20 @@ document.addEventListener("click",async e=>{
 });
 document.addEventListener("change",e=>{if(e.target.id==="sWhen")$("#sCron").hidden=e.target.value!=="custom"});
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape"){if($("#modal").classList.contains("on"))return closeModal();if(S.drawer)return closeDrawer();if(document.body.classList.contains("art-open"))return closeArt();navOpen(false)}
+  const typingIn=e.target.matches("input,textarea,select,[contenteditable]"),mod=e.metaKey||e.ctrlKey;
+  if(mod&&e.key.toLowerCase()==="k"){e.preventDefault();return $("#pal").classList.contains("on")?closePal():openPal()}
+  if($("#pal").classList.contains("on"))return;
+  if(mod&&e.key==="."){e.preventDefault();if(S.view==="session")stopSess(S.sess);return}
+  if(e.key==="Escape"){if($("#ctx").classList.contains("on"))return closeCtx();if($("#modal").classList.contains("on"))return closeModal();if(S.drawer)return closeDrawer();if(document.body.classList.contains("art-open"))return closeArt();
+    const x=S.view==="session"&&sess(S.sess);if(x&&x.busy&&!x.g&&(!typingIn||e.target.id==="scmd"&&!e.target.value)){e.preventDefault();return stopSess(x.id)}
+    if(typingIn)e.target.blur();navOpen(false)}
+  if(!typingIn&&!mod&&!e.altKey){
+    if(e.key==="c"||e.key==="n"){e.preventDefault();return newSess(S.view==="project"?S.proj:S.view==="session"&&sess(S.sess)?sess(S.sess).proj:undefined)}
+    if(e.key==="j"||e.key==="k"){e.preventDefault();return stepSess(e.key==="j"?1:-1)}
+    if(e.key==="?"){e.preventDefault();return showKeys()}
+    if(e.key==="i"){e.preventDefault();return setView("home")}
+  }
+  if(e.altKey&&(e.key==="ArrowDown"||e.key==="ArrowUp")&&!typingIn){e.preventDefault();return stepSess(e.key==="ArrowDown"?1:-1)}
   if(e.key==="/"&&!e.target.matches("input,textarea,select")){e.preventDefault();if(!["home","project","session"].includes(S.view))setView("home");setTimeout(()=>($("#cmd")||$("#pcmd")||$("#scmd"))?.focus(),0)}
   if(e.key==="Enter"&&e.target.matches("[data-answer-task],[data-answer-goal],[data-agent]")){const b=e.target.parentElement.querySelector("button");b?.click()}
 });
@@ -1570,7 +1915,7 @@ $("#theme").onclick=()=>{const n=document.documentElement.dataset.theme==="light
 function syncChrome(){const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()||"#faf9f5"}
 /* ---------- shell: menu, viewport that follows the on-screen keyboard, jump-to-latest ---------- */
 $("#menuBtn").onclick=()=>navOpen(true);$("#navX").onclick=()=>navOpen(false);$("#navScrim").onclick=()=>navOpen(false);
-$("#tbNew").onclick=()=>setView("session","new");
+$("#tbNew").onclick=()=>newSess();
 const inChat=()=>!!$("#thread,#sthread");
 $("#main").addEventListener("scroll",()=>{const m=$("#main");S.atEnd=m.scrollTop+m.clientHeight>=m.scrollHeight-80;$("#toLatest").hidden=S.atEnd||!inChat()},{passive:true});
 $("#toLatest").onclick=()=>scrollEnd(true);
@@ -1628,5 +1973,6 @@ async function refreshExecs(){
   if(S.settings?.voice?.autostart)navigator.permissions?.query({name:"microphone"}).then(p=>p.state==="granted"&&voiceStart()).catch(()=>{});
 })();
 </script>
+<script src="/ext.js"></script>
 </body>
 </html>

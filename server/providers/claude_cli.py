@@ -3,8 +3,8 @@
 Internal calls (planning, routing, voice) replace Claude Code's system prompt and disable tools,
 so they cost ~1k tokens instead of ~15k. Operator tasks get the full harness by default: the
 same Claude Code you run yourself, with your MCP servers, skills, plugins, CLAUDE.md, hooks and
-every tool, minus prompts (nobody is there to answer them) and minus destructive shell patterns,
-which stay denied outright. Settings → Executors → Claude Code → Access "lean" restores the
+every tool, minus prompts (nobody is there to answer them). The guard (server/ext/guard.py, a PreToolUse
+hook) blocks the few dangerous actions: sudo, rm -rf outside the working folder, force-push, curl | sh. Settings → Executors → Claude Code → Access "lean" restores the
 token-saving modes for tasks too.
 """
 from __future__ import annotations
@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Optional
 
 from server import config, mcp_oauth, plan_usage, settings_store
+from server.ext import guard
 
-from .base import Provider, ProgressCb, RunResult, RunSpec, find_binary, parse_json_line, short_tool, stream_lines
+from .base import Provider, ProgressCb, RunResult, RunSpec, clip, find_binary, parse_json_line, short_tool, stream_lines
 
-DENY: list[str] = []  # the operator chose no blocked commands (sudo, rm -rf, force-push all run); add `Bash(...)` patterns to restrict
+DENY: list[str] = []  # static `Bash(...)` deny patterns; the dangerous-command policy lives in the guard hook (settings → guard)
 RESEARCH_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
 AGENT_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "TodoWrite", "WebSearch", "WebFetch", "Task"]
 # Headless: desk asks the operator itself (the QUESTION: contract), so the interactive question tool stays off.
@@ -59,6 +60,10 @@ def access() -> str:
 def can_bypass() -> bool:
     """Claude Code refuses to skip permission checks as root outside a sandbox."""
     return os.name != "posix" or os.geteuid() != 0 or bool(os.environ.get("IS_SANDBOX"))
+
+
+def resume_args(spec: RunSpec) -> list[str]:
+    return ["--resume", spec.resume, *(["--fork-session"] if spec.fork else [])] if spec.resume else []
 
 
 class ClaudeCLI(Provider):
@@ -106,14 +111,15 @@ class ClaudeCLI(Provider):
             if spec.system:
                 cmd += ["--system-prompt", spec.system]
         else:
-            cmd += ["--allowedTools", *AGENT_TOOLS, *mcp,
-                    "--permission-mode", "acceptEdits", "--setting-sources", "project,local"]
+            cmd += ["--allowedTools", *AGENT_TOOLS, *mcp, "--permission-mode", "plan" if spec.access == "plan" else "acceptEdits",
+                    "--setting-sources", "project,local"]
             for d in spec.dirs:
                 cmd += ["--add-dir", d]
+            if hooks := guard.hook_settings():
+                cmd += ["--settings", json.dumps(hooks)]
             if spec.system:
                 cmd += ["--append-system-prompt", spec.system]
-        if spec.resume:
-            cmd += ["--resume", spec.resume]
+        cmd += resume_args(spec)
         # "--" so a prompt starting with "-" is never parsed as a flag.
         return cmd + ["--", spec.prompt]
 
@@ -125,9 +131,11 @@ class ClaudeCLI(Provider):
             cmd += ["--max-turns", str(spec.max_turns)]
         if spec.model:
             cmd += ["--model", spec.model]
-        if can_bypass():
+        if spec.access == "plan":  # read-only: it researches and proposes, nothing is changed
+            cmd += ["--permission-mode", "plan"]
+        elif can_bypass() and spec.access != "edit":
             cmd += ["--permission-mode", "bypassPermissions"]
-        else:  # root: Claude Code won't bypass, so pre-approve the core tools instead
+        else:  # edit access, or root (Claude Code won't bypass there): pre-approve the core tools instead
             cmd += ["--permission-mode", "acceptEdits", "--allowedTools", *AGENT_TOOLS, "NotebookEdit", "Skill", "BashOutput", "KillShell"]
         cmd += ["--disallowedTools", *DENY, *HEADLESS_DENY]
         # If the operator turned on Claude Code's sandbox, it only lets Bash write in the working folder. Desk
@@ -135,15 +143,16 @@ class ClaudeCLI(Provider):
         # These add to the operator's own sandbox lists; nothing they set is removed.
         for d in spec.dirs:
             cmd += ["--add-dir", d]
+        settings = guard.hook_settings()
         if os.name == "posix":
-            cmd += ["--settings", json.dumps({"sandbox": {"filesystem": {"allowWrite": ["/tmp", str(Path.home())]}}})]
+            settings["sandbox"] = {"filesystem": {"allowWrite": ["/tmp", str(Path.home())]}}
+        if settings:
+            cmd += ["--settings", json.dumps(settings)]
         if spec.mcp_config or mcp_config:
             cmd += ["--mcp-config", *filter(None, [spec.mcp_config, mcp_config])]
         if spec.system:
             cmd += ["--append-system-prompt", spec.system]
-        if spec.resume:
-            cmd += ["--resume", spec.resume]
-        return cmd + ["--", spec.prompt]
+        return cmd + resume_args(spec) + ["--", spec.prompt]
 
     async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:
         key = config.ANTHROPIC_API_KEY
@@ -165,14 +174,28 @@ class ClaudeCLI(Provider):
                     plan_usage.record(ev)
                     continue
                 if t == "system" and ev.get("session_id"):
+                    if progress and ev["session_id"] != res.session_id:
+                        await progress({"t": "session", "id": ev["session_id"]})
                     res.session_id = ev["session_id"]
                     res.model = ev.get("model") or res.model
                 elif t == "assistant":
                     for block in (ev.get("message") or {}).get("content") or []:
                         if block.get("type") == "text" and block.get("text"):
                             texts.append(block["text"])
+                            if progress:
+                                await progress({"t": "text", "text": clip(block["text"], 8000)})
                         elif block.get("type") == "tool_use" and progress:
                             await progress(short_tool(block.get("name", "tool"), block.get("input")))
+                            await progress({"t": "tool", "id": block.get("id", ""), "name": block.get("name", "tool"),
+                                            "input": clip(block.get("input") or {})})
+                elif t == "user" and progress:
+                    for block in (ev.get("message") or {}).get("content") or []:
+                        if isinstance(block, dict) and block.get("type") == "tool_result":
+                            out = block.get("content")
+                            if isinstance(out, list):
+                                out = "\n".join(x.get("text", "") for x in out if isinstance(x, dict))
+                            await progress({"t": "result", "id": block.get("tool_use_id", ""), "out": clip(out or ""),
+                                            "err": bool(block.get("is_error"))})
                 elif t == "result":
                     res.session_id = ev.get("session_id") or res.session_id
                     res.cost_usd = float(ev.get("total_cost_usd") or 0)
