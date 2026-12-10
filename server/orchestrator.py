@@ -393,6 +393,10 @@ class TaskOrchestrator:
             names = " and ".join(sorted(providers._capped - before))
             await self._attention(f"Spend cap reached for {names} executors. New work on them is paused.", None)
         held, why, until = plan_usage.blocked()
+        if held and providers.billing("claude") == "subscription" and (binary := providers.registry()["claude"].binary()):
+            # the hold may be stale (limit raised or reset early): ask Claude for its real numbers, at most once a minute
+            if await plan_usage.refresh(binary, max_age=0):
+                held, why, until = plan_usage.blocked()
         if held and not self._plan_held:
             await self._attention(f"Claude paused: {why}. Resumes {time.strftime('%a %H:%M', time.localtime(until))}.", None)
         self._plan_held = held
