@@ -285,6 +285,18 @@ body.art-open .artpane{display:flex}
 .artgrip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:2}.artgrip:hover,.artgrip.drag{background:color-mix(in srgb,var(--accent) 35%,transparent)}
 .vtabs{display:flex;gap:2px;overflow-x:auto;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2);flex:none}.vtabs .vf{flex:none;max-width:200px}
 .artpane .vbody{flex:1}.artpane .vbody.fill{padding:0;overflow:hidden}.artpane .vbody.fill iframe{width:100%;height:100%;min-height:0;border:0;border-radius:0}
+.acards{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.acard{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;color:var(--fg);font:inherit}
+.acard:hover{border-color:var(--accent);box-shadow:var(--shadow)}
+.acard .ai{width:38px;height:38px;border-radius:9px;background:color-mix(in srgb,var(--accent) 13%,var(--panel2));color:var(--accent);display:grid;place-items:center;font-size:17px;flex:none}
+.acard .an{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}.acard .ak{font-size:12px;color:var(--dim)}
+.acard .ao{margin-left:auto;font-size:12.5px;color:var(--accent);flex:none}.acard>div{min-width:0}
+.acard.more{justify-content:center;color:var(--dim);padding:8px}
+.clamp{max-height:11em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
+.serif,.a .md h1,.a .md h2,.gstate .gh{font-family:ui-serif,"Iowan Old Style",Georgia,serif}
+.reply{display:flex;gap:8px;margin-top:12px}.reply .f{flex:1;min-width:0}
+details.fold{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}details.fold>summary{cursor:pointer;color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.8px;list-style:none}
+details.fold>summary::before{content:"▸ "}details.fold[open]>summary::before{content:"▾ "}
 .gstate{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}.gstate.attn{border-color:var(--warn)}
 .gstate .gh{font-weight:600;display:flex;gap:8px;align-items:center}.gstate p{margin:6px 0 0;color:var(--dim)}.gstate .answer{margin-top:10px}
 .gstate ul{margin:8px 0 0;padding-left:18px;color:var(--dim);font-size:13px}
@@ -615,6 +627,13 @@ const fileUrl=(id,path,dl)=>`/api/tasks/${id}/files/${path.split("/").map(encode
 const taskArts=t=>(t.meta||{}).artifacts||[];
 const artChips=(t,max=6)=>{const A=taskArts(t);return A.length?`<div class="arts">${A.slice(0,max).map(a=>`<button class="chip" data-art="${t.id}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path.split("/").pop())}</button>`).join("")}${A.length>max?`<button class="chip" data-art="${t.id}|${esc(A[0].path)}">+${A.length-max} more</button>`:""}</div>`:""};
 const IMG=/\.(png|jpe?g|gif|webp|svg|avif)$/i;
+const ART_KIND=p=>/\.html?$/i.test(p)?["◧","Interactive page"]:IMG.test(p)?["▣","Image"]:/\.md$/i.test(p)?["¶","Document"]:/\.(py|js|ts|tsx|jsx|sh|css|json|ya?ml|toml|sql|go|rs)$/i.test(p)?["‹›","Code"]:["▤","File"];
+const artRank=p=>/\.html?$/i.test(p)?0:/\.md$/i.test(p)?1:IMG.test(p)?2:3;
+const artCards=(list,max=3)=>{if(!list.length)return"";list=[...list].sort((a,b)=>artRank(a.path)-artRank(b.path));
+  const card=a=>{const[i,k]=ART_KIND(a.path);return `<button class="acard" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}"><span class="ai">${i}</span><div><span class="an">${esc(a.path.split("/").pop())}</span><span class="ak">${k}${a.status==="new"?" · new":" · edited"}</span></div><span class="ao">Open ↗</span></button>`};
+  return `<div class="acards">${list.slice(0,max).map(card).join("")}${list.length>max?`<button class="acard more" data-art="${list[max].tid}|${esc(list[max].path)}">+${list.length-max} more files</button>`:""}</div>`};
+const taskFiles=t=>taskArts(t).map(a=>({...a,tid:t.id}));
+const fold=(key,title,html)=>`<details class="fold" data-fold="${key}" ${(S.fold||{})[key]?"open":""}><summary>${title}</summary>${html}</details>`;
 const goalFiles=gid=>{const m=new Map();tasks().filter(t=>t.goal_id===gid).sort((a,b)=>a.updated_at-b.updated_at).forEach(t=>taskArts(t).forEach(a=>m.set(a.path,{...a,tid:t.id})));return[...m.values()].reverse()};
 function openViewer(id,path){
   const t=S.tasks[id]||{},arts=t.goal_id?goalFiles(t.goal_id):taskArts(t).map(a=>({...a,tid:id}));
@@ -669,7 +688,7 @@ function msgTask(t){
     ?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`
     :`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div></div>`;
   else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.summary||t.status)}</div><button class="link" data-open-task="${t.id}">Details</button>`;
-  else body=`<div class="md">${md(t.summary||"Done.")}</div>${artChips(t)}${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
+  else body=`<div class="md">${md(t.summary||"Done.")}</div>${artCards(taskFiles(t))}${t.has_report?`<button class="link" data-open-task="${t.id}">Open full report</button>`:""}`;
   return `<div class="u" ${S.view==="session"?"":`data-sess="${rootOf(t).id}" title="Open this conversation"`}>${esc(t.goal)}</div>${qaHtml(t)}<div class="a">${head}${body}</div>`;
 }
 /* An answer was accepted: leave the field (live updates wait while you type in one) and show the new state now. */
@@ -682,7 +701,18 @@ function answered(type,id,res){
 const qaHtml=it=>((it.meta||{}).qa||[]).map(x=>x.by==="director"
   ?`<div class="a"><div class="mh">Asked · the director answered for you · ${ago(x.at)}</div><div class="md">${esc(x.q)}</div><div class="hint">↳ ${esc(x.a)}</div></div>`
   :`<div class="a"><div class="mh">${it.objective!==undefined?"The director asked":"Asked you"} · ${ago(x.at)}</div><div class="md">${esc(x.q)}</div></div><div class="u">${esc(x.a)}</div>`).join("");
-const msgGoal=g=>`<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div>${qaHtml(g)}<div class="a"><div class="mh">Goal · ${g.status==="blocked"?"waiting for your answer":g.status==="active"?"the director is on it":esc(g.status)}</div>${goalCard(g,{answer:true})}</div>`;
+function msgGoal(g){
+  const gf=goalFiles(g.id),thought=(g.meta||{}).last_thought,running=tasks().filter(t=>t.goal_id===g.id&&ACTIVE.includes(t.status));
+  const state={active:"Working",blocked:"Needs you",paused:"Paused",done:"Done",cancelled:"Cancelled",failed:"Failed"}[g.status]||g.status;
+  const head=`<div class="mh"><span class="dot ${dotFor(g.status)}"></span><b>${state}</b> · step ${g.steps} · ${money(g.spent_usd)} of ${money(g.max_usd)} · ${ago(g.updated_at)}</div>`;
+  let body;
+  if(g.status==="active")body=`<div class="think"><i></i><i></i><i></i><span>${esc(running[0]?(running[0].title||running[0].goal).slice(0,100):thought||"Planning the next step…")}</span></div>`;
+  else if(g.status==="blocked")body=`<div class="ask">${esc(g.question)}</div>`;
+  else if(g.status==="paused")body=`<div class="ask">${esc(g.question||"Paused.")}<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${(g.question||"").startsWith("Budget")?" & extend budget":""}</button></div></div>`;
+  else body=g.report?`<div class="md clamp">${md(g.report)}</div><button class="link" data-open-goal="${g.id}">Read full report</button>`:`<div class="md">${md(thought||"Finished.")}</div>`;
+  const reply=g.status==="paused"?"":`<div class="reply" data-stop><input class="f" placeholder="${g.status==="blocked"?"Answer the director…":g.status==="done"?"Ask for changes or next steps…":"Steer it: add a requirement or change course…"}" data-answer-goal="${g.id}"><button class="btn primary" data-send-goal="${g.id}">${g.status==="blocked"?"Send":"Reply"}</button></div>`;
+  return `<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div>${qaHtml(g)}<div class="a">${head}${body}${artCards(gf)}${reply}<button class="link" data-open-goal="${g.id}" style="margin-top:8px">Details &amp; timeline</button></div>`;
+}
 function chatHtml(p){
   const items=[...pTasks(p).filter(t=>!t.goal_id).map(t=>[t.created_at,msgTask(t)]),...pGoals(p).map(g=>[g.created_at,msgGoal(g)])].sort((a,b)=>a[0]-b[0]);
   if(items.length)return items.map(i=>i[1]).join("");
@@ -1274,6 +1304,7 @@ async function settingsView(page){
 }
 
 /* ---------- drawer ---------- */
+document.addEventListener("toggle",e=>{const d=e.target.closest?.("details[data-fold]");if(d)(S.fold=S.fold||{})[d.dataset.fold]=d.open},true);
 function openDrawer(type,id){S.drawer={type,id};$("#drawer").classList.add("on");$("#scrim").classList.add("on");refreshDrawer(true)}
 function closeDrawer(){S.drawer=null;$("#drawer").classList.remove("on");$("#scrim").classList.remove("on")}
 const openTask=id=>openDrawer("task",id),openGoal=id=>openDrawer("goal",id);
@@ -1297,18 +1328,18 @@ async function drawTask(id){
     t.goal_id?`<button class="btn" data-open-goal="${t.goal_id}">Open goal ◎</button>`:"",
     t.kind==="web"&&t.status!=="completed"?`<button class="btn" id="watch">Watch browser</button>`:""].join("");
   if(!patchHTML($("#db"),`
-    <div class="kv"><div><small>Kind · tier</small><span>${esc(t.kind)} · ${esc(t.tier)}</span></div><div><small>Executor</small><span>${esc(t.provider||m.ran_on||"—")}</span></div>
+    ${fold("tkv","Details",`<div class="kv"><div><small>Kind · tier</small><span>${esc(t.kind)} · ${esc(t.tier)}</span></div><div><small>Executor</small><span>${esc(t.provider||m.ran_on||"—")}</span></div>
       <div><small>Model</small><span>${esc(t.model||"default")}</span></div><div><small>Cost</small><span>${money(t.cost_usd)}</span></div>
       <div><small>Tokens in/out</small><span>${(t.tokens_in||0).toLocaleString()} / ${(t.tokens_out||0).toLocaleString()}</span></div><div><small>Duration</small><span>${dur(m.duration_s)||"—"}</span></div>
-      ${t.cwd?`<div style="grid-column:span 2"><small>Working folder</small><span class="mono">${esc(t.cwd)}</span></div>`:""}</div>
+      ${t.cwd?`<div style="grid-column:span 2"><small>Working folder</small><span class="mono">${esc(t.cwd)}</span></div>`:""}</div>`)}
     <div class="row">${actions}</div>
     ${t.status==="waiting_for_human"?`<div class="set" style="margin-top:14px;border-color:var(--warn)"><b>❓ ${esc(t.question)}</b><div class="answer"><input class="f" id="dAns" placeholder="Your answer…"><button class="btn primary" id="dAnsGo">Send</button></div></div>`:""}
     <div id="brw"></div>
     <div class="section"><h3>Request</h3><div class="md" style="color:var(--dim)">${md(t.goal)}</div></div>
     ${t.result?`<div class="section"><h3>Report</h3><div class="md">${md(t.result)}</div></div>`:t.summary&&!ACTIVE.includes(t.status)?`<div class="section"><h3>Result</h3><div class="md">${md(t.summary)}</div></div>`:""}
     ${t.status==="completed"&&t.session_id?`<div class="section"><h3>Follow up</h3><div class="answer"><input class="f" id="fu" placeholder="Ask a follow-up in the same session…"><button class="btn primary" id="fuGo">Send</button></div></div>`:""}
-    ${taskArts(t).length?`<div class="section"><h3>Files</h3>${artChips(t,40)}</div>`:""}
-    <div class="section"><h3>Activity</h3><div class="log" id="evlog">${ev.events.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)}${e.payload.text?": "+esc(e.payload.text):e.payload.summary?": "+esc(e.payload.summary):e.payload.provider?`: ${esc(e.payload.provider)} ${esc(e.payload.model||"")}`:e.payload.q?": "+esc(e.payload.q)+(e.payload.a?" → "+esc(e.payload.a):""):e.payload.reply?": "+esc(e.payload.reply):""}</div>`).join("")}</div></div>`)){_drawerKey="";return}
+    ${taskArts(t).length?`<div class="section"><h3>Files</h3>${artCards(taskFiles(t),8)}</div>`:""}
+    ${fold("tact","Activity",`<div class="log" id="evlog">${ev.events.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)}${e.payload.text?": "+esc(e.payload.text):e.payload.summary?": "+esc(e.payload.summary):e.payload.provider?`: ${esc(e.payload.provider)} ${esc(e.payload.model||"")}`:e.payload.q?": "+esc(e.payload.q)+(e.payload.a?" → "+esc(e.payload.a):""):e.payload.reply?": "+esc(e.payload.reply):""}</div>`).join("")}</div>`)}`)){_drawerKey="";return}
   const log=$("#evlog");log.scrollTop=log.scrollHeight;
   $("#dx").onclick=closeDrawer;
   $$("[data-task-act]").forEach(b=>b.onclick=async()=>{try{const r=await post(`/api/tasks/${id}/${b.dataset.taskAct}`);S.tasks[r.id]=r;if(r.id!==id)openTask(r.id);else refreshDrawer(true)}catch(e){toast(e.message)}});
@@ -1339,19 +1370,18 @@ async function drawGoal(id){
     <div class="gstate ${["blocked","paused"].includes(g.status)?"attn":""}"><div class="gh"><span class="dot ${dotFor(g.status)}"></span>${esc(head)}<span class="hint" style="font-weight:400">step ${g.steps}${nxt}</span></div>
       ${g.question&&["blocked","paused"].includes(g.status)?`<p style="color:var(--warn)">❓ ${esc(g.question)}</p>`:(g.meta||{}).last_thought?`<p>${esc(g.meta.last_thought)}</p>`:""}
       ${run.length?`<ul>${run.slice(0,4).map(t=>`<li>${esc((t.title||t.goal).slice(0,90))}</li>`).join("")}</ul>`:lastT?`<p class="hint">Last result: ${esc(lastT.summary.slice(0,220))}</p>`:""}
-      ${gf.length?`<div style="margin-top:10px"><div class="arts">${gf.slice(0,8).map(a=>`<button class="chip" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path.split("/").pop())}</button>`).join("")}${gf.length>8?`<span class="hint">+${gf.length-8} more in Files below</span>`:""}</div></div>`:""}
       <div class="answer"><input class="f" id="gFu" placeholder="${g.status==="blocked"?"Answer the director…":g.status==="done"?"Follow up: ask for changes or next steps…":"Message the director: steer, add a requirement, change course…"}"><button class="btn primary" id="gFuGo">${g.status==="blocked"?"Send":"Send follow-up"}</button></div></div>
-    <div class="kv"><div><small>Step</small><span>${g.steps}</span></div><div><small>Tasks</small><span>${g.tasks.length} / ${g.max_tasks}</span></div>
+    ${gf.length?`<div class="section"><h3>Files</h3>${artCards(gf,8)}</div>`:""}
+    ${g.report?`<div class="section"><h3>Report</h3><div class="md">${md(g.report)}</div></div>`:""}
+    ${fold("gkv","Details",`<div class="kv"><div><small>Step</small><span>${g.steps}</span></div><div><small>Tasks</small><span>${g.tasks.length} / ${g.max_tasks}</span></div>
       <div><small>Spent</small><span>${money(g.spent_usd)} / ${money(g.max_usd)}</span><div class="bar"><i style="width:${pct}%"></i></div>${(()=>{const sp=(g.meta||{}).spend;return sp?`<div class="hint" style="margin-top:4px">${money(sp.api)} API · ${money(sp.plan)} plan runs (list price)${sp.director?` · ${money(sp.director)} planning`:""}</div>`:""})()}</div>
       <div><small>Next check</small><span>${g.status==="active"&&g.next_run_at>Date.now()/1000?new Date(g.next_run_at*1000).toLocaleTimeString():"—"}</span></div>
       <div style="grid-column:span 2"><small>Workspace</small><span class="mono">${esc(g.workspace||"scratch folder")}</span> <button class="link" id="gWsEdit">Change</button></div></div>
-    <div class="row">${acts.map(a=>`<button class="btn ${a==="cancel"?"danger":""}" data-goal-act="${a}" data-id="${id}">${label[a]}</button>`).join("")}<button class="btn ghost danger" id="gDel">Delete</button></div>
-    ${g.report?`<div class="section"><h3>Final report</h3><div class="md">${md(g.report)}</div></div>`:""}
-    ${gf.length?`<div class="section"><h3>Files</h3><div class="arts">${gf.map(a=>`<button class="chip" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path)}</button>`).join("")}</div></div>`:""}
+    <div class="row">${acts.map(a=>`<button class="btn ${a==="cancel"?"danger":""}" data-goal-act="${a}" data-id="${id}">${label[a]}</button>`).join("")}<button class="btn ghost danger" id="gDel">Delete</button></div>`)}
     <div class="section"><h3>Objective</h3><div class="md" style="color:var(--dim)">${md(g.objective)}</div>${g.criteria?`<p class="hint">Success: ${esc(g.criteria)}</p>`:""}</div>
-    <div class="section"><h3>Director's notes</h3><div class="md">${g.notes?md(g.notes):'<span class="hint">Planning…</span>'}</div></div>
+    ${fold("gnotes","Director's notes",`<div class="md">${g.notes?md(g.notes):'<span class="hint">Planning…</span>'}</div>`)}
     <div class="section"><h3>Tasks</h3><div class="cards">${g.tasks.length?g.tasks.map(t=>taskCard(S.tasks[t.id]||t)).join(""):'<div class="empty">No tasks yet.</div>'}</div></div>
-    <div class="section"><h3>Timeline</h3><div class="log">${g.events.slice().reverse().map(e=>`<div><b>${new Date(e.at*1000).toLocaleString()}</b> ${esc(e.kind)}: ${esc(e.payload.thought||e.payload.error||e.payload.reply||"")}${e.payload.tasks?.length?" → "+esc(e.payload.tasks.join(" · ")):""}</div>`).join("")||"—"}</div></div>`)){_drawerKey="";return}
+    ${fold("gtl","Timeline",`<div class="log">${g.events.slice().reverse().map(e=>`<div><b>${new Date(e.at*1000).toLocaleString()}</b> ${esc(e.kind)}: ${esc(e.payload.thought||e.payload.error||e.payload.reply||"")}${e.payload.tasks?.length?" → "+esc(e.payload.tasks.join(" · ")):""}</div>`).join("")||"—"}</div>`)}`)){_drawerKey="";return}
   $("#dx").onclick=closeDrawer;
   $("#gWsEdit").onclick=async()=>{const v=prompt("Project folder for this goal's code tasks (empty for a scratch folder):",g.workspace||"");if(v===null)return;
     try{const r=await api("/api/goals/"+id,{method:"PATCH",body:{workspace:v.trim()}});S.goals[id]={...S.goals[id],...r};toast("Workspace updated");refreshDrawer(true)}catch(e){toast(e.message)}};
