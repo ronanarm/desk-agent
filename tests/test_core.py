@@ -1263,3 +1263,17 @@ def test_manage_goal_tool_reopens_and_raises_budget(client):
     assert "active" in call({"action": "resume"})["content"][0]["text"]
     assert client.get(f"/api/goals/{gid}").json()["max_usd"] == 50
     client.post(f"/api/goals/{gid}/cancel")
+
+
+def test_threads_sort_into_tasks(client):
+    from server import groups
+    assert groups.pick("Fix the arcasia tutorial onboarding", {"Arcasia tutorial": ["Redo the tutorial"]}) == "Arcasia tutorial"
+    assert groups.pick("Research NAS drives", {"Arcasia tutorial": ["Redo the tutorial"]}) == "Research nas drives"
+    a = client.post("/api/command", json={"text": "redesign the quest tracker HUD", "mode": "ask"}).json()["task"]
+    b = client.post("/api/command", json={"text": "quest tracker HUD colours too", "mode": "ask"}).json()["task"]
+    c = client.post("/api/command", json={"text": "plan my trip", "mode": "ask", "group": "Travel"}).json()["task"]
+    assert a["meta"]["group"] == b["meta"]["group"] and c["meta"]["group"] == "Travel"
+    assert client.post(f"/api/threads/{a['id']}/group", json={"text": "Travel"}).json()["ok"]
+    assert client.get(f"/api/tasks/{a['id']}").json()["meta"]["group"] == "Travel"
+    assert client.post("/api/groups/rename", json={"old": "Travel", "new": "Trips"}).json()["moved"] >= 2
+    assert client.get(f"/api/tasks/{c['id']}").json()["meta"]["group"] == "Trips"

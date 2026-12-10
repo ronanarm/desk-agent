@@ -285,6 +285,23 @@ body.art-open .artpane{display:flex}
 .artgrip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:2}.artgrip:hover,.artgrip.drag{background:color-mix(in srgb,var(--accent) 35%,transparent)}
 .vtabs{display:flex;gap:2px;overflow-x:auto;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2);flex:none}.vtabs .vf{flex:none;max-width:200px}
 .artpane .vbody{flex:1}.artpane .vbody.fill{padding:0;overflow:hidden}.artpane .vbody.fill iframe{width:100%;height:100%;min-height:0;border:0;border-radius:0}
+.gcard{display:block;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px;cursor:pointer;color:var(--fg);font:inherit}
+.gcard:hover{border-color:var(--accent);box-shadow:var(--shadow)}.gcard.attn{border-color:var(--warn)}
+.gcard .gn{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15.5px;font-family:ui-serif,"Iowan Old Style",Georgia,serif}.gcard .gn .spacer{flex:1}
+.gcard .gl{font-size:13px;color:var(--dim);margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gcard .gm{font-size:12px;color:var(--faint);margin-top:6px;display:flex;gap:12px;flex-wrap:wrap}
+.crumb{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--dim);margin-bottom:6px;flex-wrap:wrap}.crumb button{background:none;border:0;color:var(--dim);cursor:pointer;font:inherit;padding:0}.crumb button:hover{color:var(--accent)}
+.tgroup{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:22px 0 8px}
+.trow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer;color:var(--fg);font:inherit}
+.trow:hover{border-color:var(--accent)}.trow.attn{border-color:var(--warn)}
+.trow .ti{width:34px;height:34px;border-radius:9px;background:var(--panel2);display:grid;place-items:center;flex:none;font-size:15px}
+.trow .tb{min-width:0;flex:1}.trow .tt{font-weight:600;font-size:14.5px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow .ts{font-size:13px;color:var(--dim);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+.trow .tm{font-size:12px;color:var(--faint);flex:none;text-align:right;display:flex;flex-direction:column;gap:4px;align-items:flex-end}
+.agents{display:flex;flex-direction:column;gap:6px;margin:10px 0 2px}.ag{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;cursor:pointer;color:var(--fg);font:inherit;font-size:13px}.ag:hover{border-color:var(--accent)}
+.ag .an2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ag .am{color:var(--faint);font-size:12px;flex:none}
+.stp{font-size:13px;color:var(--dim);padding:5px 0 5px 14px;border-left:2px solid var(--line);margin-left:4px}.stp b{color:var(--fg);font-weight:500}.stp small{display:block;color:var(--faint)}
+.back{background:none;border:0;color:var(--dim);cursor:pointer;font:inherit;font-size:13px;padding:0;margin-bottom:6px}.back:hover{color:var(--accent)}
 .acards{display:flex;flex-direction:column;gap:8px;margin-top:12px}
 .acard{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;color:var(--fg);font:inherit}
 .acard:hover{border-color:var(--accent);box-shadow:var(--shadow)}
@@ -408,7 +425,7 @@ body.nav-open #navScrim{opacity:1;pointer-events:auto}
     <div id="recentNav"></div>
     <div class="navsec">Workspace</div>
     <button class="nav-item" data-view="goals">Goals <span class="n blue" id="nGoals" hidden></span></button>
-    <button class="nav-item" data-view="tasks">Tasks <span class="n blue" id="nRun" hidden></span></button>
+    <button class="nav-item" data-view="tasks">Agent runs <span class="n blue" id="nRun" hidden></span></button>
     <button class="nav-item" data-view="agents">Agents</button>
     <button class="nav-item" data-view="memory">Memory</button>
     <button class="nav-item" data-view="settings">Settings</button>
@@ -469,7 +486,7 @@ function setDock(html){const d=$("#dock");if(d._h===html)return;d.innerHTML=html
 const modeSeg=id=>`<div class="seg" id="${id}">${["auto","ask","task","goal"].map(m=>`<button type="button" data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div>`;
 function composerBox({id="",tid,ph,rows=1,seg,send,extra="",hint="",adv=""}){
   return `<div class="composer"${id?` id="${id}"`:""}><textarea id="${tid}" rows="${rows}" placeholder="${esc(ph)}" enterkeyhint="${TOUCH?"enter":"send"}" autocomplete="off" autocapitalize="sentences">${esc(S.drafts[draftKey()]||"")}</textarea>
-  <div class="crow">${modeSeg(seg)}${extra}<span class="spacer"></span>${hint}<button type="button" class="send" id="${send}" title="Send" aria-label="Send">↑</button></div>${adv}</div>`}
+  <div class="crow">${seg?modeSeg(seg):""}${extra}<span class="spacer"></span>${hint}<button type="button" class="send" id="${send}" title="Send" aria-label="Send">↑</button></div>${adv}</div>`}
 function wireComposer(tid,sendId,segId,onSend,maxH=260){
   const c=$("#"+tid),k=draftKey(),fit=()=>{c.style.height="auto";c.style.height=Math.min(maxH,c.scrollHeight)+"px"};
   c.addEventListener("input",()=>{fit();setDraft(k,c.value)});
@@ -669,8 +686,6 @@ async function showFile(url,dl,path,listHtml){
   }catch{body.className="vbody";body.textContent="Couldn't load this file."}
 }
 
-function lastThread(p){return pTasks(p)[0]&&!pTasks(p)[0].goal_id&&pTasks(p)[0].status==="completed"&&pTasks(p)[0].session_id?pTasks(p)[0]:null}
-function syncCont(){const b=$("#pcont");if(!b)return;const t=lastThread(S.proj);b.hidden=!t;b.classList.toggle("on",S.cont!==false)}
 
 function projGrid(){
   return `<h2>Spaces</h2><div class="pgrid">${navSpaces().map(p=>{const T=pTasks(p),a=pAttn(p),run=T.filter(t=>["running","queued"].includes(t.status)).length,last=T[0];
@@ -701,7 +716,7 @@ function answered(type,id,res){
 const qaHtml=it=>((it.meta||{}).qa||[]).map(x=>x.by==="director"
   ?`<div class="a"><div class="mh">Asked · the director answered for you · ${ago(x.at)}</div><div class="md">${esc(x.q)}</div><div class="hint">↳ ${esc(x.a)}</div></div>`
   :`<div class="a"><div class="mh">${it.objective!==undefined?"The director asked":"Asked you"} · ${ago(x.at)}</div><div class="md">${esc(x.q)}</div></div><div class="u">${esc(x.a)}</div>`).join("");
-function msgGoal(g){
+function goalAnswer(g){
   const gf=goalFiles(g.id),thought=(g.meta||{}).last_thought,running=tasks().filter(t=>t.goal_id===g.id&&ACTIVE.includes(t.status));
   const state={active:"Working",blocked:"Needs you",paused:"Paused",done:"Done",cancelled:"Cancelled",failed:"Failed"}[g.status]||g.status;
   const head=`<div class="mh"><span class="dot ${dotFor(g.status)}"></span><b>${state}</b> · step ${g.steps} · ${money(g.spent_usd)} of ${money(g.max_usd)} · ${ago(g.updated_at)}</div>`;
@@ -710,18 +725,48 @@ function msgGoal(g){
   else if(g.status==="blocked")body=`<div class="ask">${esc(g.question)}</div>`;
   else if(g.status==="paused")body=`<div class="ask">${esc(g.question||"Paused.")}<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${(g.question||"").startsWith("Budget")?" & extend budget":""}</button></div></div>`;
   else body=g.report?`<div class="md clamp">${md(g.report)}</div><button class="link" data-open-goal="${g.id}">Read full report</button>`:`<div class="md">${md(thought||"Finished.")}</div>`;
-  const reply=g.status==="paused"?"":`<div class="reply" data-stop><input class="f" placeholder="${g.status==="blocked"?"Answer the director…":g.status==="done"?"Ask for changes or next steps…":"Steer it: add a requirement or change course…"}" data-answer-goal="${g.id}"><button class="btn primary" data-send-goal="${g.id}">${g.status==="blocked"?"Send":"Reply"}</button></div>`;
-  return `<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div>${qaHtml(g)}<div class="a">${head}${body}${artCards(gf)}${reply}<button class="link" data-open-goal="${g.id}" style="margin-top:8px">Details &amp; timeline</button></div>`;
+  return `<div class="a">${head}${body}${artCards(gf)}</div>`;
 }
+S.gev={};
+function goalThreadHtml(g){
+  const ev=(S.gev[g.id]||[]).filter(e=>e.kind==="director"&&e.payload.thought),gt=tasks().filter(t=>t.goal_id===g.id);
+  const steps=ev.map(e=>[e.at,`<div class="stp"><b>${esc(e.payload.thought)}</b>${e.payload.tasks?.length?`<small>→ ${e.payload.tasks.map(esc).join(" · ")}</small>`:""}<small>${ago(e.at)}</small></div>`]);
+  const qa=((g.meta||{}).qa||[]).map(x=>[x.at,qaHtml({objective:1,meta:{qa:[x]}})]);
+  const ag=gt.slice().sort((a,b)=>a.created_at-b.created_at),run=ag.filter(t=>ACTIVE.includes(t.status));
+  const agents=ag.length?`<div class="mh" style="margin-top:12px">Agents · ${run.length} running · ${ag.length} total</div><div class="agents">${ag.slice(-12).reverse().map(t=>`<button class="ag" data-open-task="${t.id}"><span class="dot ${dotFor(t.status)}"></span><span class="an2">${esc(t.title||t.goal)}</span><span class="am">${esc(t.kind)} · ${esc(t.provider||"queued")}${t.model?" · "+esc(t.model):""}${t.cost_usd?" · "+money(t.cost_usd):""}</span></button>`).join("")}</div>`:"";
+  const mixed=[...steps,...qa].sort((a,b)=>a[0]-b[0]).map(i=>i[1]).join("");
+  return `<div class="u" data-open-goal="${g.id}">${esc(g.objective||g.title)}</div>`+(mixed?`<div class="a"><div class="mh">Progress · ${steps.length} step${steps.length===1?"":"s"} · ${gt.length} task${gt.length===1?"":"s"}</div>${mixed}${agents}</div>`:agents?`<div class="a">${agents}</div>`:"")+goalAnswer(g);
+}
+async function loadGoalEv(id){
+  const g=S.goals[id];if(!g||S.gev[id+"@"]===g.updated_at)return;S.gev[id+"@"]=g.updated_at;
+  try{const r=await api("/api/goals/"+id);S.gev[id]=r.events||[];if(S.view==="session"&&S.sess===id)sessRefresh()}catch{}}
+const THREAD_ICON={goal:"◎",ask:"💬",research:"🔎",code:"⌨",web:"🌐"};
+function threadsOf(p){
+  const T=pTasks(p).filter(t=>!t.goal_id&&!parentOf(t)).map(r=>{const turns=sessTurns(r.id),last=turns[turns.length-1]||r;
+    return{id:r.id,icon:THREAD_ICON[r.kind]||"💬",title:r.title||r.goal,sub:["failed","cancelled"].includes(last.status)?last.summary||last.status:last.status==="waiting_for_human"?last.question:last.summary||(ACTIVE.includes(last.status)?"Working…":""),
+      status:last.status,at:last.updated_at,attn:turns.some(t=>t.status==="waiting_for_human"),busy:turns.some(t=>["queued","running"].includes(t.status)),n:turns.length,label:r.kind==="ask"?"Chat":"Task",group:(r.meta||{}).group||"Other"}});
+  const G=pGoals(p).map(g=>({id:g.id,icon:"◎",title:g.title,sub:["blocked","paused"].includes(g.status)&&g.question?g.question:(g.meta||{}).last_thought||g.objective,
+    status:g.status,at:g.updated_at,attn:["blocked","paused"].includes(g.status),busy:g.status==="active",n:g.steps,label:"Goal",group:(g.meta||{}).group||"Other"}));
+  return[...T,...G].sort((a,b)=>b.at-a.at)}
+const trow=t=>`<button class="trow ${t.attn?"attn":""}" data-sess="${t.id}"><span class="ti">${t.icon}</span><span class="tb"><span class="tt">${esc(t.title)}</span><span class="ts">${esc((t.sub||"").replace(/\s+/g," ").slice(0,140))||"&nbsp;"}</span></span>
+  <span class="tm"><span class="pill ${t.status}">${t.attn?"needs you":t.busy?"working":t.status==="completed"?"done":t.status.replace(/_/g," ")}</span><span>${t.label==="Task"?"Agent":t.label} · ${ago(t.at)}</span></span></button>`;
+function groupsOf(p){
+  const m=new Map();threadsOf(p).forEach(t=>{const g=m.get(t.group)||{name:t.group,threads:[],at:0,attn:0,busy:0};g.threads.push(t);g.at=Math.max(g.at,t.at);g.attn+=t.attn;g.busy+=t.busy&&!t.attn;m.set(t.group,g)});
+  return[...m.values()].sort((a,b)=>(b.attn>0)-(a.attn>0)||(b.busy>0)-(a.busy>0)||b.at-a.at)}
+const gcard=g=>{const last=g.threads[0];return `<button class="gcard ${g.attn?"attn":""}" data-pgroup="${esc(g.name)}"><div class="gn">${esc(g.name)}<span class="spacer"></span>${g.attn?`<span class="pill waiting_for_human">${g.attn} need${g.attn>1?"":"s"} you</span>`:g.busy?`<span class="pill running">${g.busy} working</span>`:""}</div>
+  <div class="gl">${esc(last.title)}${last.sub?` — ${esc(last.sub.replace(/\s+/g," ").slice(0,120))}`:""}</div>
+  <div class="gm"><span>${g.threads.length} thread${g.threads.length>1?"s":""}</span>${g.threads.some(t=>t.label==="Goal")?`<span>◎ ${g.threads.filter(t=>t.label==="Goal").length} goal${g.threads.filter(t=>t.label==="Goal").length>1?"s":""}</span>`:""}<span>${ago(g.at)}</span></div></button>`};
 function chatHtml(p){
-  const items=[...pTasks(p).filter(t=>!t.goal_id).map(t=>[t.created_at,msgTask(t)]),...pGoals(p).map(g=>[g.created_at,msgGoal(g)])].sort((a,b)=>a[0]-b[0]);
-  if(items.length)return items.map(i=>i[1]).join("");
+  const G=groupsOf(p),cur=S.pgroup&&G.find(g=>g.name===S.pgroup);
+  if(cur){const L=cur.threads,sec=(h,a)=>a.length?`<div class="tgroup">${h}</div>${a.map(trow).join("")}`:"";
+    return sec("Needs you",L.filter(t=>t.attn))+sec("In progress",L.filter(t=>!t.attn&&t.busy))+sec("Earlier",L.filter(t=>!t.attn&&!t.busy))}
+  if(G.length)return `<div class="tgroup">Tasks</div>${G.map(gcard).join("")}`;
   if(p&&p===PERS())return `<div class="blank"><h1>Personal</h1><p class="sub">Ask about your mail, calendar and money. Drop statements or exports into the folder below and ask about them.</p>
     <div class="hint mono" style="margin-bottom:14px">${esc(p)}</div>
     ${(S.settings?.mail||[]).length?"":`<p class="hint">No mail connected yet: <a href="/setup#mail">connect an account</a>.</p>`}
     <div class="chips" style="justify-content:center">${["Anything urgent in my inbox?","What's on my calendar this week?","Summarise my spending from the latest statement"].map(x=>`<button class="chip" data-fillp="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`;
   return `<div class="blank"><h1>${p?esc(pname(p)):"What can I take off your plate?"}</h1>
-    <p class="sub">${p?"Hand off work in this folder, then come back to the result.":"Ask a question, hand off a task, or set a goal to work on overnight."}</p></div>`;
+    <p class="sub">${p?"Each thing you ask, delegate or set as a goal becomes its own thread here.":"Ask a question, hand off a task, or set a goal to work on overnight."}</p></div>`;
 }
 function overviewHtml(p){
   const T=pTasks(p),G=pGoals(p),day=Date.now()/1000-86400,cost=T.reduce((a,t)=>a+(t.cost_usd||0),0);
@@ -734,34 +779,36 @@ function overviewHtml(p){
    +`<h2>Recent tasks</h2><div class="cards">${T.slice(0,10).map(t=>taskCard(t)).join("")||`<div class="empty">Nothing yet.</div>`}</div>`;
 }
 function projectView(page,full){
-  const p=S.proj,tab=S.ptab||"chat",key=`p|${p}|${tab}`;
+  const p=S.proj,tab=S.ptab||"chat",key=`p|${p}|${tab}|${S.pgroup||""}`;
+  if(S.pgroup&&!groupsOf(p).some(g=>g.name===S.pgroup))S.pgroup="";
   if(!full&&page._k===key){projRefresh();return}
   page._k=key;page.className="page"+(tab==="chat"?" chat":" wide");
   const ch=chatHtml(p);
-  page.innerHTML=`<div class="phead"><div><h1>${esc(pname(p))}</h1><div class="hint mono">${esc(p===PERS()?"Mail, calendar, money and your personal folder":p||"Questions and research without a project folder")}</div></div><span class="spacer"></span>${p&&p!==PERS()?`<button class="btn sm ghost" id="rmProj" title="Remove this project from desk">Remove</button>`:""}
+  const grp=tab==="chat"&&S.pgroup;
+  page.innerHTML=`${grp?`<div class="crumb"><button data-pgroup="">← ${esc(pname(p))}</button><span>/</span><span>Tasks</span></div>`:""}<div class="phead"><div><h1>${esc(grp||pname(p))}</h1><div class="hint ${grp?"":"mono"}">${grp?`A task in ${esc(pname(p))}: its threads (chats, agents and goals) live here.`:esc(p===PERS()?"Mail, calendar, money and your personal folder":p||"Questions and research without a project folder")}</div></div><span class="spacer"></span>${grp?`<button class="btn sm ghost" id="gRename">Rename</button>`:p&&p!==PERS()?`<button class="btn sm ghost" id="rmProj" title="Remove this project from desk">Remove</button>`:""}
     <div id="pmiss"></div>
-    <div class="seg" id="ptab">${["chat","files","overview"].map(x=>`<button data-t="${x}" class="${tab===x?"on":""}">${x[0].toUpperCase()+x.slice(1)}</button>`).join("")}</div></div>
+    ${grp?"":`<div class="seg" id="ptab">${[["chat","Tasks"],["files","Files"],["overview","Overview"]].map(([x,l])=>`<button data-t="${x}" class="${tab===x?"on":""}">${l}</button>`).join("")}</div>`}</div>
     ${tab==="chat"?`<div class="thread" id="thread">${ch}</div>`:tab==="files"?`<div id="pfiles"><div class="empty">Loading…</div></div>`:`<div id="povr">${overviewHtml(p)}</div>`}`;
-  setDock(tab==="chat"?composerBox({tid:"pcmd",ph:`Message ${pname(p)}: ask, delegate, or set a goal`,seg:"pmode",send:"psend",
-    extra:`<button type="button" class="chip" id="pcont" hidden title="Reply inside the last conversation (same Claude/Codex session)">Continue chat</button>`}):"");
+  setDock(tab==="chat"?composerBox({tid:"pcmd",ph:grp?`New thread in “${grp}”: ask, delegate, or set a goal`:`Start something in ${pname(p)}: it's filed under the right task automatically`,seg:"pmode",send:"psend"}):"");
+  if($("#gRename"))$("#gRename").onclick=async()=>{const v=prompt("Rename this task:",grp);if(!v||v.trim()===grp)return;
+    try{await post("/api/groups/rename",{project:p,old:grp,new:v.trim()});const n=v.trim().slice(0,60);[...Object.values(S.tasks),...Object.values(S.goals)].forEach(x=>{if((x.meta||{}).group===grp)x.meta={...x.meta,group:n}});S.pgroup=n;projectView(page,true)}catch(e){toast(e.message)}};
   if($("#rmProj"))$("#rmProj").onclick=()=>removeProjectModal(p);
   if(p&&p!==PERS())loadMissing().then(()=>missBanner(p));
   $$("#ptab button").forEach(b=>b.onclick=()=>{S.ptab=b.dataset.t;S.fsub="";projectView(page,true)});
   if(tab==="chat"){
     $("#thread")._h=ch;const c=wireComposer("pcmd","psend","pmode",sendProject,240);
-    $("#pcont").onclick=()=>{S.cont=S.cont===false;syncCont()};syncCont();
     scrollEnd();autoFocus(c);
   }else if(tab==="files")loadFiles(p,S.fsub||"");else reloadScheds(p);
 }
 function projRefresh(){
   const th=$("#thread");if(th)patchThread(th,chatHtml(S.proj));
-  syncCont();const po=$("#povr");if(po)patchHTML(po,overviewHtml(S.proj));
+  const po=$("#povr");if(po)patchHTML(po,overviewHtml(S.proj));
 }
 async function sendProject(){
   const c=$("#pcmd"),text=c.value.trim();if(!text)return;$("#psend").disabled=true;
-  try{const last=S.cont!==false&&S.mode!=="goal"?lastThread(S.proj):null;
-    const r=last?{task:await post(`/api/tasks/${last.id}/followup`,{text})}:await post("/api/command",{text,mode:S.mode,cwd:S.proj});c.value="";c.style.height="auto";setDraft(draftKey(),"");
-    if(r.goal)S.goals[r.goal.id]=r.goal;else{S.tasks[r.task.id]=r.task;folderNotice(r.task)}render();scrollEnd()}
+  try{const r=await post("/api/command",{text,mode:S.mode,cwd:S.proj,group:S.pgroup||""});c.value="";c.style.height="auto";setDraft(draftKey(),"");
+    if(r.goal)S.goals[r.goal.id]=r.goal;else{S.tasks[r.task.id]=r.task;folderNotice(r.task)}
+    const it=r.goal||r.task;if(!S.pgroup)toast(`Filed under “${(it.meta||{}).group||"Other"}”`);setView("session",it.id)}
   catch(e){toast(e.message)}finally{if($("#psend"))$("#psend").disabled=false}
 }
 
@@ -890,9 +937,9 @@ const projFileUrl=(root,path,dl)=>`/api/projects/file?root=${encodeURIComponent(
 const parentOf=t=>(t.meta||{}).parent;
 function rootOf(t){let x=t,seen=0;while(parentOf(x)&&S.tasks[parentOf(x)]&&seen++<200)x=S.tasks[parentOf(x)];return x}
 const sessTurns=id=>Object.values(S.tasks).filter(t=>!t.goal_id&&rootOf(t).id===id).sort((a,b)=>a.created_at-b.created_at);
-const recentSessions=()=>tasks().filter(t=>!t.goal_id&&!parentOf(t)).slice(0,12);
-function recentNav(){const R=recentSessions();$("#recentNav").innerHTML=R.length?`<div class="navsec">Recent</div>`+R.map(r=>{const T=sessTurns(r.id),last=T[T.length-1]||r;
-  return `<button class="nav-item pn ${S.view==="session"&&S.sess===r.id?"on":""}" data-sess="${r.id}" title="${esc(r.goal.slice(0,200))}"><span class="dot ${dotFor(last.status)==="ok"?"":dotFor(last.status)}"></span><span class="pnm">${esc((r.title||r.goal).slice(0,48))}</span></button>`}).join(""):""}
+const recentSessions=()=>[...tasks().filter(t=>!t.goal_id&&!parentOf(t)),...goals()].sort((a,b)=>b.updated_at-a.updated_at).slice(0,12);
+function recentNav(){const R=recentSessions();$("#recentNav").innerHTML=R.length?`<div class="navsec">Recent</div>`+R.map(r=>{const isG=r.objective!==undefined,T=isG?[]:sessTurns(r.id),last=T[T.length-1]||r;
+  return `<button class="nav-item pn ${S.view==="session"&&S.sess===r.id?"on":""}" data-sess="${r.id}" title="${esc((r.objective||r.goal).slice(0,200))}"><span class="dot ${dotFor(last.status)==="ok"?"":dotFor(last.status)}"></span><span class="pnm">${isG?"◎ ":""}${esc((r.title||r.goal).slice(0,48))}</span></button>`}).join(""):""}
 const spaceOpts=sel=>[["auto","Auto"],...spaces().map(p=>[p,pname(p)]),["","General"]].map(([v,l])=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(l)}</option>`).join("");
 function sessComposer(ph,first){return composerBox({tid:"scmd",ph,rows:first&&!TOUCH?2:1,seg:"smode",send:"ssend",
   extra:first?`<select class="f sm" id="sSpace" title="Where this chat lives">${spaceOpts(S.newSpace??"auto")}</select>`:""})}
@@ -905,24 +952,28 @@ function sessionView(page,full){
     page.innerHTML=`<div class="blank" style="padding-top:14vh"><h1>What can I do for you?</h1><p class="sub">Starts a new conversation. Auto picks the project, or Personal for mail, calendar and money.</p></div>`;
     setDock(sessComposer("Ask, delegate, or set a goal",true));
   }else{
-    const r=S.tasks[S.sess];
+    const g=S.goals[S.sess],r=g||S.tasks[S.sess];
     if(!r){page._k="";setDock("");page.innerHTML=`<div class="empty">This chat isn't loaded. It may be older than the last 100 tasks.</div>`;return}
     page._k=key;
     const ch=sessHtml();
-    page.innerHTML=`<div class="phead"><div style="min-width:0"><h1 class="sttl">${esc(r.title||r.goal)}</h1><div class="hint"><button class="link" data-proj="${esc(projOf(r.cwd))}">${esc(pname(projOf(r.cwd)))}</button>${r.cwd?` · <span class="mono">${esc(r.cwd)}</span>`:""}</div></div></div>
+    page.innerHTML=`<div class="phead"><div style="min-width:0"><h1 class="sttl">${esc(r.title||r.goal)}</h1><div class="crumb"><button data-proj="${esc(projOf(g?g.workspace:r.cwd))}">${esc(pname(projOf(g?g.workspace:r.cwd)))}</button><span>/</span><button data-proj="${esc(projOf(g?g.workspace:r.cwd))}" data-pgroup="${esc((r.meta||{}).group||"Other")}">${esc((r.meta||{}).group||"Other")}</button><span>·</span><button id="tMove" title="Move this thread to another task">Move</button></div></div>${g?`<span class="spacer"></span><div class="row">${({active:["pause","step"],paused:["resume"],cancelled:["resume"],failed:["resume"]}[g.status]||[]).map(a=>`<button class="btn sm" data-goal-act="${a}" data-id="${g.id}">${{pause:"Pause",resume:"Resume",step:"Plan next step"}[a]}</button>`).join("")}<button class="btn sm ghost" data-open-goal="${g.id}">Details</button></div>`:""}</div>
       <div class="thread" id="sthread">${ch}</div>`;
-    $("#sthread")._h=ch;
-    setDock(sessComposer("Reply…",false));
+    $("#sthread")._h=ch;if(g)loadGoalEv(g.id);
+    $("#tMove").onclick=async()=>{const proj=projOf(g?g.workspace:r.cwd),names=groupsOf(proj).map(x=>x.name);
+      const v=prompt(`Move to which task? Existing: ${names.join(", ")}\n(type a new name to start a new task)`,(r.meta||{}).group||"");if(!v||!v.trim())return;
+      try{await post(`/api/threads/${r.id}/group`,{text:v.trim()});r.meta={...(r.meta||{}),group:v.trim().slice(0,60)};toast(`Moved to “${v.trim()}”`);sessionView(page,true)}catch(e){toast(e.message)}};
+    setDock(g?composerBox({tid:"scmd",ph:g.status==="blocked"?"Answer the director…":g.status==="done"?"Ask for changes or next steps…":"Steer it: add a requirement or change course…",send:"ssend"}):sessComposer("Reply…",false));
   }
   const c=wireComposer("scmd","ssend","smode",sendSession,260);
   if($("#sSpace"))$("#sSpace").onchange=e=>S.newSpace=e.target.value;
   scrollEnd();autoFocus(c);
 }
-const sessHtml=()=>sessTurns(S.sess).map(t=>msgTask(t)).join("");
-function sessRefresh(){const th=$("#sthread");if(th)patchThread(th,sessHtml())}
+const sessHtml=()=>S.goals[S.sess]?goalThreadHtml(S.goals[S.sess]):sessTurns(S.sess).map(t=>msgTask(t)).join("");
+function sessRefresh(){const th=$("#sthread");if(th){if(S.goals[S.sess])loadGoalEv(S.sess);patchThread(th,sessHtml())}}
 async function sendSession(){
   const c=$("#scmd"),text=c.value.trim();if(!text)return;$("#ssend").disabled=true;
   try{let r;
+    if(S.goals[S.sess]){answered("goal",S.sess,await post(`/api/goals/${S.sess}/answer`,{reply:text}));c.value="";c.style.height="auto";setDraft(draftKey(),"");return scrollEnd()}
     if(S.sess==="new"){const sp=S.newSpace??"auto";r=await post("/api/command",{text,mode:S.mode,route:sp==="auto",cwd:sp==="auto"?"":sp})}
     else{const T=sessTurns(S.sess),last=T[T.length-1];
       r=last&&last.status==="completed"&&last.session_id&&S.mode!=="goal"?{task:await post(`/api/tasks/${last.id}/followup`,{text})}:await post("/api/command",{text,mode:S.mode,parent:last.id})}
@@ -970,7 +1021,7 @@ function render(full){
   if(!full&&page.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select"))return softRender();
   VIEWS[S.view](page,full);setTitle();
 }
-function setTitle(){const v=S.view,r=S.tasks[S.sess];
+function setTitle(){const v=S.view,r=S.goals[S.sess]||S.tasks[S.sess];
   $("#tbTitle").textContent=v==="home"?"Dashboard":v==="project"?pname(S.proj):v==="session"?(S.sess==="new"?"New chat":r?(r.title||r.goal):"Chat"):v[0].toUpperCase()+v.slice(1)}
 const navOpen=on=>document.body.classList.toggle("nav-open",!!on);
 /* ---------- live updates never fight your typing ----------
@@ -1090,7 +1141,7 @@ function taskListHtml(){let T=tasks();if(taskFilter==="active")T=T.filter(t=>ACT
   return T.length?T.map(t=>taskCard(t,{answer:true})).join(""):`<div class="empty">No tasks.</div>`}
 function tasksView(page,full){
   if(!full&&$("#taskList")){swapIn($("#taskList"),taskListHtml());return}
-  page.innerHTML=`<h1 class="vt">Tasks</h1><p class="sub">Every delegated unit of work, from you or a goal's director.</p>
+  page.innerHTML=`<h1 class="vt">Agent runs</h1><p class="sub">Every delegated unit of work, from you or a goal's director.</p>
   <div class="seg" id="tf">${["all","active","completed","failed"].map(f=>`<button data-f="${f}" class="${taskFilter===f?"on":""}">${f}</button>`).join("")}</div>
   <div class="cards" id="taskList" style="margin-top:14px">${taskListHtml()}</div>`;
   $$("#tf button").forEach(b=>b.onclick=()=>{taskFilter=b.dataset.f;tasksView(page,true)});
@@ -1458,7 +1509,8 @@ document.addEventListener("click",async e=>{
   const t=e.target;
   if(t.closest("[data-stop]")&&!t.closest("button"))return;
   const v=t.closest("[data-view]");if(v)return setView(v.dataset.view);
-  const pj=t.closest("[data-proj]");if(pj)return setView("project",pj.dataset.proj);
+  const pg=t.closest("[data-pgroup]");if(pg){S.pgroup=pg.dataset.pgroup;S.ptab="chat";const pr=pg.dataset.proj??S.proj;if(S.view==="project"&&pr===S.proj)return render(true);return setView("project",pr)}
+  const pj=t.closest("[data-proj]");if(pj){S.pgroup="";return setView("project",pj.dataset.proj)}
   if(t.closest("#newChat"))return setView("session","new");
   const ss=t.closest("[data-sess]");if(ss)return setView("session",ss.dataset.sess);
   const pd=t.closest("[data-pdir]");if(pd){S.fsub=pd.dataset.pdir;return loadFiles(S.proj,S.fsub)}

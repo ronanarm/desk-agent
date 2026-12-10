@@ -226,7 +226,7 @@ class Director:
 
     # ---- public API -----------------------------------------------------
     async def create(self, objective: str, title: str = "", criteria: str = "", workspace: str = "",
-                     max_usd: Optional[float] = None, max_tasks: Optional[int] = None) -> dict:
+                     max_usd: Optional[float] = None, max_tasks: Optional[int] = None, meta: Optional[dict] = None) -> dict:
         objective = (objective or "").strip()
         if not objective:
             raise ValueError("empty goal")
@@ -235,6 +235,7 @@ class Director:
             (title or objective.split("\n")[0])[:100], objective, criteria=criteria, workspace=workspace,
             max_usd=float(max_usd if max_usd is not None else b.get("goal_usd", 5)),
             max_tasks=int(max_tasks if max_tasks is not None else b.get("goal_max_tasks", 40)),
+            **({"meta": meta} if meta else {}),
         )
         await self._publish(goal["id"])
         self.kick(goal["id"])

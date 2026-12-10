@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update
+from . import __version__, agents_hub, artifacts, auth, groups, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update
 from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
 from .db import Database
@@ -48,6 +48,7 @@ class CommandIn(BaseModel):
     cwd: str = ""
     route: bool = False  # pick the project / personal space from the text when no cwd is given
     parent: str = ""  # continue a chat session: same folder, linked to the previous turn
+    group: str = ""  # the project task (group of threads) this starts in; empty sorts it automatically
 
 
 class TaskIn(BaseModel):
@@ -167,6 +168,11 @@ async def lifespan(app: FastAPI):
     orch.on_attention = _attention
     await orch.start()
     await director.start()
+    try:
+        if n := await groups.backfill(db):
+            logger.info(f"sorted {n} earlier threads into tasks")
+    except Exception as exc:  # noqa: BLE001 — sorting old threads is a convenience
+        logger.warning(f"task backfill failed: {exc}")
     bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(update.loop(db, hub)),
           asyncio.create_task(schedules.loop(db, _run_schedule)), asyncio.create_task(projects_home.loop(db))]
     logger.info(f"desk-agent {__version__} on http://{config.HOST}:{config.PORT}")
@@ -349,7 +355,7 @@ async def ws_events(ws: WebSocket) -> None:
 
 # ---- the one input box --------------------------------------------------
 async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: str = "auto", provider: str = "",
-                       cwd: str = "", meta: Optional[dict] = None, route: bool = False) -> dict:
+                       cwd: str = "", meta: Optional[dict] = None, route: bool = False, group: str = "") -> dict:
     text = text.strip()
     if not text:
         raise HTTPException(400, "say something")
@@ -357,12 +363,14 @@ async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: 
     if route and not cwd:
         cwd, why = spaces.route(text)
         routed = {"routed": {"cwd": cwd, "why": why}}
+    if not (meta or {}).get("parent"):  # a new thread: file it under a task in its project
+        meta = {**(meta or {}), "group": group.strip()[:60] or groups.pick(text, await groups.existing(db, groups.scope(cwd)))}
     if mode == "auto":
         low = f" {text.lower()} "
         mode = "goal" if any(h in low for h in GOAL_HINTS) else "task"
     try:
         if mode == "goal":
-            goal = await director.create(text.removeprefix("goal:").strip(), workspace=cwd)
+            goal = await director.create(text.removeprefix("goal:").strip(), workspace=cwd, meta={"group": meta["group"]} if meta else None)
             return {"type": "goal", "goal": goal, **routed}
         if mode == "ask" and kind == "auto":
             kind = "research" if classify(text) == "research" else "ask"
@@ -380,7 +388,38 @@ async def command(body: CommandIn) -> dict:
         if not prev:
             raise HTTPException(404, "no such task")
         meta, cwd = {"parent": prev["id"]}, cwd or prev["cwd"]
-    return await _run_command(body.text, body.mode, body.kind, body.tier, body.provider, cwd, meta=meta, route=body.route and not body.parent)
+    return await _run_command(body.text, body.mode, body.kind, body.tier, body.provider, cwd, meta=meta, route=body.route and not body.parent,
+                              group=body.group)
+
+
+class GroupRename(BaseModel):
+    project: str = ""
+    old: str
+    new: str
+
+
+@app.post("/api/threads/{thread_id}/group")
+async def move_thread(thread_id: str, body: TextIn) -> dict:
+    if not body.value:
+        raise HTTPException(400, "name the task")
+    if t := await db.get_task(thread_id):
+        await groups.assign(db, "task", t, body.value)
+        await orch._publish(thread_id)
+    elif g := await db.get_goal(thread_id):
+        await groups.assign(db, "goal", g, body.value)
+        await director._publish(thread_id)
+    else:
+        raise HTTPException(404, "no such thread")
+    return {"ok": True, "group": body.value[:60]}
+
+
+@app.post("/api/groups/rename")
+async def rename_group(body: GroupRename) -> dict:
+    try:
+        n = await groups.rename(db, body.project, body.old, body.new)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True, "moved": n}
 
 
 # ---- tasks --------------------------------------------------------------
