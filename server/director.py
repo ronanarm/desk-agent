@@ -121,6 +121,14 @@ def parse_json(text: str) -> dict:
     raise ValueError("no JSON object in director reply")
 
 
+def _limits_now() -> str:
+    held, why, until = plan_usage.blocked()
+    bits = ([f"Claude is held: {why}, until {time.strftime('%H:%M %Z', time.localtime(until))}"] if held else []) \
+        + [f"{c} executors are over their spend cap" for c in sorted(providers._capped) if not (c == "subscription" and providers.plan_known())] \
+        + [f"{n} is rate-limited for {int(t - time.time()) // 60} more min" for n, t in providers.cooling().items()]
+    return "; ".join(bits) or "none. No rate limit, cap or hold is active; executors accept tasks now, so retry failed work instead of waiting"
+
+
 class Director:
     def __init__(self, db: Database, hub: EventHub, orch: TaskOrchestrator):
         self.db = db
@@ -420,6 +428,7 @@ class Director:
             f"STEP: {g['steps'] + 1} · BUDGET: ${spent:.2f}/${g['max_usd']:.2f} ({_spend_note(g)}), tasks {len(tasks)}/{g['max_tasks']}",
             f"TIME NOW: {time.strftime('%Y-%m-%d %H:%M %Z')}",
             f"EXECUTORS: {execs}",
+            f"LIMITS RIGHT NOW (live, overrides any older note about a limit or reset time): {_limits_now()}",
             f"NOTES:\n{g['notes'] or '(none yet — this is the first step: make a plan)'}",
             "COMPLETED TASKS (oldest first):\n" + ("\n".join(lines) if lines else "(none)"),
             f"MEMORY:\n{mem or '(empty)'}",
@@ -470,6 +479,8 @@ class Director:
                 mins = max(1.0, float(d.get("wait_minutes") or (30 if status == "wait" else 5)))
             except (TypeError, ValueError):
                 mins = 30.0
+            if _limits_now().startswith("none") and re.search(r"limit|cap\b|reset|UTC", str(d.get("thought") or ""), re.I):
+                mins = min(mins, 5.0)  # it is waiting on a limit that is not there (any more)
             fields["next_run_at"] = time.time() + mins * 60
             await self.db.update_goal(gid, **fields)
             await self._publish(gid)
