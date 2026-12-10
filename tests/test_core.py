@@ -574,7 +574,7 @@ def _rpc(client, method, params=None, i=1):
 
 def test_mcp_delegate_and_status(client):
     assert _rpc(client, "initialize")["result"]["serverInfo"]["name"] == "desk-agent"
-    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer", "follow_up", "cancel", "recent"}
+    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer", "follow_up", "cancel", "recent", "manage_goal"}
     r = _rpc(client, "tools/call", {"name": "delegate", "arguments": {"text": "what is 2+2", "mode": "ask"}})["result"]
     tid = r["content"][0]["text"].split()[2].rstrip(":")
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] in ("completed", "failed"))
@@ -817,7 +817,7 @@ def test_general_question_gets_desk_state_and_tools(client, tmp_path):
 
 def test_mcp_read_only_scope(client):
     rpc = lambda m, p=None: client.post("/mcp?scope=read", json={"jsonrpc": "2.0", "id": 1, "method": m, "params": p or {}}).json()["result"]
-    assert {t["name"] for t in rpc("tools/list")["tools"]} == {"status", "needs_you", "recent"}
+    assert {t["name"] for t in rpc("tools/list")["tools"]} == {"status", "needs_you", "recent", "manage_goal"}
     assert rpc("tools/call", {"name": "delegate", "arguments": {"text": "x"}})["isError"]
     assert not rpc("tools/call", {"name": "status", "arguments": {}})["isError"]
     assert len(client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()["result"]["tools"]) > 3
@@ -1253,3 +1253,13 @@ def test_lifting_a_limit_wakes_waiting_goals(client):
 
     g = client.portal.call(go)
     assert g["next_run_at"] < time.time() + 60 and "lifted" in g["notes"]
+
+
+def test_manage_goal_tool_reopens_and_raises_budget(client):
+    gid = client.post("/api/goals", json={"objective": "finish me"}).json()["id"]
+    client.post(f"/api/goals/{gid}/complete")
+    call = lambda a: _rpc(client, "tools/call", {"name": "manage_goal", "arguments": {"id": gid, **a}})["result"]
+    assert "$50.00" in call({"action": "set_budget", "max_usd": 50})["content"][0]["text"]
+    assert "active" in call({"action": "resume"})["content"][0]["text"]
+    assert client.get(f"/api/goals/{gid}").json()["max_usd"] == 50
+    client.post(f"/api/goals/{gid}/cancel")

@@ -30,12 +30,17 @@ TOOLS = [
                                                                                   "text": {"type": "string"}}}},
     {"name": "cancel", "description": "Stop a queued or running task, or cancel a goal.",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}},
+    {"name": "manage_goal", "description": "Control a goal: resume it (also reopens a finished goal), pause it, run its next director step now, "
+     "or raise its budget (max_usd) or task limit (max_tasks). Use it when the operator asks to continue, restart or give a goal more budget.",
+     "inputSchema": {"type": "object", "required": ["id", "action"], "properties": {
+         "id": {"type": "string"}, "action": {"type": "string", "enum": ["resume", "pause", "step", "set_budget"]},
+         "max_usd": {"type": "number"}, "max_tasks": {"type": "integer"}}}},
     {"name": "recent", "description": "The latest finished results (title, status, short summary), newest first.",
      "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 50}}}},
 ]
 
 
-READ_ONLY = ("status", "needs_you", "recent")
+READ_ONLY = ("status", "needs_you", "recent", "manage_goal")
 
 
 def _text(s: str, error: bool = False) -> dict:
@@ -107,6 +112,22 @@ async def _call(name: str, a: dict, api: Any) -> dict:
             g = await api.director.set_status(ident, "cancelled")
             return _text(f"Goal {ident} is {g['status']}.")
         return _text(f"No task or goal {ident}", True)
+    if name == "manage_goal":
+        gid, act = str(a.get("id", "")), str(a.get("action", ""))
+        if not await db.get_goal(gid):
+            return _text(f"No goal {gid}", True)
+        if act == "set_budget":
+            g = await api.director.update(gid, max_usd=a.get("max_usd"), max_tasks=a.get("max_tasks"))
+            return _text(f"Goal {gid} budget is now ${g['max_usd']:.2f}, {g['max_tasks']} tasks (spent ${g['spent_usd']:.2f}). Resume it if it is not active.")
+        if act == "step":
+            api.director.kick(gid)
+            return _text(f"Goal {gid}: running its next step now.")
+        if act in ("resume", "pause"):
+            g = await api.director.set_status(gid, "active" if act == "resume" else "paused")
+            if act == "resume":
+                api.director.kick(gid)
+            return _text(f"Goal {gid} is {g['status']}.")
+        return _text("action must be resume, pause, step or set_budget", True)
     if name == "recent":
         try:
             limit = max(1, min(50, int(a.get("limit", 10))))
