@@ -818,6 +818,7 @@ async function showFile(url,dl,path,link,items){
   S.artLink=link;
   const body=$("#vBody"),isHtml=/\.html?$/i.test(path),isMd=/\.md$/i.test(path);
   if(IMG.test(path)){body.innerHTML=`<img src="${url}" alt="${esc(path)}">`;return}
+  if(/\.(mp4|webm|mov)$/i.test(path)){body.innerHTML=`<video src="${url}" controls playsinline style="width:100%;max-height:100%"></video>`;return}
   let site="";if(isHtml)try{site=(await api("/api/artifact-url",{method:"POST",body:JSON.stringify(link)})).url}catch{}
   /* its own origin gets cookies and storage; without one the page stays in an opaque sandbox */
   const frame=()=>{body.className="vbody fill";body.innerHTML=site?`<iframe sandbox="allow-scripts allow-forms allow-modals allow-same-origin" src="${site}"></iframe>`:`<iframe sandbox="allow-scripts allow-forms allow-modals" src="${url}"></iframe>`};
@@ -1512,6 +1513,7 @@ async function settingsView(page){
   <h2>Connectors</h2><div class="set"><p class="hint" style="margin-top:0">Mail (IMAP/SMTP), calendars (ICS) and SSH targets live in the connector wizard.</p><a class="btn" href="/setup">Open connectors →</a></div>
 `;
   setDock(`<div class="row savebar"><span class="hint">Changes apply when you save.</span><span class="spacer"></span><button class="btn primary" id="saveAll">Save settings</button></div>`);
+  hooks("settings",$("#setBody"));
   const drawAcct=async()=>{const a=await api("/api/account"),box=$("#acct");if(!box)return;
     box.innerHTML=`<p class="hint" style="margin-top:0">${a.configured?`Signed in as <b>${esc(a.username)}</b>. Anyone opening this dashboard must sign in.`:"Set a username and password to sign in instead of pasting a token. The token keeps working for the CLI and MCP."}</p>
       <div class="grid2"><div><label class="lbl">Username</label><input class="f" id="acUser" style="width:100%" value="${esc(a.username)}" autocomplete="username"></div>

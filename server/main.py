@@ -625,6 +625,12 @@ def _shimmed(f: Path, scope: str, download: bool) -> bytes:
     return artifacts.with_shim(data, scope) if f.suffix.lower() in (".html", ".htm") and not download else data
 
 
+def _artifact(f: Path, scope: str, download: bool, headers: dict) -> Response:
+    if f.suffix.lower() in artifacts.VIDEO_EXT:
+        return FileResponse(f, media_type=artifacts.mime(f), headers=headers)
+    return Response(_shimmed(f, scope, download), media_type=artifacts.mime(f), headers=headers)
+
+
 class ArtifactStoreIn(BaseModel):
     task_id: str = ""
     root: str = ""
@@ -649,7 +655,7 @@ async def task_file(task_id: str, request: Request, path: str, download: bool = 
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
     # generated pages run in an opaque origin, never as part of the dashboard origin
     headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
-    return Response(_shimmed(f, f"t:{t['id']}", download), media_type=artifacts.mime(f), headers=headers)
+    return _artifact(f, f"t:{t['id']}", download, headers)
 
 
 class ArtifactLinkIn(BaseModel):
@@ -1389,7 +1395,7 @@ async def project_file(root: str, request: Request, path: str, download: bool = 
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
     headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
-    return Response(_shimmed(f, f"p:{_project_root(root)}", download), media_type=artifacts.mime(f), headers=headers)
+    return _artifact(f, f"p:{_project_root(root)}", download, headers)
 
 
 @app.get("/api/projects/suggest")
@@ -1461,7 +1467,7 @@ async def mcp_info(request: Request, reveal: bool = False) -> dict:
     """What a client needs to connect: the URL, the tool list and, on request, the bearer token."""
     base = (public_url() or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', request.url.netloc)}").rstrip("/")
     return {"url": f"{base}/mcp", "auth": bool(TOKEN), "token": TOKEN if reveal else "",
-            "tools": [t["name"] for t in mcp.TOOLS], "stdio": "claude mcp add desk -- desk-agent mcp"}
+            "tools": [t["name"] for t in mcp.tools()], "stdio": "claude mcp add desk -- desk-agent mcp"}
 
 
 @app.post("/mcp")
@@ -1471,13 +1477,20 @@ async def mcp_endpoint(request: Request) -> Response:
     except ValueError:
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, status_code=400)
     api = SimpleNamespace(db=db, orch=orch, director=director, version=__version__,
-                          command=lambda text, mode, cwd: _run_command(text, mode, cwd=cwd, route=True))
+                          command=lambda text, mode, cwd: _run_command(text, mode, cwd=cwd, route=True),
+                          web=lambda text, tier: _web_task(text, tier))
     msgs = msg if isinstance(msg, list) else [msg]
-    ro = request.query_params.get("scope") == "read"
-    out = [r for r in [await mcp.handle(m, api, read_only=ro) for m in msgs] if r]
+    scope = request.query_params.get("scope", "")
+    out = [r for r in [await mcp.handle(m, api, scope=scope if scope in mcp.SCOPES else "") for m in msgs] if r]
     if not out:
         return Response(status_code=202)
     return JSONResponse(out if isinstance(msg, list) else out[0])
+
+
+async def _web_task(text: str, tier: str) -> dict:
+    """A web task an agent started (web_task tool): filed under its own thread like any other."""
+    r = await _run_command(text, "task", "web", tier if tier in ("fast", "standard", "deep") else "fast", meta={"by_agent": True})
+    return r["task"]
 
 
 async def _reply(kind: str, ident: str, text: str) -> str:

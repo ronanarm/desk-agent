@@ -6,7 +6,7 @@ ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 \
     DESK_HOST=0.0.0.0 DESK_DATA_DIR=/data DESK_WORKDIR_ROOT=/workdirs DESK_BROWSER_PROFILE=/browser_profile \
     HOME=/home/agent
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git gnupg \
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git gnupg ffmpeg \
     && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli \

@@ -5,10 +5,11 @@
     .venv/bin/python scripts/credstore.py set github username
     .venv/bin/python scripts/credstore.py set github password
     .venv/bin/python scripts/credstore.py set github totp
+    .venv/bin/python scripts/credstore.py set github url        # the site, so agents match it without the name
     .venv/bin/python scripts/credstore.py rm github
 
 Values are read from a hidden prompt (or stdin when piped) and never printed back.
-The web worker injects them straight into Playwright fields; they never reach an LLM.
+The shared browser types them straight into page fields; they never reach an LLM. Settings → Devices does the same in the app.
 """
 from __future__ import annotations
 
@@ -37,13 +38,13 @@ def main() -> int:
         if not services:
             print("vault is empty")
         for svc in services:
-            kinds = [k for k in ("username", "password", "totp", "note") if broker.get(svc, k)]
+            kinds = [k for k in ("username", "password", "totp", "note", "url") if broker.get(svc, k)]
             print(f"{svc}: {', '.join(kinds)}")
         return 0
     if cmd == "set" and len(sys.argv) >= 4:
         service, kind = sys.argv[2], sys.argv[3]
-        if kind not in ("username", "password", "totp", "note"):
-            print("kind must be username | password | totp | note")
+        if kind not in ("username", "password", "totp", "note", "url"):
+            print("kind must be username | password | totp | note | url")
             return 2
         broker.put(service, kind, _read_value())
         print(f"stored {service}:{kind}")

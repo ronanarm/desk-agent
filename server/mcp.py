@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from server.tools import devices
+
 PROTOCOL = "2025-03-26"
 SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -41,6 +43,13 @@ TOOLS = [
 
 
 READ_ONLY = ("status", "needs_you", "recent", "manage_goal")
+SCOPES = ("read", "agent")  # read: desk status only; agent (desk's own runs): status plus the device tools
+
+
+def tools(scope: str = "") -> list[dict]:
+    allowed = [*devices.TOOLS] if scope != "read" else []
+    allowed = [t for t in allowed if t["name"] in devices.enabled()]
+    return [t for t in TOOLS if not scope or t["name"] in READ_ONLY] + allowed
 
 
 def _text(s: str, error: bool = False) -> dict:
@@ -139,7 +148,7 @@ async def _call(name: str, a: dict, api: Any) -> dict:
     return _text(f"unknown tool {name}", True)
 
 
-async def handle(msg: dict, api: Any, read_only: bool = False) -> dict | None:
+async def handle(msg: dict, api: Any, scope: str = "") -> dict | None:
     """One JSON-RPC message in, one response out (None for notifications)."""
     mid, method = msg.get("id"), msg.get("method", "")
     if mid is None:
@@ -151,13 +160,16 @@ async def handle(msg: dict, api: Any, read_only: bool = False) -> dict | None:
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": [t for t in TOOLS if not read_only or t["name"] in READ_ONLY]})
+        return ok({"tools": tools(scope)})
     if method == "tools/call":
         p = msg.get("params") or {}
-        if read_only and p.get("name") not in READ_ONLY:
-            return ok(_text(f"{p.get('name')} is not available here: this connection is read-only", True))
+        name = p.get("name", "")
+        if name not in {t["name"] for t in tools(scope)}:
+            return ok(_text(f"{name} is not available on this connection", True))
         try:
-            return ok(await _call(p.get("name", ""), p.get("arguments") or {}, api))
+            if name in devices.NAMES:
+                return ok(await devices.call(name, p.get("arguments") or {}, api))
+            return ok(await _call(name, p.get("arguments") or {}, api))
         except ValueError as exc:
             return ok(_text(str(exc), True))
         except Exception as exc:  # noqa: BLE001

@@ -22,6 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 browser = ["playwright>=1.45"]
+computer = ["pillow>=10", "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'"]
 voice = ["faster-whisper>=1.1", "openwakeword>=0.6", "kokoro-onnx>=0.4", "soundfile", "numpy", "edge-tts>=6.1"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 

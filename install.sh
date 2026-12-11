@@ -60,7 +60,7 @@ else
   $PIP --upgrade pip
   ok "venv ($($PY --version))"
 fi
-$PIP -e "$( [ "$VOICE" = 1 ] && echo '.[browser,voice,dev]' || echo '.[browser,dev]' )"
+$PIP -e "$( [ "$VOICE" = 1 ] && echo '.[browser,computer,voice,dev]' || echo '.[browser,computer,dev]' )"
 ok "python packages"
 if [ "$VOICE" = 1 ]; then
   .venv/bin/python -c "from server.voice import ensure_models; ensure_models()" >/dev/null 2>&1 \
@@ -68,6 +68,7 @@ if [ "$VOICE" = 1 ]; then
     && ok "voice models (wake word, Whisper, Kokoro)" || warn "voice models will download on first use"
 fi
 .venv/bin/python -m playwright install chromium >/dev/null 2>&1 && ok "chromium for the browser worker" || warn "playwright chromium install failed — browser tasks disabled until: .venv/bin/python -m playwright install chromium"
+command -v ffmpeg >/dev/null && ok "ffmpeg for recordings" || warn "ffmpeg not found — browser recordings fall back to WebM, screen recordings are off until you install it (brew install ffmpeg / apt install ffmpeg)"
 
 # Private web search: run the bundled SearXNG if Docker is available (keyless, no rate-limit walls).
 if ! grep -q '^DESK_SEARXNG_URL=' .env 2>/dev/null; then

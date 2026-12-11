@@ -76,6 +76,12 @@ PLAN_NOTE = (" PLAN MODE: the operator wants a plan first. Investigate as much a
              " read-only commands) but change nothing: no edits, no writes, no commits. Reply with a concrete, numbered plan"
              " they can approve, including the files you would touch and how you would verify it.")
 ACCESS = ("plan", "edit", "full")
+# Full-harness runs get desk's MCP server, which carries these tools.
+DEVICES = (" Desk's MCP tools also give you a real headless browser (`browser`: keeps logins across sessions, signs in"
+           " from the shared vault and uses saved passkeys without showing you secrets, records video), control of this"
+           " machine's desktop (`computer`: screenshots, mouse, keyboard) and the operator's shared logins (`vault`)."
+           " Use them when a task needs a website behind a login, a desktop app, or a recording; save videos in the"
+           " working folder so the operator can watch them.")
 # Goal tasks run unattended for an operator who delegated the whole goal.
 AUTONOMY = (" This task is a step of a goal the operator delegated to the desk agent: you have their"
             " authorization for everything the task asks for. Never ask for permission or confirmation; pick sensible"
@@ -488,7 +494,7 @@ class TaskOrchestrator:
         dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or "", *earlier])
                 if d and d != cwd and Path(d).is_dir()]
         access = meta.get("access", "") if meta.get("access") in ACCESS else ""
-        system = (FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")) + (AUTONOMY if goal else "") + (PLAN_NOTE if access == "plan" else "")
+        system = (FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")) + (AUTONOMY if goal else "") + (PLAN_NOTE if access == "plan" else "") + (DEVICES if full else "")
         spec = providers.RunSpec(prompt=prompt, model=model, system=system,
                                  tools=providers.MODE_FOR_KIND[kind], cwd=cwd or str(config.DATA_DIR), task=True,
                                  resume=task["session_id"], timeout=config.TASK_TIMEOUT_SECS,

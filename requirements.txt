@@ -8,3 +8,4 @@ loguru>=0.7
 cryptography>=42
 keyring>=25
 playwright>=1.45
+pillow>=10

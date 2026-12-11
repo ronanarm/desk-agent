@@ -591,7 +591,8 @@ def _rpc(client, method, params=None, i=1):
 
 def test_mcp_delegate_and_status(client):
     assert _rpc(client, "initialize")["result"]["serverInfo"]["name"] == "desk-agent"
-    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer", "follow_up", "cancel", "recent", "manage_goal"}
+    assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer", "follow_up", "cancel", "recent", "manage_goal",
+                                                                             "browser", "computer", "vault", "recordings", "web_task"}
     r = _rpc(client, "tools/call", {"name": "delegate", "arguments": {"text": "what is 2+2", "mode": "ask"}})["result"]
     tid = r["content"][0]["text"].split()[2].rstrip(":")
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] in ("completed", "failed"))
@@ -854,6 +855,55 @@ def test_mcp_read_only_scope(client):
     assert rpc("tools/call", {"name": "delegate", "arguments": {"text": "x"}})["isError"]
     assert not rpc("tools/call", {"name": "status", "arguments": {}})["isError"]
     assert len(client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()["result"]["tools"]) > 3
+
+
+def test_mcp_agent_scope_and_vault(client):
+    from credentials.broker import broker
+
+    rpc = lambda m, p=None: client.post("/mcp?scope=agent", json={"jsonrpc": "2.0", "id": 1, "method": m, "params": p or {}}).json()["result"]
+    vault = lambda **a: rpc("tools/call", {"name": "vault", "arguments": a})
+    assert {t["name"] for t in rpc("tools/list")["tools"]} == {"status", "needs_you", "recent", "manage_goal", "browser", "computer", "vault",
+                                                                "recordings", "web_task"}
+    assert rpc("tools/call", {"name": "delegate", "arguments": {"text": "x"}})["isError"]
+    client.post("/api/vault", json={"service": "Shop", "username": "al", "password": "hunter22", "url": "https://shop.example.com/login"})
+    listing = vault(action="list")["content"][0]["text"]
+    assert "shop: user al" in listing and "hunter22" not in listing
+    assert vault(action="get", service="shop")["isError"]  # not readable by agents
+    assert broker.find_for_url("https://www.shop.example.com/account") == "shop"
+    client.post("/api/vault", json={"service": "shop", "reveal": True})
+    assert vault(action="get", service="shop")["content"][0]["text"] == "hunter22"
+    assert not vault(action="save", service="newsite", username="bot", generate=True)["isError"]
+    assert len(broker.get("newsite", "password")) == 24 and "agents can read" not in vault(action="list")["content"][0]["text"].split("newsite")[1]
+    # agents manage logins: update keeps the old password, delete is recoverable, reveal stays operator-only
+    assert "updated shop: password" in vault(action="save", service="shop", password="newpass1")["content"][0]["text"]
+    assert broker.get("shop", "password_prev") == "hunter22"
+    assert vault(action="save", service="shop", totp="not base32!")["isError"]
+    vault(action="delete", service="shop")
+    listing = vault(action="list")["content"][0]["text"]
+    assert "- shop:" not in listing and "login shop" in listing
+    trash_id = next(g["id"] for g in broker.trashed() if g["service"] == "shop")
+    vault(action="restore", id=trash_id)
+    assert broker.get("shop", "password") == "newpass1" and not broker.trashed()
+    broker.put_passkey({"rpId": "shop.example.com", "credentialId": "c1", "privateKey": "k", "userName": "al"})
+    assert "id c1" in vault(action="list")["content"][0]["text"]
+    vault(action="delete_passkey", site="shop.example.com", id="c1")
+    assert not broker.passkeys() and broker.trashed()[0]["what"] == "passkey"
+    rec = lambda **a: rpc("tools/call", {"name": "recordings", "arguments": a})["content"][0]["text"]
+    from server import config
+    config.RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+    (config.RECORDINGS_DIR / "browser-b1-x.mp4").write_bytes(b"video")
+    assert "browser-b1-x.mp4" in rec(action="list")
+    dest = config.DATA_DIR / "work-copy"
+    assert "copied to" in rec(action="copy", name="browser-b1-x.mp4", path=str(dest) + "/") and (dest / "browser-b1-x.mp4").exists()
+    rec(action="delete", name="browser-b1-x.mp4")
+    assert "Recently deleted: browser-b1-x.mp4" in rec(action="list")
+    rec(action="restore", name="browser-b1-x.mp4")
+    assert (config.RECORDINGS_DIR / "browser-b1-x.mp4").exists()
+    web = lambda **a: rpc("tools/call", {"name": "web_task", "arguments": a})
+    assert web(action="status", id="nope")["isError"] and web(action="start")["isError"]
+    client.put("/api/devices", json={"computer": False})
+    assert "computer" not in {t["name"] for t in rpc("tools/list")["tools"]}
+    assert "hunter22" not in client.get("/api/devices").text
 
 
 def test_executors_can_write_projects_and_tmp(monkeypatch):

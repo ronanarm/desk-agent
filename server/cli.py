@@ -60,6 +60,11 @@ def doctor(_: argparse.Namespace) -> None:
         print("Browser worker: ✓ playwright installed (run `playwright install chromium` once)")
     except ImportError:
         print("Browser worker: · playwright not installed")
+    from server.tools import computer, recorder
+
+    cu = computer.status()
+    print(f"Computer use: {'✓ ' + cu['platform'] if cu['ok'] else '· ' + cu['why']}")
+    print(f"Recordings: {'✓ ' + recorder.ffmpeg() if recorder.ffmpeg() else '· install ffmpeg'}")
     from server import voice
 
     if missing := voice.available():

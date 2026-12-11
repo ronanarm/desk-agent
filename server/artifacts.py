@@ -13,6 +13,8 @@ SKIP_EXT = {".pyc", ".pyo", ".log", ".lock", ".sqlite", ".db", ".DS_Store"}
 MAX_FILES = 20_000
 MAX_ARTIFACTS = 40
 MAX_BYTES = 2_000_000
+VIDEO_EXT = {".mp4", ".webm", ".mov"}
+VIDEO_MAX_BYTES = 500_000_000  # recordings are served as files with range requests, never read into memory
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv", ".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".sh", ".sql",
             ".go", ".rs", ".java", ".c", ".h", ".cpp", ".rb", ".php", ".xml", ".svg", ".ini", ".env", ".tex", ".ipynb"}
 
@@ -60,7 +62,7 @@ def resolve(root: str, rel: str) -> Path | None:
         return None
     base = Path(root).resolve()
     f = (base / rel).resolve()
-    if base not in f.parents or not f.is_file() or f.stat().st_size > MAX_BYTES:
+    if base not in f.parents or not f.is_file() or f.stat().st_size > (VIDEO_MAX_BYTES if f.suffix.lower() in VIDEO_EXT else MAX_BYTES):
         return None
     return f
 

@@ -73,6 +73,13 @@ haiku/sonnet (ChatGPT    (Google)     (desktop app  APIs: OpenAI,      (Playwrig
   folder, force-push, `curl | sh`, …; see `docs/guard.md`). The browser worker asks
   before it buys, sends or submits anything that can't be undone, and you can take over its
   browser live, for example to log in.
+- **Browser, computer use and a shared login vault.** Agents with full Claude Code access get three desk MCP
+  tools: `browser`, a shared headless Chromium whose profile keeps logins, signs in from the vault (2FA codes
+  included) without the model seeing secrets, uses and saves passkeys, and records video; `computer`, screenshots
+  plus mouse and keyboard on this machine in the usual computer-use action set; and `vault`. Web tasks record
+  themselves. Manage logins, passkeys, live browser sessions and recordings in Settings → Devices. On macOS, grant
+  the app that runs desk Screen Recording and Accessibility (the panel's *Request access* button asks); on Linux,
+  run desk on an X display (Xvfb works) with `xdotool` and `ffmpeg`.
 - **Web search.** Bundled SearXNG (Docker), Brave or Tavily keys, or DuckDuckGo as a
   best-effort fallback. Claude and Codex research tasks also use their own built-in search.
 - **Hands-free voice.** Click 🎙 Jarvis, then say *"Hey Jarvis, research the best NAS for a home lab

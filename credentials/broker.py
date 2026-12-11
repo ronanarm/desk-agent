@@ -145,6 +145,100 @@ class SecretBroker:
     def services(self) -> list[str]:
         return sorted(self._load().keys())
 
+    def drop(self, service: str, kind: str) -> None:
+        service = _normalise(service)
+        if self._load().get(service, {}).pop(kind, None) is not None:
+            if not self._load()[service]:
+                del self._load()[service]
+            self._save()
+
+    # ---- shared login bank ---------------------------------------------
+    # Logins are services without a ":" (settings_store keeps connector secrets as "<kind>:<id>").
+    # Agents see names, usernames and URLs; a value leaves the broker only when the entry has reveal=1.
+    def entries(self) -> list[dict[str, Any]]:
+        out = []
+        for name, kinds in sorted(self._load().items()):
+            if ":" in name:
+                continue
+            out.append({"service": name, "username": kinds.get("username", ""), "url": kinds.get("url", ""),
+                        "has_password": bool(kinds.get("password")), "has_totp": bool(kinds.get("totp")),
+                        "has_note": bool(kinds.get("note")), "reveal": kinds.get("reveal") == "1",
+                        "by_agent": kinds.get("by_agent") == "1"})
+        return out
+
+    def find_for_url(self, url: str) -> Optional[str]:
+        """The login whose URL (or name) matches this page's host, longest match first."""
+        from urllib.parse import urlparse
+
+        host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+        if not host:
+            return None
+        best, score = None, 0
+        for e in self.entries():
+            h = (urlparse(e["url"] if "//" in e["url"] else "https://" + e["url"]).hostname or "").lower().removeprefix("www.")
+            for cand in filter(None, (h, e["service"])):
+                if host == cand or host.endswith("." + cand) or (cand.count(".") == 0 and cand in host.split(".")):
+                    if len(cand) > score:
+                        best, score = e["service"], len(cand)
+        return best
+
+    # ---- recently deleted: "trash:<unix time>:<service>" holds what was removed, until restored or purged ----
+    TRASH_DAYS = 30
+
+    def trash(self, service: str, kind: Optional[str] = None) -> bool:
+        """Move a whole service (or one kind of it, e.g. a single passkey) to the trash."""
+        service = _normalise(service)
+        data = self._load()
+        kinds = data.get(service) or {}
+        moved = dict(kinds) if kind is None else ({kind: kinds[kind]} if kind in kinds else {})
+        if not moved:
+            return False
+        data[f"trash:{int(time.time())}:{service}"] = moved
+        for k in moved:
+            kinds.pop(k)
+        if not kinds:
+            data.pop(service, None)
+        self._save()
+        return True
+
+    def trashed(self) -> list[dict[str, Any]]:
+        data, cutoff, out = self._load(), time.time() - self.TRASH_DAYS * 86400, []
+        for name in [n for n in data if n.startswith("trash:")]:
+            _, ts, service = name.split(":", 2)
+            if int(ts) < cutoff:
+                del data[name]
+                continue
+            out.append({"id": name, "service": service, "at": int(ts),
+                        "what": "passkey" if service.startswith("passkey:") else "login" if "password" in data[name] or "username" in data[name] else "fields"})
+        return sorted(out, key=lambda e: -e["at"])
+
+    def restore(self, trash_id: str) -> Optional[str]:
+        data = self._load()
+        if not trash_id.startswith("trash:") or trash_id not in data:
+            return None
+        service = trash_id.split(":", 2)[2]
+        data.setdefault(service, {}).update(data.pop(trash_id))
+        self._save()
+        return service
+
+    # ---- passkeys (CDP WebAuthn credentials, see server/tools/passkeys.py) ----
+    def passkeys(self) -> list[dict[str, Any]]:
+        out = []
+        for name, creds in self._load().items():
+            if name.startswith("passkey:"):
+                out += [json.loads(v) for v in creds.values()]
+        return out
+
+    def put_passkey(self, cred: dict[str, Any]) -> None:
+        rp, cid = cred.get("rpId"), cred.get("credentialId")
+        if not (rp and cid and cred.get("privateKey")):
+            return
+        svc = f"passkey:{_normalise(rp)}"
+        value = json.dumps(cred, sort_keys=True)
+        if self._load().get(svc, {}).get(cid) != value:
+            self._load().setdefault(svc, {})[cid] = value
+            self._save()
+
     # ---- Playwright helpers --------------------------------------------
     async def fill_credential(
         self,
@@ -180,8 +274,10 @@ class SecretBroker:
 
     def totp(self, service_name: str, at: Optional[float] = None) -> Optional[str]:
         secret = self.get(service_name, "totp")
-        if not secret:
-            return None
+        return self.totp_of(secret, at) if secret else None
+
+    @staticmethod
+    def totp_of(secret: str, at: Optional[float] = None) -> str:
         key = base64.b32decode(secret.replace(" ", "").upper() + "=" * (-len(secret) % 8))
         counter = int((at or time.time()) // 30)
         digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()

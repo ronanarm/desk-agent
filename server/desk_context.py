@@ -128,11 +128,11 @@ def mcp_url() -> str:
         host = "127.0.0.1"
     elif ":" in host:
         host = f"[{host}]"
-    return f"http://{host}:{config.PORT}/mcp?scope=read"
+    return f"http://{host}:{config.PORT}/mcp?scope=agent"
 
 
 def mcp_config() -> str:
-    """Path to an MCP config giving a run desk's own read-only tools (written 0600: it holds the token)."""
+    """Path to an MCP config giving a run desk's status tools plus browser, computer and vault (written 0600: it holds the token)."""
     server: dict[str, Any] = {"type": "http", "url": mcp_url()}
     if TOKEN:
         server["headers"] = {"Authorization": f"Bearer {TOKEN}"}

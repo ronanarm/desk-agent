@@ -62,6 +62,8 @@ ANTIGRAVITY_HOME = Path(_env("ANTIGRAVITY_HOME", str(Path.home() / ".gemini" / "
 WEB_MAX_STEPS = int(_env("WEB_MAX_STEPS", "20"))
 WEB_HEADLESS = _flag("WEB_HEADLESS", "true")
 BROWSER_VIEWPORT = (int(_env("BROWSER_WIDTH", "1280")), int(_env("BROWSER_HEIGHT", "800")))
+RECORDINGS_DIR = Path(_env("DESK_RECORDINGS_DIR", str(DATA_DIR / "recordings"))).expanduser()
+BROWSER_IDLE_SECS = int(_env("DESK_BROWSER_IDLE_SECS", "1800"))  # agent browser sessions close after this long unused
 
 # ---- voice (optional extra: pip install '.[voice]') ----------------------
 # Everything runs in-process: openWakeWord ("hey jarvis") -> faster-whisper -> desk brain -> Kokoro.
