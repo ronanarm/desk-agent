@@ -734,7 +734,7 @@ function projNav(){
   const all=sessionList().filter(x=>!x.arch),f=S.sfilt;let h="";
   $$("#sfilt button").forEach(b=>b.classList.toggle("on",b.dataset.sf===f));
   for(const p of navSpaces()){
-    let L=all.filter(x=>x.proj===p).sort(sOrder);const live=L.filter(x=>x.attn||x.busy||x.unread);
+    let L=all.filter(x=>x.proj===p).sort(sOrder);const live=L.filter(x=>x.attn||x.busy||x.unread||Date.now()/1000-(S.seen[x.id]||0)<300);
     if(f==="active"){L=live;if(!L.length)continue}
     const shut=!!S.shut[p],n=L.filter(x=>x.attn).length,shown=shut?L.filter(x=>x.attn||x.busy):S.more[p]?L:L.slice(0,Math.max(5,live.length));
     h+=`<div class="pj ${shut?"shut":""} ${S.view==="project"&&S.proj===p?"on":""}" data-pjt="${esc(p)}" title="${esc(p||"No project folder")}"><span class="car">▾</span><span class="pjn" data-proj="${esc(p)}">${esc(pname(p))}</span>${S.missing?.[p]?`<span class="miss" title="Folder not found on this machine">!</span>`:""}${n?`<span class="n">${n}</span>`:""}<button class="padd" data-padd="${esc(p)}" title="New session in ${esc(pname(p))}">＋</button></div>`
