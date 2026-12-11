@@ -1,0 +1,43 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "desk-agent",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": [
+        "-m",
+        "server"
+      ],
+      "port": 8088
+    },
+    {
+      "name": "desk-agent-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "DESK_ENABLE_MOCK=1",
+        "DESK_DATA_DIR=data-demo",
+        "CLAUDE_CLI_PATH=/x",
+        "CODEX_CLI_PATH=/x",
+        "CODEX_HOME=/x",
+        "ANTIGRAVITY_HOME=/x",
+        "CLAUDE_PROJECTS_DIR=/x",
+        ".venv/bin/python",
+        "-m",
+        "server",
+        "serve",
+        "--port",
+        "8099"
+      ],
+      "port": 8099
+    },
+    {
+      "name": "design",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": [
+        "-c",
+        "import http.server as h,functools as f;h.test(f.partial(h.SimpleHTTPRequestHandler,directory='/Users/ronanarmstrong/Documents/GitHub/desk-agent/design'),port=8123,bind='127.0.0.1')"
+      ],
+      "port": 8123
+    }
+  ]
+}

@@ -71,7 +71,7 @@ FULL_SYSTEMS = {
 }
 
 WEB_HINTS = ("log in", "login", "sign in", "fill out", "fill in", "submit the form", "book a", "order ", "checkout",
-             "click", "on the website", "in the browser", "open the site", "download from", "portal")
+             "click on", "on the website", "in the browser", "open the site", "download from", "portal")
 CODE_HINTS = ("code", "repo", "refactor", "bug", "implement", "unit test", "function", "script", "commit",
               "compile", "python", "typescript", "javascript", "rust", "golang", "pull request", "build a", "fix the")
 RESEARCH_HINTS = ("research", "find out", "look up", "latest", "news", "compare", "price", "current", "today",
@@ -87,7 +87,7 @@ RISKY_RE = re.compile(
 def classify(text: str) -> str:
     t = f" {text.lower()} "
     scores = {
-        "web": sum(h in t for h in WEB_HINTS) * 1.2,
+        "web": sum(re.search(rf"\b{re.escape(h.strip())}\b", t) is not None for h in WEB_HINTS) * 1.2,
         "code": sum(h in t for h in CODE_HINTS),
         "research": sum(h in t for h in RESEARCH_HINTS),
     }
