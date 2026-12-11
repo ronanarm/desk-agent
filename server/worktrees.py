@@ -46,8 +46,8 @@ def repo_of(project: str) -> Path | None:
     return p
 
 
-def ensure(project: str, group: str) -> dict:
-    """{path, branch, repo} for this task's worktree, created on first use; {} when not applicable."""
+def ensure(project: str, group: str, base: str = "HEAD") -> dict:
+    """{path, branch, repo} for this task's worktree, created on first use (new branches start at base); {} when not applicable."""
     repo = repo_of(project)
     if not repo:
         return {}
@@ -59,7 +59,7 @@ def ensure(project: str, group: str) -> dict:
             with exclude.open("a") as f:
                 f.write(f"\n/{DIR}/\n")
         has_branch = _git(["rev-parse", "--verify", f"refs/heads/{branch}"], repo)[0]
-        ok, err = _git(["worktree", "add", str(path), branch] if has_branch else ["worktree", "add", "-b", branch, str(path), "HEAD"], repo)
+        ok, err = _git(["worktree", "add", str(path), branch] if has_branch else ["worktree", "add", "-b", branch, str(path), base], repo)
         if not ok:
             logger.warning(f"worktree for {group} in {repo} failed: {err}")
             return {}

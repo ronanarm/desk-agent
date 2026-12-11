@@ -403,8 +403,9 @@ async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: 
         low = f" {text.lower()} "
         mode = "goal" if any(h in low for h in GOAL_HINTS) else "task"
     meta = {**(meta or {}), **{k: v for k, v in (("access", access), ("model", model)) if v}}
-    # code work in a git project gets the session's own worktree (and branch), so parallel sessions never edit the same checkout
-    if "parent" not in meta and cwd and worktrees.enabled() and (mode == "goal" or (mode != "ask" and (classify(text) if kind == "auto" else kind) == "code")):
+    # every new thread in a git project gets its own worktree (and branch), so parallel sessions never edit the same checkout.
+    # Keyword classification misses plain requests ("add a dark mode toggle"), so only web/research/explicit-ask are skipped.
+    if "parent" not in meta and cwd and worktrees.enabled() and (mode == "goal" or (mode != "ask" and kind != "ask" and (classify(text) if kind == "auto" else kind) not in ("web", "research"))):
         if wt := await asyncio.to_thread(worktrees.ensure, groups.scope(cwd) or cwd, f"{groups.label(text)}-{uuid.uuid4().hex[:4]}"):
             cwd, meta = wt["path"], {**meta, "worktree": wt}
     try:

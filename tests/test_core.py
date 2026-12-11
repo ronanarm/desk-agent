@@ -1398,3 +1398,19 @@ def test_review_flags(tmp_path):
     files = o.flag_review([{"path": "a.html", "status": "new", "size": 1}], found, str(tmp_path))
     assert files[0]["review"] == "check the tier colours" and files[1]["path"] == "b.md" and files[1]["review"]
     assert o.flag_review([], [("../x", "")], str(tmp_path)) == []
+
+
+def test_forks_get_their_own_worktree(client, tmp_path):
+    import subprocess
+    from server import settings_store
+    repo = tmp_path / "forkproj"
+    repo.mkdir()
+    for cmd in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]):
+        subprocess.run(["git", *cmd], cwd=repo, check=True)
+    settings_store.update({"projects": [*settings_store.get().get("projects", []), str(repo)]})
+    a = client.post("/api/command", json={"text": "add a dark mode toggle", "mode": "task", "cwd": str(repo)}).json()["task"]  # no code keyword
+    assert a["meta"]["worktree"]["branch"].startswith("desk/")
+    wait_for(lambda: client.get(f"/api/tasks/{a['id']}").json()["status"] == "completed")
+    f = client.post(f"/api/tasks/{a['id']}/fork", json={"text": "try it with CSS variables instead"}).json()
+    assert f["cwd"] != a["cwd"] and f["meta"]["worktree"]["branch"] != a["meta"]["worktree"]["branch"]
+    assert Path(f["cwd"]).parent == Path(a["cwd"]).parent

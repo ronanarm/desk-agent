@@ -8,7 +8,9 @@ import asyncio
 import os
 import re
 import subprocess
+import shutil
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
@@ -298,11 +300,24 @@ class TaskOrchestrator:
             raise KeyError("no such task")
         m = t["meta"] or {}
         access = opts.get("access") if opts.get("access") is not None else m.get("access", "")
+        wt, cwd = m.get("worktree"), t["cwd"]
+        if wt:  # the fork gets its own branch, cut from the source's tip, so the two conversations don't share a checkout
+            base = wt["branch"] if Path(wt["path"]).exists() else "HEAD"
+            new = await asyncio.to_thread(worktrees.ensure, wt["repo"], f"{m.get('group') or 'fork'}-fork-{uuid.uuid4().hex[:4]}", base)
+            if new:
+                wt, cwd = new, new["path"]
+                if t["session_id"]:  # claude resumes only from the transcript store of the folder it runs in
+                    store = Path.home() / ".claude" / "projects"
+                    src = store / re.sub(r"[^A-Za-z0-9]", "-", t["cwd"]) / f"{t['session_id']}.jsonl"
+                    if src.exists():
+                        dst = store / re.sub(r"[^A-Za-z0-9]", "-", cwd)
+                        dst.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst / src.name)
         return await self.submit(message, opts.get("kind") or t["kind"], opts.get("tier") or t["tier"],
-                                 opts.get("provider") or t["provider"], message, t["goal_id"], t["cwd"], resume=t["session_id"],
+                                 opts.get("provider") or t["provider"], message, t["goal_id"], cwd, resume=t["session_id"],
                                  meta={"fork": bool(t["session_id"]), "forked_from": task_id, "group": m.get("group", ""),
                                        **({"access": access} if access else {}),
-                                       **({"worktree": m["worktree"]} if m.get("worktree") else {})})
+                                       **({"worktree": wt} if wt else {})})
 
     # ---- sessions: a root task and its follow-up turns ------------------
     async def session_turns(self, root_id: str) -> list[dict]:
