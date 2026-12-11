@@ -1387,3 +1387,14 @@ def test_session_queue_interrupt_and_fork(client):
     wait_for(lambda: client.get(f"/api/tasks/{fk['id']}").json()["status"] == "completed")
     from server.providers import mock
     assert any(s.fork and s.resume == "mock-1" for s in mock.SEEN)
+
+
+def test_review_flags(tmp_path):
+    from server import orchestrator as o
+    (tmp_path / "a.html").write_text("x")
+    (tmp_path / "b.md").write_text("y")
+    text, found = o.extract_review("Done.\nREVIEW: a.html - check the tier colours\n- REVIEW: `b.md`\nSUMMARY: ok")
+    assert found == [("a.html", "check the tier colours"), ("b.md", "")] and "REVIEW" not in text and "SUMMARY: ok" in text
+    files = o.flag_review([{"path": "a.html", "status": "new", "size": 1}], found, str(tmp_path))
+    assert files[0]["review"] == "check the tier colours" and files[1]["path"] == "b.md" and files[1]["review"]
+    assert o.flag_review([], [("../x", "")], str(tmp_path)) == []

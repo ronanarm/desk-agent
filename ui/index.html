@@ -289,7 +289,8 @@ body.art-open .app{grid-template-columns:220px minmax(0,1fr) var(--artw,min(560p
 body.art-open .artpane{display:flex}
 @media(min-width:801px){body.art-open .scrim{right:var(--artw,min(560px,46vw))}body.art-open .drawer{right:var(--artw,min(560px,46vw));width:min(640px,calc(100vw - var(--artw,min(560px,46vw)) - 240px))}}
 .artgrip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:2}.artgrip:hover,.artgrip.drag{background:color-mix(in srgb,var(--accent) 35%,transparent)}
-.vtabs{display:flex;gap:2px;overflow-x:auto;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2);flex:none}.vtabs .vf{flex:none;max-width:200px}
+.vtabs{display:flex;flex-wrap:wrap;gap:2px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2);flex:none;max-height:40vh;overflow-y:auto}.vtabs .vf{flex:none;max-width:200px}
+.vtabs .vrest{display:none;flex-basis:100%;flex-wrap:wrap;gap:2px}.vtabs.open .vrest{display:flex}.vf.rv{color:var(--accent)}.vf.vmore{color:var(--dim)}.vf .m2,.vtabs.open .vf .m1{display:none}.vtabs.open .vf .m2{display:inline}
 .artpane .vbody{flex:1}.artpane .vbody.fill{padding:0;overflow:hidden}.artpane .vbody.fill iframe{width:100%;height:100%;min-height:0;border:0;border-radius:0}
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(240px,1fr);gap:12px;overflow-x:auto;padding-bottom:6px;margin-top:14px}
 .bcol{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:10px;min-height:140px;display:flex;flex-direction:column;gap:8px}
@@ -324,7 +325,8 @@ body.art-open .artpane{display:flex}
 .acard .ai{width:38px;height:38px;border-radius:9px;background:color-mix(in srgb,var(--accent) 13%,var(--panel2));color:var(--accent);display:grid;place-items:center;font-size:17px;flex:none}
 .acard .an{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}.acard .ak{font-size:12px;color:var(--dim)}
 .acard .ao{margin-left:auto;font-size:12.5px;color:var(--accent);flex:none}.acard>div{min-width:0}
-.acard.more{justify-content:center;color:var(--dim);padding:8px}
+.acard.more{justify-content:center;color:var(--dim);padding:8px;cursor:pointer;list-style:none}.acard.more::-webkit-details-marker{display:none}.amore[open]>summary{margin-bottom:8px}
+.acard.rv{border-color:var(--accent)}.rvb{font-weight:700;color:var(--accent);text-transform:uppercase;font-size:10.5px;letter-spacing:.04em}
 .clamp{max-height:11em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
 .serif,.a .md h1,.a .md h2,.gstate .gh{font-family:ui-serif,"Iowan Old Style",Georgia,serif}
 .reply{display:flex;gap:8px;margin-top:12px}.reply .f{flex:1;min-width:0}
@@ -781,30 +783,33 @@ const taskArts=t=>(t.meta||{}).artifacts||[];
 const artChips=(t,max=6)=>{const A=taskArts(t);return A.length?`<div class="arts">${A.slice(0,max).map(a=>`<button class="chip" data-art="${t.id}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path.split("/").pop())}</button>`).join("")}${A.length>max?`<button class="chip" data-art="${t.id}|${esc(A[0].path)}">+${A.length-max} more</button>`:""}</div>`:""};
 const IMG=/\.(png|jpe?g|gif|webp|svg|avif)$/i;
 const ART_KIND=p=>/\.html?$/i.test(p)?["◧","Interactive page"]:IMG.test(p)?["▣","Image"]:/\.md$/i.test(p)?["¶","Document"]:/\.(py|js|ts|tsx|jsx|sh|css|json|ya?ml|toml|sql|go|rs)$/i.test(p)?["‹›","Code"]:["▤","File"];
-const artRank=p=>/\.html?$/i.test(p)?0:/\.md$/i.test(p)?1:IMG.test(p)?2:3;
-const artCards=(list,max=3)=>{if(!list.length)return"";list=[...list].sort((a,b)=>artRank(a.path)-artRank(b.path));
-  const card=a=>{const[i,k]=ART_KIND(a.path);return `<button class="acard" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}"><span class="ai">${i}</span><div><span class="an">${esc(a.path.split("/").pop())}</span><span class="ak">${k}${a.status==="new"?" · new":" · edited"}</span></div><span class="ao">Open ↗</span></button>`};
-  return `<div class="acards">${list.slice(0,max).map(card).join("")}${list.length>max?`<button class="acard more" data-art="${list[max].tid}|${esc(list[max].path)}">+${list.length-max} more files</button>`:""}</div>`};
+const artRank=a=>(a.review?-1:0)*10+(/\.html?$/i.test(a.path)?0:/\.md$/i.test(a.path)?1:IMG.test(a.path)?2:3);
+const artCards=(list,max=3)=>{if(!list.length)return"";list=[...list].sort((a,b)=>artRank(a)-artRank(b));
+  const card=a=>{const[i,k]=ART_KIND(a.path);return `<button class="acard${a.review?" rv":""}" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}"><span class="ai">${i}</span><div><span class="an">${esc(a.path.split("/").pop())}</span><span class="ak">${a.review?`<b class="rvb">Review</b> ${esc(a.review)}`:`${k}${a.status==="new"?" · new":" · edited"}`}</span></div><span class="ao">Open ↗</span></button>`};
+  return `<div class="acards">${list.slice(0,max).map(card).join("")}${list.length>max?`<details class="amore"><summary class="acard more">+${list.length-max} more files</summary><div class="acards">${list.slice(max).map(card).join("")}</div></details>`:""}</div>`};
 const taskFiles=t=>taskArts(t).map(a=>({...a,tid:t.id}));
 const fold=(key,title,html)=>`<details class="fold" data-fold="${key}" ${(S.fold||{})[key]?"open":""}><summary>${title}</summary>${html}</details>`;
 const goalFiles=gid=>{const m=new Map();tasks().filter(t=>t.goal_id===gid).sort((a,b)=>a.updated_at-b.updated_at).forEach(t=>taskArts(t).forEach(a=>m.set(a.path,{...a,tid:t.id})));return[...m.values()].reverse()};
+const tabItems=(list,cur,attr)=>list.map(a=>({attr:`${attr}="${esc(a.k)}"`,path:a.path,on:a.path===cur,review:a.review})).sort((a,b)=>!!b.review-!!a.review);
 function openViewer(id,path){
   const t=S.tasks[id]||{},arts=t.goal_id?goalFiles(t.goal_id):taskArts(t).map(a=>({...a,tid:id}));
-  showFile(fileUrl(id,path),fileUrl(id,path,true),path,{task_id:id,path},arts.map(a=>`<button class="vf ${a.path===path?"on":""}" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}">${esc(a.path.split("/").pop())}</button>`).join(""));
+  showFile(fileUrl(id,path),fileUrl(id,path,true),path,{task_id:id,path},tabItems(arts.map(a=>({...a,k:`${a.tid}|${a.path}`})),path,"data-art"));
 }
 function openProjFile(root,path){
   const dir=path.includes("/")?path.slice(0,path.lastIndexOf("/")+1):"";
-  const sibs=(S.fentries||[]).filter(e=>!e.dir).map(e=>dir+e.name);
-  showFile(projFileUrl(root,path),projFileUrl(root,path,true),path,{root,path},sibs.map(f=>`<button class="vf ${f===path?"on":""}" data-pf="${esc(f)}" title="${esc(f)}">${esc(f.split("/").pop())}</button>`).join(""));
+  const sibs=(S.fentries||[]).filter(e=>!e.dir).map(e=>({path:dir+e.name,k:dir+e.name}));
+  showFile(projFileUrl(root,path),projFileUrl(root,path,true),path,{root,path},tabItems(sibs,path,"data-pf"));
 }
-/* sandboxed pages can't reach the API; they post their localStorage/cookies here to be saved */
-addEventListener("message",e=>{const f=document.querySelector("#vBody iframe");if(!f||e.source!==f.contentWindow||e.data?.desk!=="store"||!S.artLink)return;
-  const{task_id="",root=""}=S.artLink;api("/api/artifact-store",{method:"POST",body:{task_id,root,data:e.data.data}}).catch(()=>{})});
 function closeArt(){document.body.classList.remove("art-open");$("#artpane").innerHTML=""}
-async function showFile(url,dl,path,link,listHtml){
+/* a few tabs (flagged files and the open one first); the rest sit behind "+N files" */
+function vtabs(items,max=4){
+  const shown=items.filter((a,i)=>a.on||i<max-(items.slice(max).some(x=>x.on)?1:0)),hid=items.length-shown.length;
+  const tab=a=>`<button class="vf ${a.on?"on":""}${a.review?" rv":""}" ${a.attr} title="${esc(a.review?a.path+" — "+a.review:a.path)}">${a.review?"● ":""}${esc(a.path.split("/").pop())}</button>`;
+  return `<div class="vtabs${hid?"":" all"}">${shown.map(tab).join("")}${hid?`<button class="vf vmore" onclick="this.parentNode.classList.toggle('open')"><span class="m1">+${hid} files</span><span class="m2">Show fewer</span></button><div class="vrest">${items.filter(a=>!shown.includes(a)).map(tab).join("")}</div>`:""}</div>`}
+async function showFile(url,dl,path,link,items){
   let raw="";const pane=$("#artpane");
   pane.innerHTML=`<div class="artgrip" id="artGrip"></div><div class="vhead"><div class="vtitle mono">${esc(path)}</div><span class="spacer"></span><button class="btn sm" id="vSrc" hidden>Source</button><button class="btn sm" id="vCopy" hidden>Copy</button>
-    <a class="btn sm" href="${dl}">Download</a><button class="btn sm ghost" id="vX" aria-label="Close">✕</button></div>${listHtml.includes("data-")&&listHtml.split("</button>").length>2?`<div class="vtabs">${listHtml}</div>`:""}<div class="vbody" id="vBody">Loading…</div>`;
+    <a class="btn sm" href="${dl}">Download</a><button class="btn sm ghost" id="vX" aria-label="Close">✕</button></div>${items.length>1?vtabs(items):""}<div class="vbody" id="vBody">Loading…</div>`;
   document.body.classList.add("art-open");
   $("#vX").onclick=closeArt;
   const grip=$("#artGrip");grip.onpointerdown=e=>{grip.setPointerCapture(e.pointerId);grip.classList.add("drag")};

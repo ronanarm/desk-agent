@@ -5,6 +5,7 @@ full report (for the operator). Workers never see each other's transcripts.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import subprocess
 import time
@@ -25,7 +26,28 @@ DoneCb = Callable[[dict], Awaitable[None]]
 CONTRACT = (
     "\n\nWhen finished, end with a line starting 'SUMMARY:' and at most 60 words for the operator."
     "\nIf you genuinely cannot continue without the operator, reply with only 'QUESTION: <one question>'."
+    "\nIf some files you made or changed need the operator's eyes, list them before SUMMARY, one per line:"
+    " 'REVIEW: <path relative to the working folder> - <why, under 12 words>'. Only the few that matter, not every file."
 )
+REVIEW_RE = re.compile(r"^[ \t>*-]*\**REVIEW:?\**:?[ \t]*`?([^`\n]+?)`?[ \t]*(?:[-–—][ \t]*([^\n]*))?$", re.M | re.I)
+
+
+def extract_review(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """REVIEW lines the agent flagged, and the text without them."""
+    found = [(m.group(1).strip(), (m.group(2) or "").strip()[:120]) for m in REVIEW_RE.finditer(text or "")]
+    return REVIEW_RE.sub("", text or "").strip(), found
+
+
+def flag_review(files: list[dict], found: list[tuple[str, str]], cwd: str) -> list[dict]:
+    """Mark the flagged files (adding any the run didn't touch but the agent points at) so the UI puts them first."""
+    by = {f["path"]: f for f in files}
+    for path, why in found:
+        path = os.path.normpath(path.lstrip("/")) if not os.path.isabs(path) else os.path.relpath(path, cwd) if cwd else path
+        if path in by:
+            by[path]["review"] = why or "Look at this"
+        elif (f := artifacts.resolve(cwd, path)):
+            by[path] = {"path": path, "status": "edited", "size": f.stat().st_size, "review": why or "Look at this"}
+    return list(by.values())
 # Environment trouble is part of the job, not a reason to stop.
 SNAGS = ("Fix environment snags yourself before calling anything a blocker: a tool that needs a writable temp"
          " or output folder (set TMPDIR, pass an output path inside the project, or create the folder), a missing"
@@ -485,8 +507,10 @@ class TaskOrchestrator:
                 spec.resume, spec.prompt = res.session_id, f"Operator replied: {reply}\nContinue the task.{CONTRACT}"
             else:
                 spec.prompt = f"{prompt}\n\nYou asked: {question}\nOperator replied: {reply}"
-        summary, report = split_summary(res.text)
+        text, flagged = extract_review(res.text)
+        summary, report = split_summary(text)
         files = artifacts.changed(before, await asyncio.to_thread(artifacts.snapshot, cwd)) if before is not None else []
+        files = flag_review(files, flagged, cwd or "")
         await self._complete(rt.id, task, summary, report, provider.name, res.model or model, res.session_id,
                              totals["cost"], totals["tin"], totals["tout"], meta={"turns": res.meta.get("turns"), "artifacts": files})
 
