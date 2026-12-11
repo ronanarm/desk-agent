@@ -62,7 +62,7 @@ services:
     image: caddy:2
     profiles: ["edge"]
     restart: unless-stopped
-    ports: ["80:80", "443:443"]
+    ports: ["80:80", "443:443", "8089:8089"]
     environment:
       DESK_DOMAIN: "${DESK_DOMAIN:-localhost}"
     depends_on:

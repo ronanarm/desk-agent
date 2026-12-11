@@ -12,3 +12,8 @@
 		}
 	}
 }
+
+# Generated pages' own origin (cookies/storage). Set DESK_ARTIFACT_URL=https://<domain>:8089 for the app.
+{$DESK_DOMAIN:localhost}:8089 {
+	reverse_proxy 127.0.0.1:8089
+}

@@ -643,7 +643,9 @@ async def artifact_url(body: ArtifactLinkIn, request: Request) -> dict:
     root = (await _task(body.task_id))["cwd"] if body.task_id else str(_project_root(body.root))
     if not config.ARTIFACT_PORT or not artifacts.resolve(root, body.path):
         return {"url": ""}
-    base = config.ARTIFACT_URL or f"{request.url.scheme}://{request.url.hostname}:{config.ARTIFACT_PORT}"
+    if not config.ARTIFACT_URL and _secure(request):  # an http origin inside an https dashboard is blocked as mixed content
+        return {"url": ""}
+    base = config.ARTIFACT_URL or f"http://{request.url.hostname}:{config.ARTIFACT_PORT}"
     return {"url": f"{base}/a/{artifact_site.mint(root)}/" + "/".join(quote(x) for x in body.path.split("/"))}
 
 

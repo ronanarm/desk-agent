@@ -12,3 +12,11 @@
 		}
 	}
 }
+
+# Generated pages get their own origin (cookies/storage, isolated from the dashboard). Set
+# DESK_ARTIFACT_URL=https://<DESK_DOMAIN>:8089 in .env and publish 8089 on the edge container; without it pages
+# open in the cookie-less sandbox instead.
+{$DESK_DOMAIN:localhost}:8089 {
+	encode zstd gzip
+	reverse_proxy agent:8089
+}
