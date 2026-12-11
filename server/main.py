@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from urllib.parse import quote
 import functools
 import hmac
 import html
@@ -23,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, worktrees
+from . import __version__, agents_hub, artifact_site, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, worktrees
 from . import ext, groups
 from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
@@ -188,12 +190,22 @@ async def lifespan(app: FastAPI):
             logger.info(f"sorted {n} earlier threads into tasks")
     except Exception as exc:  # noqa: BLE001 — sorting old threads is a convenience
         logger.warning(f"task backfill failed: {exc}")
+    art = None
+    if config.ARTIFACT_PORT:
+        import uvicorn
+
+        art = uvicorn.Server(uvicorn.Config(artifact_site.app, host=config.HOST, port=config.ARTIFACT_PORT, log_level="warning"))
+        art.install_signal_handlers = lambda: None
+        bg_art = asyncio.create_task(art.serve())
     bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(update.loop(db, hub)),
           asyncio.create_task(schedules.loop(db, _run_schedule)), asyncio.create_task(projects_home.loop(db))]
     logger.info(f"desk-agent {__version__} on http://{config.HOST}:{config.PORT}")
     if TOKEN:
         logger.info(f"API token required — {'DESK_TOKEN' if config.TOKEN else config.DATA_DIR / 'token'}")
     yield
+    if art:
+        art.should_exit = True
+        await bg_art
     for t in bg:
         t.cancel()
     await ext.stop()
@@ -608,15 +620,31 @@ async def followup_task(task_id: str, body: TextIn) -> dict:
 
 
 @app.get("/api/tasks/{task_id}/files/{path:path}")
-async def task_file(task_id: str, path: str, download: bool = False) -> Response:
+async def task_file(task_id: str, request: Request, path: str, download: bool = False) -> Response:
     t = await _task(task_id)
     f = artifacts.resolve(t["cwd"], path)
     if not f:
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
     # generated pages run in an opaque origin with no network, never as part of the dashboard origin
-    headers["Content-Security-Policy"] = artifacts.CSP
+    headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
     return Response(f.read_bytes(), media_type=artifacts.mime(f), headers=headers)
+
+
+class ArtifactLinkIn(BaseModel):
+    path: str
+    task_id: str = ""
+    root: str = ""
+
+
+@app.post("/api/artifact-url")
+async def artifact_url(body: ArtifactLinkIn, request: Request) -> dict:
+    """Signed link to a page on the separate artifact origin ('' when that origin is off)."""
+    root = (await _task(body.task_id))["cwd"] if body.task_id else str(_project_root(body.root))
+    if not config.ARTIFACT_PORT or not artifacts.resolve(root, body.path):
+        return {"url": ""}
+    base = config.ARTIFACT_URL or f"{request.url.scheme}://{request.url.hostname}:{config.ARTIFACT_PORT}"
+    return {"url": f"{base}/a/{artifact_site.mint(root)}/" + "/".join(quote(x) for x in body.path.split("/"))}
 
 
 @app.get("/api/tasks/{task_id}/events")
@@ -1321,13 +1349,23 @@ async def project_files(root: str, sub: str = "") -> dict:
                          "mtime": e.stat().st_mtime} for e in entries]}
 
 
+@app.get("/api/projects/f/{rid}/{path:path}")
+async def project_file_path(rid: str, request: Request, path: str, download: bool = False) -> Response:
+    """Same as /api/projects/file with the root in the URL path, so a page's relative CSS/JS/images resolve."""
+    try:
+        root = base64.urlsafe_b64decode(rid + "=" * (-len(rid) % 4)).decode()
+    except ValueError:
+        raise HTTPException(404, "file not found or too large")
+    return await project_file(root, request, path, download)
+
+
 @app.get("/api/projects/file")
-async def project_file(root: str, path: str, download: bool = False) -> Response:
+async def project_file(root: str, request: Request, path: str, download: bool = False) -> Response:
     f = artifacts.resolve(str(_project_root(root)), path)
     if not f:
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
-    headers["Content-Security-Policy"] = artifacts.CSP
+    headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
     return Response(f.read_bytes(), media_type=artifacts.mime(f), headers=headers)
 
 

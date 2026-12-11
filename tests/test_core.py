@@ -1,3 +1,4 @@
+import base64
 import json
 import time
 from pathlib import Path
@@ -719,6 +720,17 @@ def test_personal_context_and_files(client):
     lst = client.get("/api/projects/files", params={"root": str(d)}).json()
     assert any(e["name"] == "bank-march.csv" for e in lst["entries"])
     assert "Netflix" in client.get("/api/projects/file", params={"root": str(d), "path": "bank-march.csv"}).text
+    rid = base64.urlsafe_b64encode(str(d).encode()).decode().rstrip("=")
+    page = client.get(f"/api/projects/f/{rid}/bank-march.csv")
+    assert "Netflix" in page.text and "connect-src http://localhost:8088 https:" in page.headers["content-security-policy"]
+    assert client.get(f"/api/projects/f/{rid}/../config.json").status_code == 404
+    from server import artifact_site
+    from fastapi.testclient import TestClient
+    url = client.post("/api/artifact-url", json={"root": str(d), "path": "bank-march.csv"}).json()["url"]
+    assert url and "/a/" in url
+    site = TestClient(artifact_site.app)
+    assert "Netflix" in site.get("/a/" + url.split("/a/", 1)[1]).text
+    assert site.get("/a/bad.token/bank-march.csv").status_code == 403
     assert client.get("/api/projects/files", params={"root": "/etc"}).status_code == 403
     assert client.get("/api/projects/files", params={"root": str(d), "sub": ".."}).status_code == 404
     assert client.get("/api/projects/file", params={"root": str(d), "path": "../config.json"}).status_code == 404

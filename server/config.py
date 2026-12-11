@@ -24,6 +24,10 @@ def _flag(key: str, default: str) -> bool:
 HOST = _env("DESK_HOST", "127.0.0.1")
 PORT = int(_env("DESK_PORT", "8088"))
 TOKEN = _env("DESK_TOKEN", "")
+# Generated pages are served from their own origin (so they get cookies/storage without touching the dashboard's).
+# 0 disables it; ARTIFACT_URL is where browsers reach it when behind a proxy.
+ARTIFACT_PORT = int(_env("DESK_ARTIFACT_PORT", str(PORT + 1)))
+ARTIFACT_URL = _env("DESK_ARTIFACT_URL", "").rstrip("/")
 # Where you reach it through a reverse proxy (Caddy, Tailscale serve…). Setting it requires a token.
 PUBLIC_URL = _env("DESK_PUBLIC_URL", "")
 UPDATE_REPO = _env("DESK_UPDATE_REPO", "ronanarm/desk-agent")

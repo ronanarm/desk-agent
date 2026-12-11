@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 import time
@@ -29,6 +30,8 @@ def serve(args: argparse.Namespace) -> None:
         config.HOST = args.host
     if args.port:
         config.PORT = args.port
+        if not os.environ.get("DESK_ARTIFACT_PORT"):
+            config.ARTIFACT_PORT = args.port + 1
     if args.open:
         import threading
 

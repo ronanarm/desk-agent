@@ -13,9 +13,14 @@ MAX_BYTES = 2_000_000
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv", ".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".sh", ".sql",
             ".go", ".rs", ".java", ".c", ".h", ".cpp", ".rb", ".php", ".xml", ".svg", ".ini", ".env", ".tex", ".ipynb"}
 
-# Interactive pages work (inline scripts, forms, data/blob images) but get no network and no dashboard origin.
-CSP = ("sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; "
-       "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:")
+# Interactive pages run sandboxed (opaque origin: no dashboard cookies or storage) but may load sibling files from
+# this server and call out to the network over https/wss (CDN libs, fonts, external APIs). The opaque origin means
+# 'self' never matches, so the server's origin is named explicitly.
+def csp(origin: str) -> str:
+    net = f"{origin} https:"
+    return (f"sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src {net} 'unsafe-inline' 'unsafe-eval'; "
+            f"style-src {net} 'unsafe-inline'; img-src {net} data: blob:; font-src {net} data:; media-src {net} data: blob:; "
+            f"connect-src {net} wss: data: blob:")
 
 
 def snapshot(root: str) -> dict[str, tuple[float, int]]:

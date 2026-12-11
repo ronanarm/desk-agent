@@ -790,15 +790,15 @@ const fold=(key,title,html)=>`<details class="fold" data-fold="${key}" ${(S.fold
 const goalFiles=gid=>{const m=new Map();tasks().filter(t=>t.goal_id===gid).sort((a,b)=>a.updated_at-b.updated_at).forEach(t=>taskArts(t).forEach(a=>m.set(a.path,{...a,tid:t.id})));return[...m.values()].reverse()};
 function openViewer(id,path){
   const t=S.tasks[id]||{},arts=t.goal_id?goalFiles(t.goal_id):taskArts(t).map(a=>({...a,tid:id}));
-  showFile(fileUrl(id,path),fileUrl(id,path,true),path,arts.map(a=>`<button class="vf ${a.path===path?"on":""}" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}">${esc(a.path.split("/").pop())}</button>`).join(""));
+  showFile(fileUrl(id,path),fileUrl(id,path,true),path,{task_id:id,path},arts.map(a=>`<button class="vf ${a.path===path?"on":""}" data-art="${a.tid}|${esc(a.path)}" title="${esc(a.path)}">${esc(a.path.split("/").pop())}</button>`).join(""));
 }
 function openProjFile(root,path){
   const dir=path.includes("/")?path.slice(0,path.lastIndexOf("/")+1):"";
   const sibs=(S.fentries||[]).filter(e=>!e.dir).map(e=>dir+e.name);
-  showFile(projFileUrl(root,path),projFileUrl(root,path,true),path,sibs.map(f=>`<button class="vf ${f===path?"on":""}" data-pf="${esc(f)}" title="${esc(f)}">${esc(f.split("/").pop())}</button>`).join(""));
+  showFile(projFileUrl(root,path),projFileUrl(root,path,true),path,{root,path},sibs.map(f=>`<button class="vf ${f===path?"on":""}" data-pf="${esc(f)}" title="${esc(f)}">${esc(f.split("/").pop())}</button>`).join(""));
 }
 function closeArt(){document.body.classList.remove("art-open");$("#artpane").innerHTML=""}
-async function showFile(url,dl,path,listHtml){
+async function showFile(url,dl,path,link,listHtml){
   let raw="";const pane=$("#artpane");
   pane.innerHTML=`<div class="artgrip" id="artGrip"></div><div class="vhead"><div class="vtitle mono">${esc(path)}</div><span class="spacer"></span><button class="btn sm" id="vSrc" hidden>Source</button><button class="btn sm" id="vCopy" hidden>Copy</button>
     <a class="btn sm" href="${dl}">Download</a><button class="btn sm ghost" id="vX" aria-label="Close">✕</button></div>${listHtml.includes("data-")&&listHtml.split("</button>").length>2?`<div class="vtabs">${listHtml}</div>`:""}<div class="vbody" id="vBody">Loading…</div>`;
@@ -809,7 +809,9 @@ async function showFile(url,dl,path,listHtml){
   grip.onpointerup=()=>grip.classList.remove("drag");
   const body=$("#vBody"),isHtml=/\.html?$/i.test(path),isMd=/\.md$/i.test(path);
   if(IMG.test(path)){body.innerHTML=`<img src="${url}" alt="${esc(path)}">`;return}
-  const frame=()=>{body.className="vbody fill";body.innerHTML=`<iframe sandbox="allow-scripts allow-forms allow-modals" src="${url}"></iframe>`};
+  let site="";if(isHtml)try{site=(await api("/api/artifact-url",{method:"POST",body:JSON.stringify(link)})).url}catch{}
+  /* its own origin gets cookies and storage; without one the page stays in an opaque sandbox */
+  const frame=()=>{body.className="vbody fill";body.innerHTML=site?`<iframe sandbox="allow-scripts allow-forms allow-modals allow-same-origin" src="${site}"></iframe>`:`<iframe sandbox="allow-scripts allow-forms allow-modals" src="${url}"></iframe>`};
   try{
     if(isHtml)frame();
     const r=await fetch(url);if(!r.ok){body.className="vbody";body.textContent="This file no longer exists or is too large to preview.";return}
@@ -1036,7 +1038,7 @@ async function loadFiles(p,sub){
         <span class="fic">${e.dir?"▸":""}</span><span class="fname">${esc(e.name)}</span><span class="hint">${e.dir?"":(e.size/1024).toFixed(1)+" KB"}</span><span class="hint">${ago(e.mtime)}</span></button>`}).join("")||`<div class="empty">Empty folder.</div>`}</div>`;
   }catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}
 }
-const projFileUrl=(root,path,dl)=>`/api/projects/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}${dl?"&download=1":""}`;
+const projFileUrl=(root,path,dl)=>`/api/projects/f/${btoa(unescape(encodeURIComponent(root))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}/${path.split("/").map(encodeURIComponent).join("/")}${dl?"?download=1":""}`;
 
 /* ---------- chat sessions (like a Claude Code conversation) ---------- */
 const parentOf=t=>(t.meta||{}).parent;
