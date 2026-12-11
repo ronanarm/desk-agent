@@ -43,6 +43,19 @@ def extract_review(text: str) -> tuple[str, list[tuple[str, str]]]:
     return REVIEW_RE.sub("", text or "").strip(), found
 
 
+SHOWN_RE = re.compile(r"`([\w@./-]+\.(?:html?|md|png|jpe?g|gif|svg|webp))`", re.I)
+
+
+def mentioned(text: str, cwd: str, skip: set[str]) -> list[tuple[str, str]]:
+    """Viewable files in the working folder that the reply names but didn't flag, so 'it's open in the chat' always has a button."""
+    out = []
+    for m in SHOWN_RE.finditer(text or ""):
+        path = os.path.normpath(m.group(1))
+        if path not in skip and artifacts.resolve(cwd, path) and path not in dict(out):
+            out.append((path, "Mentioned in the reply"))
+    return out[:3]
+
+
 def flag_review(files: list[dict], found: list[tuple[str, str]], cwd: str) -> list[dict]:
     """Mark the flagged files (adding any the run didn't touch but the agent points at) so the UI puts them first."""
     by = {f["path"]: f for f in files}
@@ -528,7 +541,7 @@ class TaskOrchestrator:
         text, flagged = extract_review(res.text)
         summary, report = split_summary(text)
         files = artifacts.changed(before, await asyncio.to_thread(artifacts.snapshot, cwd)) if before is not None else []
-        files = flag_review(files, flagged, cwd or "")
+        files = flag_review(files, flagged + mentioned(text, cwd or "", {os.path.normpath(p) for p, _ in flagged}), cwd or "")
         await self._complete(rt.id, task, summary, report, provider.name, res.model or model, res.session_id,
                              totals["cost"], totals["tin"], totals["tout"], meta={"turns": res.meta.get("turns"), "artifacts": files})
 

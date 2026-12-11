@@ -1414,3 +1414,12 @@ def test_forks_get_their_own_worktree(client, tmp_path):
     f = client.post(f"/api/tasks/{a['id']}/fork", json={"text": "try it with CSS variables instead"}).json()
     assert f["cwd"] != a["cwd"] and f["meta"]["worktree"]["branch"] != a["meta"]["worktree"]["branch"]
     assert Path(f["cwd"]).parent == Path(a["cwd"]).parent
+
+
+def test_files_named_in_the_reply_become_artifacts(tmp_path):
+    from server import orchestrator
+    (tmp_path / "pick").mkdir()
+    (tmp_path / "pick" / "index.html").write_text("<p>hi</p>")
+    out = orchestrator.mentioned("It's open: `pick/index.html`, also `nope.html` and `../x.html`.", str(tmp_path), set())
+    assert out == [("pick/index.html", "Mentioned in the reply")]
+    assert orchestrator.flag_review([], out, str(tmp_path))[0]["review"] == "Mentioned in the reply"
