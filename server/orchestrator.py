@@ -30,6 +30,9 @@ CONTRACT = (
     "\nIf you genuinely cannot continue without the operator, reply with only 'QUESTION: <one question>'."
     "\nIf some files you made or changed need the operator's eyes, list them before SUMMARY, one per line:"
     " 'REVIEW: <path relative to the working folder> - <why, under 12 words>'. Only the few that matter, not every file."
+    "\nThat is how you show the operator things: files in the working folder open as artifacts in the chat (HTML pages run, interactive,"
+    " and can load sibling files). When asked to show, open or publish something, save it inside the working folder, flag it with REVIEW,"
+    " and say it's open in the chat. Never save a deliverable outside the working folder, and never say you can't open artifacts."
 )
 REVIEW_RE = re.compile(r"^[ \t>*-]*\**REVIEW:?\**:?[ \t]*`?([^`\n]+?)`?[ \t]*(?:[-–—][ \t]*([^\n]*))?$", re.M | re.I)
 
