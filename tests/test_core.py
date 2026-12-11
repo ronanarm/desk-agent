@@ -731,6 +731,11 @@ def test_personal_context_and_files(client):
     site = TestClient(artifact_site.app)
     assert "Netflix" in site.get("/a/" + url.split("/a/", 1)[1]).text
     assert site.get("/a/bad.token/bank-march.csv").status_code == 403
+    (d / "p.html").write_text("<!doctype html><head></head><p>hi</p>")
+    assert client.post("/api/artifact-store", json={"root": str(d), "data": {"ls": {"k": "v"}, "ck": {"c": "1"}}}).json()["ok"]
+    shim = client.get("/api/projects/file", params={"root": str(d), "path": "p.html"}).text
+    assert shim.startswith("<!doctype html><head><script>window.__DESK_STORE={") and '"k": "v"' in shim and "<p>hi</p>" in shim
+    assert "__DESK_STORE" not in client.get("/api/projects/file", params={"root": str(d), "path": "p.html", "download": 1}).text
     assert client.get("/api/projects/files", params={"root": "/etc"}).status_code == 403
     assert client.get("/api/projects/files", params={"root": str(d), "sub": ".."}).status_code == 404
     assert client.get("/api/projects/file", params={"root": str(d), "path": "../config.json"}).status_code == 404

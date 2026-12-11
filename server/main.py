@@ -619,6 +619,26 @@ async def followup_task(task_id: str, body: TextIn) -> dict:
     return public(await orch.followup(task_id, body.value))
 
 
+def _shimmed(f: Path, scope: str, download: bool) -> bytes:
+    data = f.read_bytes()
+    return artifacts.with_shim(data, scope) if f.suffix.lower() in (".html", ".htm") and not download else data
+
+
+class ArtifactStoreIn(BaseModel):
+    task_id: str = ""
+    root: str = ""
+    data: dict
+
+
+@app.post("/api/artifact-store")
+async def artifact_store(body: ArtifactStoreIn) -> dict:
+    scope = f"t:{(await _task(body.task_id))['id']}" if body.task_id else f"p:{_project_root(body.root)}"
+    if len(json.dumps(body.data)) > 1_000_000:
+        raise HTTPException(413, "too large")
+    artifacts.store_put(scope, body.data)
+    return {"ok": True}
+
+
 @app.get("/api/tasks/{task_id}/files/{path:path}")
 async def task_file(task_id: str, request: Request, path: str, download: bool = False) -> Response:
     t = await _task(task_id)
@@ -626,9 +646,9 @@ async def task_file(task_id: str, request: Request, path: str, download: bool = 
     if not f:
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
-    # generated pages run in an opaque origin with no network, never as part of the dashboard origin
+    # generated pages run in an opaque origin, never as part of the dashboard origin
     headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
-    return Response(f.read_bytes(), media_type=artifacts.mime(f), headers=headers)
+    return Response(_shimmed(f, f"t:{t['id']}", download), media_type=artifacts.mime(f), headers=headers)
 
 
 class ArtifactLinkIn(BaseModel):
@@ -1368,7 +1388,7 @@ async def project_file(root: str, request: Request, path: str, download: bool = 
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
     headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
-    return Response(f.read_bytes(), media_type=artifacts.mime(f), headers=headers)
+    return Response(_shimmed(f, f"p:{_project_root(root)}", download), media_type=artifacts.mime(f), headers=headers)
 
 
 @app.get("/api/projects/suggest")

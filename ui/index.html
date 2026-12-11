@@ -797,6 +797,9 @@ function openProjFile(root,path){
   const sibs=(S.fentries||[]).filter(e=>!e.dir).map(e=>dir+e.name);
   showFile(projFileUrl(root,path),projFileUrl(root,path,true),path,{root,path},sibs.map(f=>`<button class="vf ${f===path?"on":""}" data-pf="${esc(f)}" title="${esc(f)}">${esc(f.split("/").pop())}</button>`).join(""));
 }
+/* sandboxed pages can't reach the API; they post their localStorage/cookies here to be saved */
+addEventListener("message",e=>{const f=document.querySelector("#vBody iframe");if(!f||e.source!==f.contentWindow||e.data?.desk!=="store"||!S.artLink)return;
+  const{task_id="",root=""}=S.artLink;api("/api/artifact-store",{method:"POST",body:{task_id,root,data:e.data.data}}).catch(()=>{})});
 function closeArt(){document.body.classList.remove("art-open");$("#artpane").innerHTML=""}
 async function showFile(url,dl,path,link,listHtml){
   let raw="";const pane=$("#artpane");
@@ -807,6 +810,7 @@ async function showFile(url,dl,path,link,listHtml){
   const grip=$("#artGrip");grip.onpointerdown=e=>{grip.setPointerCapture(e.pointerId);grip.classList.add("drag")};
   grip.onpointermove=e=>{if(grip.classList.contains("drag"))document.documentElement.style.setProperty("--artw",Math.max(320,Math.min(innerWidth-460,innerWidth-e.clientX))+"px")};
   grip.onpointerup=()=>grip.classList.remove("drag");
+  S.artLink=link;
   const body=$("#vBody"),isHtml=/\.html?$/i.test(path),isMd=/\.md$/i.test(path);
   if(IMG.test(path)){body.innerHTML=`<img src="${url}" alt="${esc(path)}">`;return}
   let site="";if(isHtml)try{site=(await api("/api/artifact-url",{method:"POST",body:JSON.stringify(link)})).url}catch{}
