@@ -1194,16 +1194,19 @@ async def browser_frame(task_id: str) -> Response:
 
 @app.get("/api/tasks/{task_id}/browser-info")
 async def browser_info(task_id: str) -> dict:
-    page = _browser_session(task_id).page
-    return {"url": page.url, "title": await page.title(),
+    s = _browser_session(task_id)
+    page = s.page
+    return {"url": page.url, "title": await page.title(), "error": s.error,
             "viewport": {"width": config.BROWSER_VIEWPORT[0], "height": config.BROWSER_VIEWPORT[1]}}
 
 
 @app.post("/api/tasks/{task_id}/browser")
 async def browser_input(task_id: str, body: BrowserIn) -> dict:
-    page = _browser_session(task_id).page
+    s = _browser_session(task_id)
+    page = s.page
     try:
         if body.action == "goto" and body.url:
+            s.error = ""
             await page.goto(body.url, wait_until="domcontentloaded", timeout=45000)
         elif body.action == "click" and body.x is not None and body.y is not None:
             await page.mouse.click(body.x, body.y)

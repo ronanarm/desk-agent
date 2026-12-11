@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import HTTPException
+from loguru import logger
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
@@ -46,12 +47,21 @@ def _passkeys() -> list[dict]:
 
 def _state() -> dict:
     d = settings_store.get().get("devices") or {}
-    sessions = [{"id": k, "url": s.page.url if s.page else "", "recording": bool(s.recorder), "agent": k.startswith("b")}
+    sessions = [{"id": k, "url": s.page.url if s.page else "", "recording": bool(s.recorder), "agent": k.startswith("b"), "error": s.error}
                 for k, s in browser.SESSIONS.items()]
     return {"tools": {n: d.get(n, True) is not False for n in devices.NAMES}, "record_web": d.get("record_web", True) is not False,
             "computer": computer.status(), "ffmpeg": recorder.ffmpeg(), "sessions": sessions,
             "recordings": browser.recordings()[:50], "vault": broker.entries(), "passkeys": _passkeys(),
             "trash": broker.trashed(), "trashed_recordings": browser.trashed_recordings()}
+
+
+async def _navigate(s: browser.BrowserSession, url: str) -> None:
+    try:
+        await s.goto(url)
+        s.error = ""
+    except Exception as exc:  # noqa: BLE001
+        s.error = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else type(exc).__name__
+        logger.warning(f"devices: {s.task_id} couldn't load {url}: {s.error}")
 
 
 def setup(app, ctx) -> None:
@@ -112,8 +122,18 @@ def setup(app, ctx) -> None:
 
     @app.post("/api/devices/browser")
     async def open_browser(body: OpenIn) -> dict:
-        s = await browser.open_session(body.url)
-        return {"id": s.task_id, "url": s.page.url}
+        url = body.url.strip()
+        if not url:
+            raise HTTPException(400, "enter the address of the sign-in page")
+        url = url if "://" in url else "https://" + url
+        try:
+            s = await asyncio.wait_for(browser.open_session(), 60)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("devices: the shared browser failed to start")
+            raise HTTPException(500, f"the browser didn't start: {str(exc).strip().splitlines()[0][:300] if str(exc).strip() else type(exc).__name__}")
+        logger.info(f"devices: {s.task_id} opened by hand for {url}")
+        asyncio.create_task(_navigate(s, url))  # answer at once; the live view shows the page loading
+        return {"id": s.task_id, "url": url}
 
     @app.delete("/api/devices/browser/{sid}")
     async def close_browser(sid: str) -> dict:

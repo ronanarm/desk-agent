@@ -45,9 +45,9 @@ function dvDraw(){
       ${s.trashed_recordings.map(n=>`<tr><td class="mono">${esc(n)}<div class="hint">recording · kept 7 days</div></td><td class="x"><button class="btn sm" data-dvrrestore="${esc(n)}">Restore</button></td></tr>`).join("")}</table>`:""}
 
     <h4>Browser</h4>
-    ${s.sessions.length?`<table>${s.sessions.map(b=>`<tr class="${DV.watch===b.id?"sel":""}"><td><b>${esc(b.id)}</b> ${b.agent?"":`<span class="tag">web task</span>`}${b.recording?`<span class="tag on">● recording</span>`:""}<div class="hint mono">${esc(b.url)}</div></td>
+    ${s.sessions.length?`<table>${s.sessions.map(b=>`<tr class="${DV.watch===b.id?"sel":""}"><td><b>${esc(b.id)}</b> ${b.agent?"":`<span class="tag">web task</span>`}${b.recording?`<span class="tag on">● recording</span>`:""}<div class="hint mono">${esc(b.url)}</div>${b.error?`<div class="hint" style="color:var(--bad)">${esc(b.error)}</div>`:""}</td>
       <td class="x"><button class="btn sm" data-dvwatch="${esc(b.id)}">${DV.watch===b.id?"Hide":"Watch"}</button>${b.agent?` <button class="btn sm" data-dvclose="${esc(b.id)}">Close</button>`:""}</td></tr>`).join("")}</table>`:`<p class="hint">No browser open.</p>`}
-    <div class="row"><input class="f" id="dvOpenUrl" placeholder="https://site.com/login" style="flex:1"><button class="btn" id="dvOpen">Open to sign in by hand</button></div>
+    <div class="row"><input class="f" id="dvOpenUrl" placeholder="Sign-in page, e.g. github.com/login" style="flex:1"><button class="btn" id="dvOpen">Open to sign in by hand</button></div>
     <p class="hint">Logins you make here stay in the shared profile, so agents are signed in too.</p>
     <div class="live" id="dvLive"></div>
 
@@ -61,15 +61,23 @@ function dvDraw(){
 async function dvPut(body){try{DV.st=await api("/api/devices",{method:"PUT",body});dvDraw()}catch(e){toast(e.message)}}
 function dvWatch(id){
   const live=$("#dvLive");if(!live)return;
-  live.innerHTML=`<img id="dvImg" alt="browser"><div class="row"><input class="f" id="dvTxt" placeholder="Type into the page (Enter sends)" style="flex:1"><input class="f" id="dvGo" placeholder="Go to URL" style="flex:1"></div>`;
-  const img=$("#dvImg");
-  const tick=async()=>{if(DV.watch!==id||!document.body.contains(img))return;
-    try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${dvTok()}`);if(r.ok)img.src=URL.createObjectURL(await r.blob());else{DV.watch="";return dvLoad()}}catch{}
-    setTimeout(tick,1000)};tick();
+  live.innerHTML=`<div class="hint" id="dvLiveSt">Opening the browser…</div><img id="dvImg" alt="browser"><div class="row"><input class="f" id="dvTxt" placeholder="Type into the page (Enter sends)" style="flex:1"><input class="f" id="dvGo" placeholder="Go to URL" style="flex:1"></div>`;
+  const img=$("#dvImg"),st=$("#dvLiveSt");let n=0,fails=0;
+  const alive=()=>DV.watch===id&&document.body.contains(img);
+  const info=async()=>{try{const i=await api(`/api/tasks/${id}/browser-info`);
+    st.innerHTML=i.error?`<span style="color:var(--bad)">Couldn't load the page: ${esc(i.error)}</span>`:`${esc(i.title||"Loading…")} <span class="mono">${esc(i.url)}</span>`}catch{}};
+  const tick=async()=>{if(!alive())return;
+    try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${dvTok()}`);
+      if(r.ok){img.src=URL.createObjectURL(await r.blob());fails=0}
+      else if(r.status===409||r.status===404){st.textContent="This browser session has closed.";DV.watch="";return dvLoad()}
+      else if(++fails===5)st.innerHTML=`<span style="color:var(--bad)">No picture from the browser (${r.status}): ${esc(((await r.json().catch(()=>({}))).detail)||r.statusText)}. Still retrying…</span>`}
+    catch{}
+    if(n++%3===0)info();setTimeout(tick,1000)};tick();
   const send=b=>post(`/api/tasks/${id}/browser`,b).catch(e=>toast(e.message));
   img.onclick=e=>{const b=img.getBoundingClientRect();send({action:"click",x:(e.clientX-b.left)*img.naturalWidth/b.width,y:(e.clientY-b.top)*img.naturalHeight/b.height})};
   $("#dvTxt").onkeydown=e=>{if(e.key!=="Enter")return;const v=e.target.value;e.target.value="";(v?send({action:"type",text:v}):Promise.resolve()).then(()=>send({action:"key",key:"Enter"}))};
-  $("#dvGo").onkeydown=e=>{if(e.key==="Enter"&&e.target.value.trim())send({action:"goto",url:/^\w+:\/\//.test(e.target.value)?e.target.value.trim():"https://"+e.target.value.trim()})};
+  $("#dvGo").onkeydown=e=>{if(e.key==="Enter"&&e.target.value.trim()){st.textContent="Loading…";send({action:"goto",url:/^\w+:\/\//.test(e.target.value)?e.target.value.trim():"https://"+e.target.value.trim()}).then(info)}};
+  live.scrollIntoView({block:"nearest"});
 }
 
 hook("settings",body=>{
@@ -97,7 +105,9 @@ hook("click",e=>{
   if(t.id==="dvSave"){const body={service:$("#dvSvc").value.trim(),url:$("#dvUrl").value.trim(),username:$("#dvUser").value.trim(),password:$("#dvPass").value,
       totp:$("#dvTotp").value.trim(),note:$("#dvNote").value,reveal:$("#dvReveal").checked};
     post("/api/vault",body).then(r=>{DV.st=r;dvDraw();toast(`Saved ${body.service}`)},x=>toast(x.message));return true}
-  if(t.id==="dvOpen"){const u=$("#dvOpenUrl").value.trim();post("/api/devices/browser",{url:u&&!/^\w+:\/\//.test(u)?"https://"+u:u}).then(r=>{DV.watch=r.id;dvLoad()},x=>toast(x.message));return true}
+  if(t.id==="dvOpen"){const u=$("#dvOpenUrl").value.trim();if(!u){toast("Enter the address of the sign-in page first");$("#dvOpenUrl").focus();return true}
+    t.disabled=true;t.textContent="Opening…";
+    post("/api/devices/browser",{url:u}).then(r=>{DV.watch=r.id;toast(`Browser open: loading ${r.url}`);dvLoad()},x=>{toast(x.message);t.disabled=false;t.textContent="Open to sign in by hand"});return true}
   if(t.id==="dvAccess"){post("/api/devices/computer/access").then(c=>{DV.st.computer=c;dvDraw();toast(c.ok?"Computer use is ready":"Switch desk on in the lists macOS opened, then restart desk")},x=>toast(x.message));return true}
   if(t.id==="dvShot"){t.disabled=true;fetch(`/api/devices/computer/screenshot?x=1${dvTok()}`,{method:"POST",headers:token()?{Authorization:"Bearer "+token()}:{}})
     .then(async r=>{if(!r.ok)throw new Error((await r.json()).detail||r.statusText);DV.shot=URL.createObjectURL(await r.blob());dvDraw()}).catch(x=>{toast(x.message);t.disabled=false});return true}

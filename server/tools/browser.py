@@ -88,6 +88,7 @@ class BrowserSession:
         self._refs: dict[str, tuple[str, str]] = {}
         self.recorder: Optional[PageRecorder] = None
         self.used = time.time()
+        self.error = ""  # the last background navigation failure, shown in the live view
 
     async def start(self, url: str = "") -> None:
         self._use(await (await context()).new_page())
