@@ -84,7 +84,7 @@ def apply() -> dict:
             if _git("status", "--porcelain", "--untracked-files=no"):
                 return {"ok": False, "output": "You have local changes; commit or stash them, then update."}
             log.append(_git("pull", "--ff-only", timeout=120))
-            extras = ",".join(x for x, mod in (("browser", "playwright"), ("voice", "faster_whisper")) if importlib.util.find_spec(mod))
+            extras = ",".join(x for x, mod in (("browser", "playwright"), ("computer", "PIL"), ("voice", "faster_whisper")) if importlib.util.find_spec(mod))
             target = f".[{extras}]" if extras else "."
             cmd = (["uv", "pip", "install", "-q", "--python", sys.executable, "-e", target] if shutil.which("uv")
                    else [sys.executable, "-m", "pip", "install", "-q", "-e", target])
@@ -93,6 +93,9 @@ def apply() -> dict:
         r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=900)
         if r.returncode:
             return {"ok": False, "output": "\n".join(log + [(r.stderr or r.stdout)[-400:]])}
+        if importlib.util.find_spec("playwright"):  # a newer Playwright needs its own Chromium build
+            b = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], cwd=ROOT, capture_output=True, text=True, timeout=900)
+            log.append("browser: up to date" if not b.returncode else f"browser install failed: {(b.stderr or b.stdout)[-200:]}")
         _cache["data"] = None
         return {"ok": True, "output": "\n".join(log) or "updated"}
     except Exception as exc:  # noqa: BLE001

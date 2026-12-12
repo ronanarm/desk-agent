@@ -106,8 +106,8 @@ hook("click",e=>{
       totp:$("#dvTotp").value.trim(),note:$("#dvNote").value,reveal:$("#dvReveal").checked};
     post("/api/vault",body).then(r=>{DV.st=r;dvDraw();toast(`Saved ${body.service}`)},x=>toast(x.message));return true}
   if(t.id==="dvOpen"){const u=$("#dvOpenUrl").value.trim();if(!u){toast("Enter the address of the sign-in page first");$("#dvOpenUrl").focus();return true}
-    t.disabled=true;t.textContent="Opening…";
-    post("/api/devices/browser",{url:u}).then(r=>{DV.watch=r.id;toast(`Browser open: loading ${r.url}`);dvLoad()},x=>{toast(x.message);t.disabled=false;t.textContent="Open to sign in by hand"});return true}
+    t.disabled=true;t.textContent="Opening…";const slow=setTimeout(()=>{t.textContent="Installing the browser, this takes a minute or two…"},8000);
+    post("/api/devices/browser",{url:u}).then(r=>{clearTimeout(slow);DV.watch=r.id;toast(`Browser open: loading ${r.url}`);dvLoad()},x=>{clearTimeout(slow);toast(x.message);t.disabled=false;t.textContent="Open to sign in by hand"});return true}
   if(t.id==="dvAccess"){post("/api/devices/computer/access").then(c=>{DV.st.computer=c;dvDraw();toast(c.ok?"Computer use is ready":"Switch desk on in the lists macOS opened, then restart desk")},x=>toast(x.message));return true}
   if(t.id==="dvShot"){t.disabled=true;fetch(`/api/devices/computer/screenshot?x=1${dvTok()}`,{method:"POST",headers:token()?{Authorization:"Bearer "+token()}:{}})
     .then(async r=>{if(!r.ok)throw new Error((await r.json()).detail||r.statusText);DV.shot=URL.createObjectURL(await r.blob());dvDraw()}).catch(x=>{toast(x.message);t.disabled=false});return true}

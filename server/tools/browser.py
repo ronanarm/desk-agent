@@ -11,6 +11,7 @@ import base64
 import itertools
 import os
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -50,18 +51,46 @@ async def context() -> Any:
         from playwright.async_api import async_playwright
 
         pw = await async_playwright().start()
-        ctx = await pw.chromium.launch_persistent_context(
+        launch = lambda: pw.chromium.launch_persistent_context(  # noqa: E731
             user_data_dir=str(config.BROWSER_PROFILE),
             headless=config.WEB_HEADLESS,
             viewport={"width": config.BROWSER_VIEWPORT[0], "height": config.BROWSER_VIEWPORT[1]},
             args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"],
         )
+        try:
+            try:
+                ctx = await launch()
+            except Exception as exc:  # noqa: BLE001
+                if "Executable doesn't exist" not in str(exc):
+                    raise
+                # Playwright was upgraded without its matching browser build (e.g. by an update): fetch it and retry.
+                await install_chromium()
+                ctx = await launch()
+        except Exception:
+            await pw.stop()
+            raise
         ctx.on("close", lambda *_: _browser.clear())
         ctx.on("page", lambda p: asyncio.ensure_future(passkeys.attach(p)))
         for p in ctx.pages:
             await passkeys.attach(p)
         _browser.update(pw=pw, context=ctx)
         return ctx
+
+
+async def install_chromium() -> str:
+    """`playwright install chromium` for this Python (with system libraries when running as root on Linux)."""
+    cmd = [sys.executable, "-m", "playwright", "install", *(["--with-deps"] if sys.platform.startswith("linux") and os.geteuid() == 0 else []), "chromium"]
+    logger.info("browser: Chromium for this Playwright version is missing; installing it")
+    p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    try:
+        out = (await asyncio.wait_for(p.communicate(), 900))[0].decode(errors="replace")
+    except asyncio.TimeoutError:
+        p.kill()
+        raise RuntimeError("installing Chromium took more than 15 minutes; run: .venv/bin/python -m playwright install chromium")
+    if p.returncode:
+        raise RuntimeError(f"couldn't install Chromium ({out.strip()[-300:]}); run: .venv/bin/python -m playwright install chromium")
+    logger.info("browser: Chromium installed")
+    return out
 
 
 async def shutdown() -> None:

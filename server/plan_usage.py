@@ -92,15 +92,18 @@ def used_last_day(now: Optional[float] = None) -> Optional[float]:
     hist = _load()["history"]
     if not hist:
         return None
-    cur_at, cur, cur_reset = hist[-1]
+    cur_at, cur, _ = hist[-1]
     if now - cur_at > 86400:
         return None
-    # the earliest reading in the last 24 h of the same weekly window is the baseline; a window that
-    # reset inside the last day started from zero
-    same = [h for h in hist if h[0] >= now - 86400 and h[2] == cur_reset]
-    if any(h[0] >= now - 86400 and h[2] != cur_reset for h in hist):
+    # baseline: the last reading from before the 24 h cutoff, else the earliest inside it. Only readings
+    # of the same weekly window count (reset times jitter by seconds, so compare to the hour); a window
+    # that reset inside the last day started from zero.
+    win = lambda h: round((h[2] or 0) / 3600)  # noqa: E731
+    mine = [h for h in hist if win(h) == win(hist[-1])]
+    if len(mine) < len(hist) and mine[0][0] > now - 86400:
         return max(0.0, cur)
-    base = same[0][1] if same else cur
+    old = [h for h in mine if h[0] < now - 86400]
+    base = (old[-1] if old else mine[0])[1]
     return max(0.0, cur - base)
 
 

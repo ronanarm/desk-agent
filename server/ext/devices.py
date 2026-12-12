@@ -127,7 +127,7 @@ def setup(app, ctx) -> None:
             raise HTTPException(400, "enter the address of the sign-in page")
         url = url if "://" in url else "https://" + url
         try:
-            s = await asyncio.wait_for(browser.open_session(), 60)
+            s = await asyncio.wait_for(browser.open_session(), 960)  # covers a first-run Chromium install
         except Exception as exc:  # noqa: BLE001
             logger.exception("devices: the shared browser failed to start")
             raise HTTPException(500, f"the browser didn't start: {str(exc).strip().splitlines()[0][:300] if str(exc).strip() else type(exc).__name__}")
