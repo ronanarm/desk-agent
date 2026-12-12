@@ -33,6 +33,8 @@ def test_classify_and_tier():
     assert classify("fix the bug in my python script") == "code"
     assert classify("research the latest news on fusion") == "research"
     assert classify("log in to the portal and download my invoice") == "web"
+    assert classify("log in to the portal and download my invoice", cwd="/proj") == "code"
+    assert classify("each dungeon gets a unique entrance portal") == "ask"
     assert classify("what is 2+2") == "ask"
     assert pick_tier("what is 2+2", "ask") == "fast"
     assert pick_tier("design a comprehensive architecture", "code") == "deep"

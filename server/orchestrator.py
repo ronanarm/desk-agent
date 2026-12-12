@@ -117,7 +117,7 @@ FULL_SYSTEMS = {
 }
 
 WEB_HINTS = ("log in", "login", "sign in", "fill out", "fill in", "submit the form", "book a", "order ", "checkout",
-             "click on", "on the website", "in the browser", "open the site", "download from", "portal")
+             "click on", "on the website", "in the browser", "open the site", "download from")
 CODE_HINTS = ("code", "repo", "refactor", "bug", "implement", "unit test", "function", "script", "commit",
               "compile", "python", "typescript", "javascript", "rust", "golang", "pull request", "build a", "fix the")
 RESEARCH_HINTS = ("research", "find out", "look up", "latest", "news", "compare", "price", "current", "today",
@@ -130,7 +130,7 @@ RISKY_RE = re.compile(
     r"delete|purchase|buy|pay|transfer|wire|git push|force[- ]push|merge|drop table|rm -rf|unsubscribe|post (to|on))\b", re.I)
 
 
-def classify(text: str) -> str:
+def classify(text: str, cwd: str = "") -> str:
     t = f" {text.lower()} "
     scores = {
         "web": sum(re.search(rf"\b{re.escape(h.strip())}\b", t) is not None for h in WEB_HINTS) * 1.2,
@@ -138,6 +138,8 @@ def classify(text: str) -> str:
         "research": sum(h in t for h in RESEARCH_HINTS),
     }
     kind, score = max(scores.items(), key=lambda kv: kv[1])
+    if kind == "web" and cwd:  # the browser-only worker can't see a project; the agent there has the browser too
+        return "code"
     return kind if score > 0 else "ask"
 
 
@@ -245,6 +247,8 @@ class TaskOrchestrator:
                 else:
                     meta.update(missing_cwd=cwd, cwd_candidates=cands[:6])
                     cwd = ""
+        if kind == "web" and cwd:  # also follow-ups of threads filed as web before
+            kind = "code"
         task = await self.db.create_task(
             prompt, kind, tier=tier, provider=provider, title=(title or _title(prompt))[:120], goal_id=goal_id,
             cwd=cwd, session_id=resume, meta={**meta, "requested_provider": provider},
