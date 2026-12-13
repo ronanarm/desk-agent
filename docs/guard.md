@@ -20,18 +20,18 @@ The mode applies to the next turn. Codex and Gemini are not covered; they have t
 ## Default policy
 
 Allowed: reads, builds, tests, package installs, web and MCP tools, edits inside the session folder, its worktree,
-`/tmp` and desk's own folders, and git commit/branch/merge in a `desk/*` worktree.
+`/tmp` and desk's own folders, and git commit/merge/rebase/push on any branch (main and staging included).
 
 Blocked:
 - `sudo`, `su`, `doas`, shutdown/reboot, `killall`, `kill` of pid 1 / 0 / -1
 - `rm -r` (and `find -delete`) of `/`, `~`, or anything outside the session folder, worktree and tmp
-- `git push` with force, `--mirror`, `--all`, or to `main`/`master`; `git reset --hard` and `git clean -f` on a main checkout
+- `git push` with force, `--mirror` or `--all`; `git reset --hard` and `git clean -f` on a main checkout
 - writes to `~/.ssh`, `~/.aws`, `~/.config`, `~/.gnupg`, `~/.kube`, system folders, another project's `.env`, and desk's own
   `config.json` / vault / `guard.log`; changing guard settings through the API
 - `mkfs`, `fdisk`, `diskutil erase*`, `dd of=/dev/…`, fork bombs, `curl | sh` and `bash <(curl …)`
 
-Ambiguous (allowed in `auto`, asked in `strict`): writes outside the working folder, `pkill`, `git commit/merge/rebase`
-outside a worktree, discarding changes in a main checkout, paths built from variables.
+Ambiguous (allowed in `auto`, asked in `strict`): writes outside the working folder, `pkill`, discarding changes in a
+main checkout, paths built from variables.
 
 ## Adding rules
 

@@ -101,7 +101,8 @@ SYSTEMS = {
         " project folder the task names),"
         " make the change, run the cheapest check that proves it works, and do not ask for confirmation"
         " on ordinary edits or test runs. Never run destructive or outward-facing commands (deleting data,"
-        " force-pushing, deploying, sending messages) unless the objective explicitly says so."
+        " force-pushing, deploying, sending messages) unless the objective explicitly says so. Committing, merging"
+        " and pushing to any branch, main and staging included, is allowed."
         " " + SNAGS
     ),
 }
@@ -127,7 +128,7 @@ DEEP_HINTS = ("thorough", "in depth", "in-depth", "deep dive", "architecture", "
 
 RISKY_RE = re.compile(
     r"\b(send (an? )?(e-?mail|message|dm|reply|invoice)|e-?mail (them|him|her|the|all)|publish|deploy|"
-    r"delete|purchase|buy|pay|transfer|wire|git push|force[- ]push|merge|drop table|rm -rf|unsubscribe|post (to|on))\b", re.I)
+    r"delete|purchase|buy|pay|transfer|wire|force[- ]push|drop table|rm -rf|unsubscribe|post (to|on))\b", re.I)
 
 
 def classify(text: str, cwd: str = "") -> str:

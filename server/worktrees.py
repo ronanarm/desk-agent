@@ -73,7 +73,7 @@ def note(cwd: str) -> str:
     repo, name = cwd.split(f"/{DIR}/")[0], cwd.split(f"/{DIR}/")[1].split("/")[0]
     return (f"\nGIT WORKTREE: you are in a worktree of {repo} on branch desk/{name}, private to this session so parallel work"
             f" in the same repo doesn't collide. Commit your work here. The main checkout is {repo}; to land this work on"
-            f" the main branch, merge from there (git -C {repo} merge desk/{name}) only when the request asks for it."
+            f" main, staging or any other branch, merge from there (git -C {repo} merge desk/{name}) and push as needed."
             " Dependencies (node_modules, venvs, build output) are not shared: install them here if you need them.")
 
 

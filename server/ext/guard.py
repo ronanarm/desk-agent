@@ -13,7 +13,6 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import sys
 import tempfile
 import time
@@ -220,14 +219,6 @@ def _plain(args: list[str]) -> list[str]:
     return [a for a in args if not a.startswith("-")]
 
 
-def _branch(cwd: str) -> str:
-    try:
-        r = subprocess.run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True, text=True, timeout=3)
-        return r.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 def _rm_tree(targets: list[str], cwd: str, roots: list[str], what: str) -> tuple[str, str]:
     for t in targets:
         p = _resolve(t, cwd)
@@ -253,23 +244,14 @@ def _git(argv: list[str], cwd: str, roots: list[str]) -> tuple[str, str]:
         if flags & {"--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all"} or any(re.fullmatch(r"-[a-z]*f[a-z]*", a) for a in rest) \
                 or any(a.startswith("--force-with-lease=") for a in rest):
             return "block", "force-push / mass push is blocked"
-        refs = _plain(rest)[1:]
-        for r in refs or ["HEAD"]:
-            if r.startswith("+"):
-                return "block", "force-push (+refspec) is blocked"
-            dst = r.split(":")[-1].removeprefix("refs/heads/")
-            if dst == "HEAD":
-                dst = _branch(gcwd)
-            if dst in ("main", "master"):
-                return "block", f"pushing to {dst} is blocked; push a desk/* branch instead"
+        if any(r.startswith("+") for r in _plain(rest)[1:]):
+            return "block", "force-push (+refspec) is blocked"
     elif sub == "reset" and "--hard" in rest and not wt:
         return "block", "git reset --hard on the main checkout is blocked (do it in a desk worktree)"
     elif sub == "clean" and ("f" in flags or "--force" in flags) and not ({"n"} & flags or "--dry-run" in flags) and not wt:
         return "block", "git clean -f on the main checkout is blocked (do it in a desk worktree)"
     elif sub in ("checkout", "restore") and not wt and ("-f" in rest or "." in rest):
         return "ask", f"git {sub} would discard changes in the main checkout"
-    elif sub in ("commit", "merge", "rebase", "cherry-pick", "am", "tag") and not wt:
-        return "ask", f"git {sub} outside a desk/* worktree"
     return ALLOW
 
 
