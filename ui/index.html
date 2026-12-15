@@ -12,6 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="Desk" />
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("desk_theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch{}</script>
 <style>
 :root{--bg:#faf9f5;--bg2:#f1efe8;--panel:#fff;--panel2:#f3f1ea;--line:#e6e3d9;--hair:#1f1e1d;--fg:#1f1e1d;--dim:#6b675e;--faint:#9a968b;
   --accent:#c4623f;--accent2:#c4623f;--ok:#2f8f5b;--warn:#c98a1b;--bad:#c0392b;--run:#3b6fd4;--r:12px;--shadow:0 2px 14px rgba(40,30,10,.07);--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;color-scheme:light}
@@ -513,6 +514,139 @@ button.tag{cursor:pointer}button.tag:hover{border-color:var(--accent);color:var(
 .pal-list .ph{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);padding:8px 10px 4px}
 .pal-foot{border-top:1px solid var(--line);padding:7px 14px;font-size:11.5px;color:var(--faint);display:flex;gap:14px}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:13.5px;margin-top:10px}.keys .kbd{justify-self:start}
+/* ---------- Claude Code skin: the desktop app's palette, sidebar, transcript and composer ---------- */
+:root{--bg:#faf9f5;--bg2:#f5f4ed;--panel:#fff;--panel2:#f0eee6;--line:#e8e6dc;--fg:#141413;--dim:#5e5d59;--faint:#8f8d85;--accent:#c6613f;--accent2:#d97757;
+  --ok:#2f7d4f;--warn:#b8791a;--bad:#b53b2a;--run:#c6613f;--ubub:#f0eee6;--s2:#6a9bcc;--hov:rgba(20,20,19,.05);--sel:rgba(20,20,19,.08);--r:12px;
+  --shadow:0 1px 2px rgba(20,20,19,.04),0 4px 16px rgba(20,20,19,.04);--sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;--serif:ui-serif,"Iowan Old Style","Tiempos Text",Georgia,serif}
+[data-theme=dark]{--bg:#262624;--bg2:#1f1e1d;--panel:#30302e;--panel2:#3a3936;--line:#3e3d39;--fg:#faf9f5;--dim:#c2c0b6;--faint:#8f8d85;--accent:#d97757;--accent2:#d97757;
+  --ok:#5db082;--warn:#e0a743;--bad:#e8705f;--run:#d97757;--ubub:#141413;--hov:rgba(250,249,245,.05);--sel:rgba(250,249,245,.08);--shadow:0 1px 2px rgba(0,0,0,.2),0 4px 16px rgba(0,0,0,.18)}
+body{font-family:var(--sans);font-size:15px;letter-spacing:-.003em}
+:root{accent-color:var(--accent)}
+input.f,select.f,textarea.f{background:var(--panel);border-color:var(--line)}
+::selection{background:color-mix(in srgb,var(--accent) 28%,transparent)}
+h1{font-weight:600;letter-spacing:-.015em}
+.btn,input.f,select.f,textarea.f{border-radius:8px}
+.btn{background:var(--panel);border:1px solid var(--line);font-weight:500}.btn:hover{border-color:color-mix(in srgb,var(--fg) 22%,var(--line));background:var(--panel)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{filter:none;background:color-mix(in srgb,var(--accent) 88%,#000)}
+.btn.ghost{background:none;border-color:transparent}.btn.ghost:hover{background:var(--hov);border-color:transparent}
+input.f:focus,select.f:focus,textarea.f:focus{border-color:color-mix(in srgb,var(--fg) 30%,var(--line))}
+.card,.pcard,.gcard,.trow,.acard,.stat,.ucard,.set,.flist,.bcol,.gstate,.ask,.plan,.planbar{border-radius:12px}
+.card:hover,.pcard:hover,.gcard:hover,.trow:hover,.acard:hover,.bcard:hover,.chip:hover,.newchat:hover,.frow:hover{border-color:color-mix(in srgb,var(--fg) 22%,var(--line));box-shadow:none}
+.chip{border-radius:8px;background:var(--panel)}.chip.on{background:var(--sel);border-color:color-mix(in srgb,var(--fg) 25%,var(--line))}
+/* sidebar */
+nav{background:var(--bg2);border-right:1px solid var(--line);padding:12px 8px}
+.brand{font-size:16px;font-weight:600;gap:8px;padding:4px 8px 14px}
+.logo{width:auto;height:auto;background:none;border-radius:0;color:var(--accent);font-size:20px;line-height:1}.logo::before{content:"✻"}
+.navtools{gap:4px;margin:0 0 6px}
+.newchat{border:0;background:none;border-radius:8px;padding:7px 8px;margin:0;font-weight:500;font-size:14px;color:var(--fg);gap:10px}
+.newchat:hover{background:var(--hov)}.newchat .pl{width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:14px;line-height:1;flex:none}
+.navtools .iconbtn2{border:0;background:none;border-radius:8px;color:var(--faint)}.navtools .iconbtn2:hover{background:var(--hov);color:var(--fg)}
+.nav-item{border-radius:8px;padding:6px 8px;font-size:14px;color:var(--fg)}.nav-item:hover{background:var(--hov)}.nav-item.on{background:var(--sel)}
+.nav-item .n,.pj .n,.pcard .pn1 .n{background:var(--accent);color:#fff}
+.snav-h,.navsec{font-size:12px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--faint);padding:14px 8px 4px}
+.snav-h .seg{background:none;border:0}.snav-h .seg button{font-size:11.5px;padding:1px 7px;border-radius:6px}.snav-h .seg button.on{background:var(--sel);box-shadow:none}
+.pj{border-radius:8px;font-weight:500;color:var(--dim);padding:5px 8px}.pj:hover{background:var(--hov)}
+.srow{border-radius:8px;padding:6px 8px 6px 22px;font-size:13.5px;color:var(--fg)}.srow:hover{background:var(--hov)}.srow.on{background:var(--sel)}
+.srow .sa{color:var(--faint)}
+.sg.run::before{border-color:color-mix(in srgb,var(--accent) 25%,transparent);border-top-color:var(--accent)}.sg.unread::before{background:var(--accent)}
+.nav-foot{border-top:0;padding:10px 8px 2px;gap:4px;color:var(--faint)}
+.nav-foot .execs{opacity:.85}
+/* top usage strip */
+.gbar{height:32px;border-bottom:1px solid var(--line);color:var(--faint);gap:18px}.gbar b{font-weight:500}
+/* pages */
+.page{max-width:800px}.page.wide{max-width:1080px}
+.blank h1,.page.wide>h1:first-child{font-family:var(--serif);font-weight:400;font-size:34px;letter-spacing:-.02em}
+.page.wide>h1:first-child::before,.blank h1::before{content:"✻ ";color:var(--accent)}
+.stat .v{font-weight:500}
+.empty{border-style:solid;background:none}
+/* session header: a quiet sticky bar like the app's title row */
+#shead{position:sticky;top:0;z-index:4;background:var(--bg);margin:-26px -32px 14px;padding:12px 32px 10px;border-bottom:1px solid var(--line)}
+.shead{margin:0;align-items:center}.shead .sttl{font-size:15px;font-weight:600;letter-spacing:-.005em}
+.smeta{margin-top:3px;gap:4px}.tag{border:0;background:var(--panel2);border-radius:6px;padding:1px 7px;font-size:11.5px}
+button.tag:hover{background:var(--sel);color:var(--fg)}
+.sact .btn{border-color:transparent;background:none}.sact .btn:hover{background:var(--hov)}
+/* transcript */
+.thread{gap:22px}
+.u{background:var(--ubub);border-radius:14px;padding:9px 14px;max-width:78%;line-height:1.5}
+.a{gap:4px}
+.mh{font-size:11.5px;color:var(--faint);opacity:0;transition:opacity .15s}.a.turn:hover .mh,.a.turn:last-child .mh{opacity:1}
+.mh .dot{width:6px;height:6px}
+.md{line-height:1.65}.md p{margin:0 0 10px}.md>:last-child{margin-bottom:0}
+.a .md h1,.a .md h2,.serif{font-family:var(--sans)}
+.md h1{font-size:18px}.md h2{font-size:16.5px}.md h3,.md h4{font-size:15px}.md h1,.md h2,.md h3,.md h4{font-weight:600;margin:16px 0 6px}
+.md pre{background:var(--panel2);border:0;border-radius:8px;padding:10px 12px;font-size:12.5px;line-height:1.55}
+.md code{background:var(--panel2);color:var(--fg);border-radius:4px;padding:1px 4px;font-size:.88em}
+.md a{color:var(--accent);text-decoration:underline;text-underline-offset:2px;text-decoration-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.md table{border-radius:8px}.md th{background:var(--panel2);font-weight:600}
+/* activity: compact tool rows */
+.act{border-left:0;padding-left:0;margin:2px 0 6px}
+.act>summary{font-size:13px;color:var(--faint);gap:6px}.act>summary::before{font-size:9px}
+.act[open]>.sx{border-left:1px solid var(--line);margin-left:3px;padding-left:12px}
+.sx{margin:2px 0}.sx.txt{color:var(--dim);font-size:13.5px}
+.sx.tool>summary{gap:8px;padding:2px 0}
+.sx.tool>summary::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--faint);flex:none;margin-right:2px}
+.sx.tool.ok>summary::before{background:var(--ok)}.sx.tool.bad>summary::before{background:var(--bad)}.sx.tool.run>summary::before{background:var(--accent);animation:pulse 1.2s infinite}
+.sx.tool .tn{font-weight:600;font-size:13px;color:var(--fg)}.sx.tool .tsv{color:var(--faint);font-weight:400;font-size:12px;flex:none}
+.sx.tool .ti2{font-size:12px;color:var(--dim)}.sx.tool .ts2{display:none}
+.sx.tool pre{background:var(--panel2);border:0;border-radius:8px}.sx.tool pre.err{background:color-mix(in srgb,var(--bad) 10%,var(--panel2))}
+/* working indicator: Claude Code's spinner */
+.think{gap:8px;color:var(--accent);font-size:14px}
+.think .spk{display:inline-block;width:14px;text-align:center;color:var(--accent)}
+@keyframes spk{0%{content:"·"}16%{content:"✢"}33%{content:"✳"}50%{content:"✶"}66%{content:"✻"}83%{content:"✽"}}
+.think .spk::before{content:"✻";animation:spk 1.2s steps(1) infinite}
+.think span{color:var(--dim);font-family:var(--sans);font-size:13.5px;margin-left:0}
+/* questions, plans, cards */
+.ask{border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow);padding:14px 16px}
+.ask .answer{flex-wrap:wrap}
+.ask .answer.opts{flex-direction:column;align-items:stretch;gap:4px}
+.answer.opts .btn{text-align:left;display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--panel2);border-color:transparent;white-space:normal}
+.answer.opts .btn:hover{border-color:var(--accent);background:var(--panel2)}
+.answer.opts .onum{width:20px;height:20px;border-radius:6px;background:var(--panel);color:var(--dim);display:grid;place-items:center;font-size:11.5px;flex:none}
+.plan{border:1px solid var(--line);background:var(--panel);padding:10px 14px;margin-top:12px}
+.plan .ph{text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:500;color:var(--faint)}
+.plan .pi{align-items:center;gap:10px;padding:3px 0;font-size:13.5px}
+.plan .pc{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--faint);display:grid;place-items:center;font-size:9px;color:#fff}
+.plan .pi.completed{text-decoration:none;color:var(--faint)}.plan .pi.completed .pc{background:var(--accent);border-color:var(--accent)}
+.plan .pi.in_progress{font-weight:500}.plan .pi.in_progress .pc{border-color:color-mix(in srgb,var(--accent) 25%,transparent);border-top-color:var(--accent);animation:spin .8s linear infinite}
+.planbar{background:var(--panel);border-color:var(--line)}
+.acard{padding:10px 12px;background:var(--panel)}.acard .ai{border-radius:8px;background:var(--panel2);color:var(--dim)}.acard.rv{border-color:var(--line)}
+.acard .ao{color:var(--dim)}.rvb{color:var(--accent)}
+.tacts{gap:2px}.tacts button{border-radius:6px}.tacts button:hover{background:var(--hov)}
+.pill{border-radius:6px}
+/* composer */
+.footbar{padding:4px 32px calc(16px + env(safe-area-inset-bottom))}.dock-in{max-width:800px}
+.composer{border-radius:20px;border:1px solid var(--line);box-shadow:0 1px 2px rgba(20,20,19,.03),0 6px 24px rgba(20,20,19,.06);padding:14px 14px 10px 16px}
+[data-theme=dark] .composer{box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.composer:focus-within{border-color:color-mix(in srgb,var(--fg) 22%,var(--line))}
+.composer textarea{font-size:15.5px}
+.crow{gap:4px;margin-top:10px}
+.ctl{border:0;background-color:transparent;border-radius:8px;padding:4px 22px 4px 8px;font-size:13px;color:var(--dim);background-position:calc(100% - 11px) 55%,calc(100% - 7px) 55%}
+.ctl:hover,.ctl:focus{background-color:var(--hov);color:var(--fg)}.ctl.plan{color:var(--accent)}.ctl.full{color:var(--dim)}
+.tog{border:0;background:none;border-radius:8px;padding:4px 8px;font-size:13px}.tog:hover{background:var(--hov);color:var(--fg)}
+.tog.on{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);border:0}
+.send{width:32px;height:32px;border-radius:8px;font-size:16px;font-weight:600;background:var(--accent)}.send:hover{background:color-mix(in srgb,var(--accent) 88%,#000)}
+.send:disabled{opacity:.35}
+.stopb{width:32px;height:32px;border-radius:8px;border:0;background:var(--fg);color:var(--bg);font-size:10px}.stopb:hover{color:var(--bg);opacity:.85}
+.crow .hint{margin-right:4px}.kbd{border-radius:4px}
+.seg{border:0;background:var(--panel2);border-radius:8px}.seg button{border-radius:6px}.seg button.on{box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.slash,.ctx,.pal-box{border-radius:12px;box-shadow:0 8px 30px rgba(20,20,19,.12)}.slash code{color:var(--fg)}
+.slash button.on,.pal-list button.on,.ctx button:hover{background:var(--sel)}
+.tolatest{border-radius:50%}
+/* panes and dialogs */
+.artpane{background:var(--bg)}.vtabs,.vlist{background:var(--bg2)}
+.mbox{border-radius:16px}
+.drawer{background:var(--bg)}
+.toast{border-radius:10px;background:var(--fg);color:var(--bg);border:0}
+@media(max-width:800px){
+  #shead{margin:-14px -14px 10px;padding:6px 14px}
+  #shead .sttl{display:none}.shead{gap:6px}.smeta{flex-wrap:nowrap;overflow-x:auto;margin:0;scrollbar-width:none}.smeta::-webkit-scrollbar{display:none}
+  .sact{gap:0}.sact .btn{padding:6px 8px}
+  .crow{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.crow::-webkit-scrollbar{display:none}.crow>*{flex:none}.crow .ctl{max-width:60vw}
+  .crow .send,.crow .stopb{position:sticky;right:0;box-shadow:-10px 0 8px var(--panel)}.crow .stopb{right:38px}.crow .spacer{flex:1}
+  .footbar{padding:4px calc(10px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left))}
+  .composer{border-radius:18px}.mh{opacity:1}
+  .blank h1,.page.wide>h1:first-child{font-size:27px}
+}
 </style>
 </head>
 <body>
@@ -520,7 +654,7 @@ button.tag{cursor:pointer}button.tag:hover{border-color:var(--accent);color:var(
   <div class="scrim" id="navScrim"></div><!-- inside the fixed shell so it stacks under the menu, not over it -->
   <nav id="nav">
     <div class="brand"><div class="logo"></div>desk<button class="iconbtn navx" id="navX" aria-label="Close menu">✕</button></div>
-    <div class="navtools"><button class="newchat" id="newChat" title="New session (C)">＋ New session</button><button class="iconbtn2" id="palBtn" title="Search sessions, projects and actions">⌘K</button></div>
+    <div class="navtools"><button class="newchat" id="newChat" title="New session (C)"><span class="pl">+</span>New session</button><button class="iconbtn2" id="palBtn" title="Search sessions, projects and actions">⌘K</button></div>
     <button class="nav-item on" data-view="home">Inbox <span class="n" id="nAttn" hidden></span></button>
     <div class="snav-h">Sessions<span class="spacer"></span><div class="seg" id="sfilt"><button data-sf="all">All</button><button data-sf="active">Active</button></div></div>
     <div id="sessNav"></div>
@@ -652,7 +786,7 @@ function connect(){
     else if(m.type==="deleted"){forget(m.ids)}
     else if(m.type==="ext"){hooks("ws",m)}
     else if(m.type==="step"){const cur=S.view==="session"&&S.tasks[m.id]&&rootOf(S.tasks[m.id]).id===S.sess;if(cur&&!S.steps[m.id])S.steps[m.id]=[];if(S.steps[m.id]){S.steps[m.id].push(m.step);if(cur)schedule()}}
-    else if(m.type==="progress"){S.progress[m.id]=m.text;const el=document.querySelector(`[data-prog="${m.id}"]`);if(el)el.textContent="› "+m.text;
+    else if(m.type==="progress"){S.progress[m.id]=m.text;const el=document.querySelector(`[data-prog="${m.id}"]`);if(el)el.textContent=prettyProg(m.text);
       if(S.drawer?.type==="task"&&S.drawer.id===m.id)appendLog(m.text)}
     else if(m.type==="attention"){toast(m.body);notify(m.title,m.body)}
   };
@@ -679,7 +813,7 @@ function taskCard(t,{answer=false}={}){
     <div class="ct"><span class="dot ${dotFor(t.status)}"></span><div class="ttl">${esc(t.title||t.goal)}</div><span class="pill ${t.status}">${t.status.replace(/_/g," ")}</span></div>
     <div class="meta"><span>${esc(t.kind)}·${esc(t.tier)}</span>${t.provider?`<span>${esc(t.provider)}${t.model?" · "+esc(t.model):""}</span>`:""}${t.cost_usd?`<span>${money(t.cost_usd)}</span>`:""}<span>${ago(t.updated_at)}</span>${t.goal_id&&S.goals[t.goal_id]?`<span>◎ ${esc(S.goals[t.goal_id].title.slice(0,40))}</span>`:""}</div>
     ${t.status==="waiting_for_human"?`<div class="sum" style="color:var(--warn)">${esc(t.question)}</div>`:t.summary&&t.status!=="running"?`<div class="sum">${esc(t.summary)}</div>`:""}
-    ${t.status==="running"?`<div class="prog" data-prog="${t.id}">${prog?"› "+esc(prog):"› working…"}</div>`:""}
+    ${t.status==="running"?`<div class="prog" data-prog="${t.id}">${esc(prettyProg(prog)||"working…")}</div>`:""}
     ${answer&&t.status==="waiting_for_human"?`<div class="answer" data-stop>${(t.meta||{}).question_kind==="approval"?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`:`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div>`:""}
   </div>`;
 }
@@ -862,7 +996,7 @@ function goalAnswer(g){
   const state={active:"Working",blocked:"Needs you",paused:"Paused",done:"Done",cancelled:"Cancelled",failed:"Failed"}[g.status]||g.status;
   const head=`<div class="mh"><span class="dot ${dotFor(g.status)}"></span><b>${state}</b> · step ${g.steps} · ${money(g.spent_usd)} of ${money(g.max_usd)} · ${ago(g.updated_at)}</div>`;
   let body;
-  if(g.status==="active")body=`<div class="think"><i></i><i></i><i></i><span>${esc(running[0]?(running[0].title||running[0].goal).slice(0,100):thought||"Planning the next step…")}</span></div>`;
+  if(g.status==="active")body=`<div class="think"><b class="spk"></b><span>${esc(running[0]?(running[0].title||running[0].goal).slice(0,100):thought||"Planning the next step…")}</span></div>`;
   else if(g.status==="blocked")body=`<div class="ask">${esc(g.question)}</div>`;
   else if(g.status==="paused")body=`<div class="ask">${esc(g.question||"Paused.")}<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${(g.question||"").startsWith("Budget")?" & extend budget":""}</button></div></div>`;
   else body=g.report?`<div class="md clamp">${md(g.report)}</div><button class="link" data-open-goal="${g.id}">Read full report</button>`:`<div class="md">${md(thought||"Finished.")}</div>`;
@@ -1009,10 +1143,10 @@ function usageHtml(u){
     ${u.plan?.blocked?`<div class="warn"><b>Held back:</b> ${esc(u.plan.why)}</div>`:""}</div></div></div>`;
   const Wd=560,H=150,pad=22,mx=Math.max(...D.map(d=>d.sub+d.api),cap||0,.01)*1.12,bw=Wd/n,hh=v=>v/mx*(H-pad-6),yy=v=>H-pad-hh(v);
   const bars=D.map((d,i)=>{const x=i*bw+bw*.18,w=bw*.64,hs=hh(d.sub),ha=hh(d.api),tip=`${dayName(d.day)} ${d.day.slice(5)}: ≈${money(d.sub)} plan${d.api?` · ${money(d.api)} API`:""} · ${d.tasks} tasks`;
-    return `<g><title>${esc(tip)}</title><rect x="${x}" y="${H-pad-hs}" width="${w}" height="${hs}" rx="2" fill="var(--accent)"/><rect x="${x}" y="${H-pad-hs-ha}" width="${w}" height="${ha}" rx="2" fill="var(--run)"/>
+    return `<g><title>${esc(tip)}</title><rect x="${x}" y="${H-pad-hs}" width="${w}" height="${hs}" rx="2" fill="var(--accent)"/><rect x="${x}" y="${H-pad-hs-ha}" width="${w}" height="${ha}" rx="2" fill="var(--s2)"/>
       <text x="${x+w/2}" y="${H-6}" text-anchor="middle" font-size="9.5" fill="var(--faint)">${dayName(d.day)}</text></g>`}).join("");
   const capLine=cap?`<line x1="0" x2="${Wd}" y1="${yy(cap)}" y2="${yy(cap)}" stroke="var(--warn)" stroke-dasharray="4 3"/><text x="${Wd-2}" y="${yy(cap)-4}" text-anchor="end" font-size="9.5" fill="var(--warn)">daily cap ${money(cap)}</text>`:"";
-  const daily=`<div class="ucard"><h4>Daily spend · ${n} days <span class="legend"><i style="background:var(--accent)"></i>plan value <i style="background:var(--run)"></i>API</span></h4><svg viewBox="0 0 ${Wd} ${H}" width="100%" class="uchart">${bars}${capLine}</svg></div>`;
+  const daily=`<div class="ucard"><h4>Daily spend · ${n} days <span class="legend"><i style="background:var(--accent)"></i>plan value <i style="background:var(--s2)"></i>API</span></h4><svg viewBox="0 0 ${Wd} ${H}" width="100%" class="uchart">${bars}${capLine}</svg></div>`;
   const bm=u.by_model.slice(0,8),top=Math.max(...bm.map(m=>m.usd),.01);
   const models=`<div class="ucard"><h4>By model · 7 days</h4>${bm.length?bm.map(m=>`<div class="umrow"><span class="mono" title="${esc(m.provider)}">${esc(m.model||m.provider)}</span><div class="bar"><i style="width:${m.usd/top*100}%"></i></div><b>${money(m.usd)}</b><span class="hint">${m.tasks}</span></div>`).join(""):`<p class="hint">No runs yet.</p>`}</div>`;
   const hist=u.history||[];let trend="";
@@ -1158,9 +1292,13 @@ async function loadTranscript(root,force){
 document.addEventListener("toggle",e=>{const d=e.target;if(d.dataset?.dk)S.openD[d.dataset.dk]=d.open},true);
 const dOpen=(k,def)=>(S.openD[k]??def)?"open":"";
 function toolLabel(input){let v=input;try{v=JSON.parse(input)}catch{}
-  if(v&&typeof v==="object"){for(const k of["command","file_path","path","pattern","url","query","description","prompt","skill","tool"])if(v[k])return String(Array.isArray(v[k])?v[k].join(" "):v[k]);
-    if(v.changes)return v.changes.map(c=>c.path).join(", ");return JSON.stringify(v)}
+  if(v&&typeof v==="object"){if(v.action)return[v.action,v.url||v.ref||v.text||v.key||""].join(" ").trim();
+    for(const k of["command","file_path","path","paths","pattern","url","query","description","prompt","skill","tool","question","objective","text"])if(v[k])return String(Array.isArray(v[k])?v[k].join(" "):v[k]);
+    if(v.changes)return v.changes.map(c=>c.path).join(", ");if(v.items)return v.items.map(i=>i.content).join(" · ");if(v.advance)return"next step";
+    return Object.entries(v).map(([k,x])=>`${k}: ${typeof x==="object"?JSON.stringify(x):x}`).join(", ")}
   return String(v||"")}
+const toolName=n=>{const m=/^mcp__(.+?)__(.+)$/.exec(n||"");return m?`<span class="tn">${esc(m[2])}</span><span class="tsv">${esc(m[1])}</span>`:`<span class="tn">${esc(n)}</span>`};
+const prettyProg=s=>String(s||"").replace(/mcp__[\w-]+?__/g,"");
 const prettyIn=input=>{try{return JSON.stringify(JSON.parse(input),null,2)}catch{return String(input||"")}};
 function stepsHtml(t){
   const L=S.steps[t.id]||[];if(!L.length)return"";const live=ACTIVE.includes(t.status),res={};L.forEach(x=>{if(x.t==="result")res[x.id]=x});
@@ -1168,20 +1306,20 @@ function stepsHtml(t){
   const items=L.map((x,i)=>{
     if(x.t==="text")return i===lastTxt||x.text.trim()===final?"":`<div class="sx txt md">${md(x.text)}</div>`;
     if(x.t!=="tool")return"";const r=res[x.id],st=r?(r.err?"bad":"ok"):live?"run":"";
-    return `<details class="sx tool" data-dk="${t.id}:${i}" ${dOpen(t.id+":"+i,false)}><summary><span class="tn">${esc(x.name)}</span><span class="ti2">${esc(toolLabel(x.input).replace(/\s+/g," ").slice(0,200))}</span><span class="ts2 ${st}">${st==="ok"?"✓":st==="bad"?"✗":st==="run"?"…":""}</span></summary><pre>${esc(prettyIn(x.input))}</pre>${r?`<pre class="${r.err?"err":""}">${esc(r.out||"(no output)")}</pre>`:""}</details>`}).join("");
+    return `<details class="sx tool ${st}" data-dk="${t.id}:${i}" ${dOpen(t.id+":"+i,false)}><summary>${toolName(x.name)}<span class="ti2">${esc(toolLabel(x.input).replace(/\s+/g," ").split((t.cwd||"\0")+"/").join("").split(t.cwd||"\0").join(".").replace(/file:\/\//g,"").slice(0,200))}</span><span class="ts2 ${st}">${st==="ok"?"✓":st==="bad"?"✗":st==="run"?"…":""}</span></summary><pre>${esc(prettyIn(x.input))}</pre>${r?`<pre class="${r.err?"err":""}">${esc(r.out||"(no output)")}</pre>`:""}</details>`}).join("");
   const n=L.filter(x=>x.t==="tool").length,d=(t.meta||{}).duration_s;
-  return items?`<details class="act" data-dk="act:${t.id}" ${dOpen("act:"+t.id,live)}><summary>${live?`<span class="sg run"></span>Working · `:""}${n} step${n===1?"":"s"}${!live&&d?" · "+dur(d):""}</summary>${items}</details>`:"";
+  return items?`<details class="act" data-dk="act:${t.id}" ${dOpen("act:"+t.id,live)}><summary>${t.status==="waiting_for_human"?"Waiting for you · ":live?`<span class="sg run"></span>Working · `:""}${n} step${n===1?"":"s"}${!live&&d?" · "+dur(d):""}</summary>${items}</details>`:"";
 }
 const todoHtml=t=>{const P=(t.meta||{}).plan||[];if(!P.length)return"";const done=P.filter(x=>x.status==="completed").length;
-  return `<div class="plan"><div class="ph">Tasks · ${done}/${P.length}</div>${P.map(x=>`<div class="pi ${x.status}"><span class="pc">${x.status==="completed"?"✓":x.status==="in_progress"?"◐":""}</span>${esc(x.content)}</div>`).join("")}</div>`};
+  return `<div class="plan"><div class="ph">Tasks · ${done}/${P.length}</div>${P.map(x=>`<div class="pi ${x.status}"><span class="pc">${x.status==="completed"?"✓":""}</span>${esc(x.content)}</div>`).join("")}</div>`};
 const shownFiles=t=>((t.meta||{}).shown||[]).map(a=>({...a,tid:t.id}));
 function turnHtml(t,isLast){
   const m=t.meta||{},acc=m.access||"",kind=m.question_kind,prog=S.progress[t.id];
   const head=`<div class="mh"><span class="dot ${dotFor(t.status)}"></span>${esc(t.provider||t.kind)}${t.model?" · "+esc(t.model):""}${acc&&acc!=="full"?` · <span class="tag ${acc}">${ACC_L[acc]}</span>`:""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</div>`;
   let body;
   const opts=m.question_options||[];
-  if(["queued","running"].includes(t.status))body=`<div class="think"><i></i><i></i><i></i><span data-prog="${t.id}">${esc(prog||(t.status==="queued"?"Queued…":"Working…"))}</span></div>${artCards(shownFiles(t))}`;
-  else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}${kind==="approval"?`<div class="answer" data-stop><button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button></div>`:opts.length?`<div class="answer" data-stop>${opts.map((o,i)=>`<button class="btn${i?"":" primary"}" data-opt="${t.id}" data-val="${esc(o)}">${esc(o)}</button>`).join("")}</div><div class="hint" style="margin-top:6px">Or reply below.</div>`:`<div class="hint" style="margin-top:6px">Reply below to answer.</div>`}</div>${artCards(shownFiles(t))}`;
+  if(["queued","running"].includes(t.status))body=`<div class="think"><b class="spk"></b><span data-prog="${t.id}">${esc(prettyProg(prog)||(t.status==="queued"?"Queued…":"Working…"))}</span></div>${artCards(shownFiles(t))}`;
+  else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}${kind==="approval"?`<div class="answer" data-stop><button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button></div>`:opts.length?`<div class="answer opts" data-stop>${opts.map((o,i)=>`<button class="btn" data-opt="${t.id}" data-val="${esc(o)}"><span class="onum">${i+1}</span>${esc(o)}</button>`).join("")}</div><div class="hint" style="margin-top:6px">Or reply below.</div>`:`<div class="hint" style="margin-top:6px">Reply below to answer.</div>`}</div>${artCards(shownFiles(t))}`;
   else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.status==="cancelled"?"Stopped.":t.summary||t.status)}</div>`;
   else body=`<div class="md">${md(S.res[t.id]||t.summary||"Done.")}</div>${artCards(taskFiles(t))}`
     +(isLast&&acc==="plan"?`<div class="planbar"><p class="hint">This was a plan. Approve it to let the agent make the changes in this session.</p><button class="btn primary" data-approve-plan="edit">Approve &amp; run</button><button class="btn" data-approve-plan="full">Run with full access</button></div>`:"");
@@ -1767,7 +1905,7 @@ function palItems(q){
   const x=S.view==="session"&&sess(S.sess);
   if(x&&!x.g)A.unshift(...[x.busy&&["Stop this session","esc",()=>stopSess(x.id)],x.last.session_id&&["Fork this session","",()=>forkTurn(x.last.id)],["Rename this session","",()=>renameThread(x.r)],
     [x.arch?"Unarchive this session":"Archive this session","",()=>archiveThread(x.r,!x.arch)],...ACC.map(([a,l])=>[`Access: ${l}`,"/"+a,()=>setAccess(a)])].filter(Boolean));
-  A.push(...hooks("pal",q).flat().filter(Boolean));
+  A.push(...hooks("pal",q).flat().filter(Boolean).map(a=>Array.isArray(a)?a:[a.label,a.hint,a.run]));
   const L=sessionList().sort((a,b)=>b.attn-a.attn||b.busy-a.busy||b.at-a.at).filter(s=>hit(`${s.title} ${pname(s.proj)}`)).slice(0,words.length?30:10);
   return[["Sessions",L.map(s=>({label:s.title,hint:`${pname(s.proj)} · ${sstate(s)}${s.arch?" · archived":""}`,cls:sglyph(s),run:()=>setView("session",s.id)}))],
     ["Projects",navSpaces().filter(p=>hit(pname(p))).map(p=>({label:pname(p),hint:"project",run:()=>setView("project",p)}))],
