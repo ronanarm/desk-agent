@@ -122,21 +122,23 @@ async def snapshot(db: Any, question: str, budget: int = 5000) -> str:
     return ("\n\nDESK STATE (live, from the desk agent you are working inside; ids work with the desk MCP tools):\n" + body)
 
 
-def mcp_url() -> str:
+def mcp_url(task_id: str = "") -> str:
     host = config.HOST
     if host in ("", "0.0.0.0", "::", "localhost") or host.startswith("127."):
         host = "127.0.0.1"
     elif ":" in host:
         host = f"[{host}]"
-    return f"http://{host}:{config.PORT}/mcp?scope=agent"
+    return f"http://{host}:{config.PORT}/mcp?scope=agent" + (f"&task={task_id}" if task_id else "")
 
 
-def mcp_config() -> str:
-    """Path to an MCP config giving a run desk's status tools plus browser, computer and vault (written 0600: it holds the token)."""
-    server: dict[str, Any] = {"type": "http", "url": mcp_url()}
+def mcp_config(task_id: str = "") -> str:
+    """Path to an MCP config giving a run desk's status tools plus browser, computer and vault (written 0600: it holds the token).
+    With a task id the connection is that run's own, so ask_user and show_file reach its chat."""
+    server: dict[str, Any] = {"type": "http", "url": mcp_url(task_id)}
     if TOKEN:
         server["headers"] = {"Authorization": f"Bearer {TOKEN}"}
-    path = config.DATA_DIR / "desk-mcp.json"
+    path = config.DATA_DIR / (f"mcp/{task_id}.json" if task_id else "desk-mcp.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps({"mcpServers": {"desk": server}})
     try:
         if not path.exists() or path.read_text() != data:

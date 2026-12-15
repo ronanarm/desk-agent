@@ -37,19 +37,50 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["id", "action"], "properties": {
          "id": {"type": "string"}, "action": {"type": "string", "enum": ["resume", "pause", "step", "set_budget"]},
          "max_usd": {"type": "number"}, "max_tasks": {"type": "integer"}}}},
+    {"name": "start_goal", "description": "Start a goal: a long, multi-step objective the desk director works through unattended, "
+     "task by task, until done or out of budget. Use it when the operator asks you to set up, create or start a goal. Write the "
+     "objective so it stands alone: what done looks like, the source files and branch, and how to verify.",
+     "inputSchema": {"type": "object", "required": ["objective"], "properties": {
+         "objective": {"type": "string"}, "cwd": {"type": "string", "description": "Project folder the goal works in"}}}},
+    {"name": "ask_user", "description": "Ask the operator a question and wait for the answer, like AskUserQuestion in the Claude app: "
+     "desk shows it in the chat with a button per option (they can also type their own answer). Use it only when you are blocked "
+     "on a decision that is genuinely theirs, not for choices with a sensible default. Put your recommendation first and mark it "
+     "'(Recommended)'. Returns their answer; if they don't answer within a few minutes it says so, and you end your turn as told.",
+     "inputSchema": {"type": "object", "required": ["question"], "properties": {
+         "question": {"type": "string", "description": "One complete question that stands on its own"},
+         "options": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "2-4 short answers (1-5 words each)"}}}},
+    {"name": "update_plan", "description": "Keep the task list desk pins under your message, like the Claude app's task list: the "
+     "operator follows your progress on it instead of reading every step. For any request with more than one step, send the whole "
+     "plan first (short imperative items, the first in_progress, the rest pending), then `advance: true` as each step finishes "
+     "(completes the current step and starts the next). Send `items` again whenever the plan changes.",
+     "inputSchema": {"type": "object", "properties": {
+         "items": {"type": "array", "maxItems": 12, "items": {"type": "object", "required": ["content", "status"], "properties": {
+             "content": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}}}},
+         "advance": {"type": "boolean"}}}},
+    {"name": "show_file", "description": "Put files in front of the operator as artifact cards in the chat, right now, like SendUserFile "
+     "in the Claude app: HTML pages run interactively, images, markdown, PDFs and videos render. Use it for deliverables as soon as "
+     "they're ready (a report, a built page, a screenshot that proves a fix), not for scratch files. Paths must be inside your "
+     "working folder.",
+     "inputSchema": {"type": "object", "required": ["paths"], "properties": {
+         "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Relative to the working folder, or absolute inside it"},
+         "caption": {"type": "string", "description": "Why to look, under 12 words"}}}},
     {"name": "recent", "description": "The latest finished results (title, status, short summary), newest first.",
      "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 50}}}},
 ]
 
 
 READ_ONLY = ("status", "needs_you", "recent", "manage_goal")
+AGENT_ONLY = ("start_goal",)  # desk's own runs, when the operator asks them to set up a goal
+TASK_ONLY = ("ask_user", "show_file", "update_plan")  # a run's link to its own chat: only on its task-scoped connection
 SCOPES = ("read", "agent")  # read: desk status only; agent (desk's own runs): status plus the device tools
 
 
-def tools(scope: str = "") -> list[dict]:
+def tools(scope: str = "", task: str = "") -> list[dict]:
     allowed = [*devices.TOOLS] if scope != "read" else []
     allowed = [t for t in allowed if t["name"] in devices.enabled()]
-    return [t for t in TOOLS if not scope or t["name"] in READ_ONLY] + allowed
+    agent = scope == "agent"
+    return [t for t in TOOLS if (not scope and t["name"] not in TASK_ONLY) or t["name"] in READ_ONLY
+            or agent and t["name"] in AGENT_ONLY or agent and task and t["name"] in TASK_ONLY] + allowed
 
 
 def _text(s: str, error: bool = False) -> dict:
@@ -62,6 +93,21 @@ async def _call(name: str, a: dict, api: Any) -> dict:
         r = await api.command(str(a.get("text", "")), str(a.get("mode", "auto")), str(a.get("cwd", "")))
         item = r.get("goal") or r["task"]
         return _text(f"Started {r['type']} {item['id']}: {item.get('title') or item.get('objective', '')[:100]}. Check it with status.")
+    if name == "ask_user":
+        opts = [str(o).strip()[:80] for o in a.get("options") or [] if str(o).strip()][:4]
+        return _text(await api.orch.ask_from_tool(api.task_id, str(a.get("question", "")).strip(), opts))
+    if name == "update_plan":
+        items = await api.orch.set_plan(api.task_id, a.get("items"), bool(a.get("advance")))
+        return _text(f"Task list: {sum(i['status'] == 'completed' for i in items)} of {len(items)} done." if items else "No task list yet; send items.")
+    if name == "show_file":
+        paths = a.get("paths") or []
+        shown = await api.orch.show_files(api.task_id, [str(x) for x in (paths if isinstance(paths, list) else [paths])], str(a.get("caption", "")))
+        return _text("Shown in the chat: " + ", ".join(shown) if shown else "None of those files are inside your working folder.", not shown)
+    if name == "start_goal":
+        r = await api.command(str(a.get("objective", "")), "goal", str(a.get("cwd", "")))
+        g = r["goal"]
+        return _text(f"Started goal {g['id']}: {g['title']}" + (f" in {g['workspace']}" if g.get("workspace") else "")
+                     + f", budget ${g['max_usd']:.2f}. Tell the operator it's running; check it with status.")
     if name == "status":
         ident = str(a.get("id", ""))
         if ident:
@@ -159,12 +205,13 @@ async def handle(msg: dict, api: Any, scope: str = "") -> dict | None:
         return ok({"protocolVersion": asked if asked in SUPPORTED else PROTOCOL, "capabilities": {"tools": {}}, "serverInfo": {"name": "desk-agent", "version": api.version}})
     if method == "ping":
         return ok({})
+    task = getattr(api, "task_id", "")
     if method == "tools/list":
-        return ok({"tools": tools(scope)})
+        return ok({"tools": tools(scope, task)})
     if method == "tools/call":
         p = msg.get("params") or {}
         name = p.get("name", "")
-        if name not in {t["name"] for t in tools(scope)}:
+        if name not in {t["name"] for t in tools(scope, task)}:
             return ok(_text(f"{name} is not available on this connection", True))
         try:
             if name in devices.NAMES:

@@ -26,6 +26,26 @@ RESEARCH_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
 AGENT_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "TodoWrite", "WebSearch", "WebFetch", "Task"]
 # Headless: desk asks the operator itself (the QUESTION: contract), so the interactive question tool stays off.
 HEADLESS_DENY = ["AskUserQuestion"]
+STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "completed"}
+
+
+def plan_step(name: str, args: dict, tasks: dict[str, dict]) -> dict | None:
+    """The agent's task list after a TodoWrite / TaskCreate / TaskUpdate call (Claude numbers created tasks 1, 2, …)."""
+    if name == "TodoWrite":
+        items = [{"content": str(t.get("content", ""))[:120], "status": STATUS.get(t.get("status"), "pending")}
+                 for t in args.get("todos") or [] if isinstance(t, dict)]
+        return {"t": "plan", "items": items}
+    if name == "TaskCreate":
+        tasks[str(len(tasks) + 1)] = {"content": str(args.get("subject") or args.get("description") or "")[:120], "status": "pending"}
+    elif name == "TaskUpdate" and (t := tasks.get(str(args.get("taskId", "")))):
+        if args.get("status") == "deleted":
+            tasks.pop(str(args["taskId"]))
+        else:
+            t["status"] = STATUS.get(args.get("status"), t["status"])
+            t["content"] = str(args.get("subject") or t["content"])[:120]
+    else:
+        return None
+    return {"t": "plan", "items": [dict(t) for t in tasks.values()]}
 LIST_RE = re.compile(r"^(.+?): (.+) - (\S)\s+(.+)$")
 
 
@@ -159,8 +179,10 @@ class ClaudeCLI(Provider):
         if not key and (settings_store.get().get("claude") or {}).get("mode") == "api":
             key = settings_store.get_secret("claude", "primary", "api_key") or ""
         env = {"ANTHROPIC_API_KEY": key} if key else {}
+        env["MCP_TOOL_TIMEOUT"] = os.environ.get("MCP_TOOL_TIMEOUT", "900000")  # ask_user waits up to 10 min for the operator
         res = RunResult(model=spec.model)
         texts: list[str] = []
+        todo: dict[str, dict] = {}
         cfg = await mcp_oauth.config_file() if spec.tools != "none" and not spec.cloud else None
         try:
             async for line in stream_lines(self.command(spec, cfg or ""), spec.cwd, spec.timeout, env):
@@ -188,6 +210,8 @@ class ClaudeCLI(Provider):
                             await progress(short_tool(block.get("name", "tool"), block.get("input")))
                             await progress({"t": "tool", "id": block.get("id", ""), "name": block.get("name", "tool"),
                                             "input": clip(block.get("input") or {})})
+                            if (plan := plan_step(block.get("name", ""), block.get("input") or {}, todo)):
+                                await progress(plan)
                 elif t == "user" and progress:
                     for block in (ev.get("message") or {}).get("content") or []:
                         if isinstance(block, dict) and block.get("type") == "tool_result":

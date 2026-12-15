@@ -1479,7 +1479,7 @@ async def mcp_endpoint(request: Request) -> Response:
         msg = await request.json()
     except ValueError:
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, status_code=400)
-    api = SimpleNamespace(db=db, orch=orch, director=director, version=__version__,
+    api = SimpleNamespace(db=db, orch=orch, director=director, version=__version__, task_id=request.query_params.get("task", ""),
                           command=lambda text, mode, cwd: _run_command(text, mode, cwd=cwd, route=True),
                           web=lambda text, tier: _web_task(text, tier))
     msgs = msg if isinstance(msg, list) else [msg]

@@ -14,7 +14,7 @@ from server import config, settings_store
 
 from . import browser, computer
 
-BROWSER_ACTIONS = ("open", "goto", "snapshot", "screenshot", "click", "type", "press", "scroll", "back", "read", "wait",
+BROWSER_ACTIONS = ("open", "goto", "snapshot", "screenshot", "click", "type", "press", "scroll", "back", "read", "wait", "eval", "console", "resize",
                    "login", "fill_secret", "record_start", "record_stop", "list", "close", "close_all")
 
 TOOLS = [
@@ -24,6 +24,9 @@ TOOLS = [
      "to the vault, and `record_start`/`record_stop` save a video. `open` starts a session and returns its id; other actions "
      "use the latest session when `session` is omitted. Look with `snapshot` (accessibility outline with refs like e12, cheapest) "
      "or `screenshot` (image; click by x,y in its pixels). Popups such as OAuth windows are followed automatically. "
+     "To check web work like a developer: `eval` runs JavaScript in the page (text) and returns the result, `console` lists console "
+     "messages and uncaught errors (errors:true for errors only), `resize` sets the viewport (text mobile/tablet/desktop, or x and y). "
+     "It reaches this machine's localhost, so preview dev servers here; the operator watches the session live in desk. "
      "Never buy, pay, send messages or submit irreversible forms unless the task explicitly says so.",
      "inputSchema": {"type": "object", "required": ["action"], "properties": {
          "action": {"type": "string", "enum": list(BROWSER_ACTIONS)},
@@ -31,7 +34,8 @@ TOOLS = [
          "url": {"type": "string", "description": "open / goto"},
          "ref": {"type": "string", "description": "Element ref from the latest snapshot (click, type, fill_secret)"},
          "x": {"type": "number"}, "y": {"type": "number"},
-         "text": {"type": "string", "description": "type"},
+         "text": {"type": "string", "description": "type: the text; eval: a JavaScript expression; resize: mobile, tablet or desktop"},
+         "errors": {"type": "boolean", "description": "console: errors only"},
          "submit": {"type": "boolean", "description": "type: press Enter afterwards"},
          "key": {"type": "string", "description": "press: e.g. Enter, Tab, Escape, Control+A"},
          "button": {"type": "string", "enum": ["left", "right", "middle"]}, "double": {"type": "boolean"},
@@ -160,7 +164,8 @@ async def _browser(a: dict[str, Any]) -> dict:
     if action == "snapshot":
         return _text(await s.snapshot())
     if action == "screenshot":
-        w, h = config.BROWSER_VIEWPORT
+        vs = s.page.viewport_size or {}
+        w, h = vs.get("width") or config.BROWSER_VIEWPORT[0], vs.get("height") or config.BROWSER_VIEWPORT[1]
         return _image(f"{await s.where()}\nScreenshot {w}x{h}; click with x,y in these pixels.", await s.screenshot_b64())
     if action == "wait":
         await s.page.wait_for_timeout(min(float(a.get("seconds") or 1), 30) * 1000)

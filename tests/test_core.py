@@ -38,6 +38,7 @@ def test_classify_and_tier():
     assert classify("what is 2+2") == "ask"
     assert pick_tier("what is 2+2", "ask") == "fast"
     assert pick_tier("design a comprehensive architecture", "code") == "deep"
+    assert pick_tier("open it in the studio for me", "ask", "/projects/game") == "standard"
 
 
 def test_summary_and_question_parsing():
@@ -594,7 +595,7 @@ def _rpc(client, method, params=None, i=1):
 def test_mcp_delegate_and_status(client):
     assert _rpc(client, "initialize")["result"]["serverInfo"]["name"] == "desk-agent"
     assert {t["name"] for t in _rpc(client, "tools/list")["result"]["tools"]} == {"delegate", "status", "needs_you", "answer", "follow_up", "cancel", "recent", "manage_goal",
-                                                                             "browser", "computer", "vault", "recordings", "web_task"}
+                                                                             "start_goal", "browser", "computer", "vault", "recordings", "web_task"}
     r = _rpc(client, "tools/call", {"name": "delegate", "arguments": {"text": "what is 2+2", "mode": "ask"}})["result"]
     tid = r["content"][0]["text"].split()[2].rstrip(":")
     wait_for(lambda: client.get(f"/api/tasks/{tid}").json()["status"] in ("completed", "failed"))
@@ -864,8 +865,8 @@ def test_mcp_agent_scope_and_vault(client):
 
     rpc = lambda m, p=None: client.post("/mcp?scope=agent", json={"jsonrpc": "2.0", "id": 1, "method": m, "params": p or {}}).json()["result"]
     vault = lambda **a: rpc("tools/call", {"name": "vault", "arguments": a})
-    assert {t["name"] for t in rpc("tools/list")["tools"]} == {"status", "needs_you", "recent", "manage_goal", "browser", "computer", "vault",
-                                                                "recordings", "web_task"}
+    assert {t["name"] for t in rpc("tools/list")["tools"]} == {"status", "needs_you", "recent", "manage_goal", "start_goal", "browser", "computer",
+                                                                "vault", "recordings", "web_task"}
     assert rpc("tools/call", {"name": "delegate", "arguments": {"text": "x"}})["isError"]
     client.post("/api/vault", json={"service": "Shop", "username": "al", "password": "hunter22", "url": "https://shop.example.com/login"})
     listing = vault(action="list")["content"][0]["text"]
@@ -1475,3 +1476,76 @@ def test_files_named_in_the_reply_become_artifacts(tmp_path):
     out = orchestrator.mentioned("It's open: `pick/index.html`, also `nope.html` and `../x.html`.", str(tmp_path), set())
     assert out == [("pick/index.html", "Mentioned in the reply")]
     assert orchestrator.flag_review([], out, str(tmp_path))[0]["review"] == "Mentioned in the reply"
+    bare = orchestrator.mentioned(f"Open as an artifact: pick/index.html. Also {tmp_path}/pick/index.html and http://localhost:5180/pick/index.html",
+                                  str(tmp_path), set())
+    assert [p for p, _ in bare] == ["pick/index.html"]
+    assert orchestrator.mentioned(f"at {tmp_path}/pick/index.html", str(tmp_path), {"pick/index.html"}) == []  # already shown with its caption
+
+
+def test_start_goal_tool_is_for_desk_runs(client):
+    rpc = lambda scope, a: client.post(f"/mcp?scope={scope}", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                                    "params": {"name": "start_goal", "arguments": a}}).json()["result"]
+    assert rpc("read", {"objective": "x"})["isError"]
+    text = rpc("agent", {"objective": "Import Shoreline Grotto into the game client"})["content"][0]["text"]
+    gid = text.split()[2].rstrip(":")
+    assert client.get(f"/api/goals/{gid}").json()["objective"] == "Import Shoreline Grotto into the game client"
+    client.post(f"/api/goals/{gid}/cancel")
+
+
+def test_follow_ups_repick_the_tier_unless_chosen(client):
+    a = client.post("/api/command", json={"text": "what is 2+2", "mode": "ask"}).json()["task"]
+    assert a["tier"] == "fast"
+    wait_for(lambda: client.get(f"/api/tasks/{a['id']}").json()["status"] == "completed")
+    b = client.post(f"/api/tasks/{a['id']}/followup", json={"text": "now design a comprehensive plan"}).json()
+    assert b["tier"] == "deep"
+    c = client.post("/api/command", json={"text": "what is 3+3", "mode": "ask", "tier": "fast"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{c['id']}").json()["status"] == "completed")
+    assert client.post(f"/api/tasks/{c['id']}/followup", json={"text": "and 4+4?"}).json()["tier"] == "fast"
+
+
+def test_claude_todo_tools_become_the_pinned_plan():
+    from server.providers.claude_cli import plan_step
+    todo: dict = {}
+    assert plan_step("TodoWrite", {"todos": [{"content": "a", "status": "completed"}, {"content": "b", "status": "in_progress"}]}, todo)["items"] == [
+        {"content": "a", "status": "completed"}, {"content": "b", "status": "in_progress"}]
+    plan_step("TaskCreate", {"subject": "read"}, todo)
+    plan_step("TaskCreate", {"subject": "fix"}, todo)
+    assert plan_step("TaskUpdate", {"taskId": "1", "status": "completed"}, todo)["items"] == [
+        {"content": "read", "status": "completed"}, {"content": "fix", "status": "pending"}]
+    assert plan_step("Bash", {"command": "ls"}, todo) is None
+
+
+def test_ask_user_and_show_file_reach_the_runs_chat(client):
+    rpc = lambda q, m, p=None: client.post(f"/mcp?{q}", json={"jsonrpc": "2.0", "id": 1, "method": m, "params": p or {}}).json()["result"]
+    names = lambda q: {t["name"] for t in rpc(q, "tools/list")["tools"]}
+    assert {"ask_user", "show_file", "update_plan"} <= names("scope=agent&task=x")
+    assert not {"ask_user", "show_file"} & (names("scope=agent") | names(""))
+    t = client.post("/api/command", json={"text": "write a script that prints hi", "kind": "code", "mode": "task"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{t['id']}").json()["status"] in ("completed", "failed"))
+    cwd = Path(client.get(f"/api/tasks/{t['id']}").json()["cwd"])
+    (cwd / "out.html").write_text("<p>hi</p>")
+    call = lambda name, a: rpc(f"scope=agent&task={t['id']}", "tools/call", {"name": name, "arguments": a})
+    assert "out.html" in call("show_file", {"paths": [str(cwd / "out.html"), "../nope.html"], "caption": "the page"})["content"][0]["text"]
+    assert client.get(f"/api/tasks/{t['id']}").json()["meta"]["shown"][0] == {"path": "out.html", "status": "edited", "size": 9, "review": "the page"}
+    call("update_plan", {"items": [{"content": "write", "status": "in_progress"}, {"content": "check", "status": "pending"}]})
+    assert "1 of 2 done" in call("update_plan", {"advance": True})["content"][0]["text"]
+    assert [i["status"] for i in client.get(f"/api/tasks/{t['id']}").json()["meta"]["plan"]] == ["completed", "in_progress"]
+    assert "QUESTION" in call("ask_user", {"question": "which colour?", "options": ["red", "blue"]})["content"][0]["text"]  # not live any more
+
+
+def test_ask_user_holds_the_run_until_the_operator_answers(client):
+    from server import main
+    from server.orchestrator import Runtime
+    t = client.post("/api/command", json={"text": "what is 5+5", "mode": "ask"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{t['id']}").json()["status"] == "completed")
+
+    async def live():
+        await main.db.update_task(t["id"], status="running")
+        main.orch._rt[t["id"]] = Runtime(t["id"])
+    client.portal.call(live)
+    fut = client.portal.start_task_soon(main.orch.ask_from_tool, t["id"], "Which colour?", ["Red (Recommended)", "Blue"])
+    wait_for(lambda: client.get(f"/api/tasks/{t['id']}").json()["status"] == "waiting_for_human")
+    assert client.get(f"/api/tasks/{t['id']}").json()["meta"]["question_options"] == ["Red (Recommended)", "Blue"]
+    client.post(f"/api/tasks/{t['id']}/answer", json={"reply": "Blue"})
+    assert fut.result(5) == "The operator answered: Blue"
+    main.orch._rt.pop(t["id"], None)

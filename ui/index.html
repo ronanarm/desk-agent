@@ -481,6 +481,10 @@ button.tag{cursor:pointer}button.tag:hover{border-color:var(--accent);color:var(
 .sx.tool pre.err{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
 .tacts{display:flex;gap:4px;margin-top:6px;opacity:.0;transition:opacity .15s}.a.turn:hover .tacts,.tacts:focus-within{opacity:1}
 .tacts button{border:0;background:none;color:var(--faint);font-size:12px;cursor:pointer;padding:2px 6px;border-radius:6px}.tacts button:hover{color:var(--fg);background:var(--panel2)}
+.plan{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;font-size:13px}
+.plan .ph{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);margin-bottom:6px}
+.plan .pi{display:flex;gap:8px;align-items:baseline;padding:2px 0}.plan .pc{width:14px;flex:none;color:var(--run)}
+.plan .pi.completed{color:var(--dim);text-decoration:line-through}.plan .pi.in_progress{font-weight:600}
 .planbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--run) 35%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--run) 6%,transparent);align-items:center}
 .planbar .hint{flex:1;min-width:160px;margin:0}
 .u.queued{opacity:.6;border-style:dashed;display:flex;gap:8px;align-items:center}
@@ -1168,17 +1172,21 @@ function stepsHtml(t){
   const n=L.filter(x=>x.t==="tool").length,d=(t.meta||{}).duration_s;
   return items?`<details class="act" data-dk="act:${t.id}" ${dOpen("act:"+t.id,live)}><summary>${live?`<span class="sg run"></span>Working · `:""}${n} step${n===1?"":"s"}${!live&&d?" · "+dur(d):""}</summary>${items}</details>`:"";
 }
+const todoHtml=t=>{const P=(t.meta||{}).plan||[];if(!P.length)return"";const done=P.filter(x=>x.status==="completed").length;
+  return `<div class="plan"><div class="ph">Tasks · ${done}/${P.length}</div>${P.map(x=>`<div class="pi ${x.status}"><span class="pc">${x.status==="completed"?"✓":x.status==="in_progress"?"◐":""}</span>${esc(x.content)}</div>`).join("")}</div>`};
+const shownFiles=t=>((t.meta||{}).shown||[]).map(a=>({...a,tid:t.id}));
 function turnHtml(t,isLast){
   const m=t.meta||{},acc=m.access||"",kind=m.question_kind,prog=S.progress[t.id];
   const head=`<div class="mh"><span class="dot ${dotFor(t.status)}"></span>${esc(t.provider||t.kind)}${t.model?" · "+esc(t.model):""}${acc&&acc!=="full"?` · <span class="tag ${acc}">${ACC_L[acc]}</span>`:""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</div>`;
   let body;
-  if(["queued","running"].includes(t.status))body=`<div class="think"><i></i><i></i><i></i><span data-prog="${t.id}">${esc(prog||(t.status==="queued"?"Queued…":"Working…"))}</span></div>`;
-  else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}${kind==="approval"?`<div class="answer" data-stop><button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button></div>`:`<div class="hint" style="margin-top:6px">Reply below to answer.</div>`}</div>`;
+  const opts=m.question_options||[];
+  if(["queued","running"].includes(t.status))body=`<div class="think"><i></i><i></i><i></i><span data-prog="${t.id}">${esc(prog||(t.status==="queued"?"Queued…":"Working…"))}</span></div>${artCards(shownFiles(t))}`;
+  else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}${kind==="approval"?`<div class="answer" data-stop><button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button></div>`:opts.length?`<div class="answer" data-stop>${opts.map((o,i)=>`<button class="btn${i?"":" primary"}" data-opt="${t.id}" data-val="${esc(o)}">${esc(o)}</button>`).join("")}</div><div class="hint" style="margin-top:6px">Or reply below.</div>`:`<div class="hint" style="margin-top:6px">Reply below to answer.</div>`}</div>${artCards(shownFiles(t))}`;
   else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.status==="cancelled"?"Stopped.":t.summary||t.status)}</div>`;
   else body=`<div class="md">${md(S.res[t.id]||t.summary||"Done.")}</div>${artCards(taskFiles(t))}`
     +(isLast&&acc==="plan"?`<div class="planbar"><p class="hint">This was a plan. Approve it to let the agent make the changes in this session.</p><button class="btn primary" data-approve-plan="edit">Approve &amp; run</button><button class="btn" data-approve-plan="full">Run with full access</button></div>`:"");
   const acts=[["Copy",`data-copyturn="${t.id}"`],t.session_id&&["Fork from here",`data-fork="${t.id}"`],["failed","cancelled"].includes(t.status)&&["Retry",`data-retry="${t.id}"`],["Details",`data-open-task="${t.id}"`]].filter(Boolean);
-  return `<div class="u">${esc(t.goal)}</div>${qaHtml(t)}<div class="a turn">${head}${stepsHtml(t)}${body}<div class="tacts">${acts.map(([l,a])=>`<button type="button" ${a}>${l}</button>`).join("")}</div></div>`;
+  return `<div class="u">${esc(t.goal)}</div>${qaHtml(t)}<div class="a turn">${head}${stepsHtml(t)}${body}${isLast?todoHtml(t):""}<div class="tacts">${acts.map(([l,a])=>`<button type="button" ${a}>${l}</button>`).join("")}</div></div>`;
 }
 function sessHtml(){const x=sess(S.sess);if(!x)return"";if(x.g)return goalThreadHtml(x.r);
   return x.turns.map((t,i)=>turnHtml(t,i===x.turns.length-1)).join("")+((x.r.meta||{}).queue||[]).map((q,i)=>`<div class="u queued"><span>${esc(q.text)}</span><span class="ql">queued${q.access&&q.access!=="full"?" · "+ACC_L[q.access]:""}</span><button class="qx" data-unq="${i}" title="Remove from queue">✕</button></div>`).join("")}
@@ -1886,6 +1894,7 @@ document.addEventListener("click",async e=>{
   if(t.closest("#addProj,#addProj2"))return addProjectModal();
   const fl=t.closest("[data-fill]");if(fl){$("#mpPath").value=fl.dataset.fill;$("#mpPath").focus();return}
   const ar=t.closest("[data-art]");if(ar){e.stopPropagation();const[id,...rest]=ar.dataset.art.split("|");return openViewer(id,rest.join("|"))}
+  const op=t.closest("[data-opt]");if(op){e.stopPropagation();try{answered("task",op.dataset.opt,await post(`/api/tasks/${op.dataset.opt}/answer`,{reply:op.dataset.val}))}catch(x){toast(x.message)}return}
   const ap=t.closest("[data-approve],[data-reject]");if(ap){e.stopPropagation();const yes=ap.dataset.approve!==undefined;const aid=ap.dataset.approve||ap.dataset.reject;try{answered("task",aid,await post(`/api/tasks/${aid}/answer`,{reply:yes?"approve":"reject"}));toast(yes?"Approved":"Rejected")}catch(x){toast(x.message)}return}
   const sr=t.closest("[data-sch-run]");if(sr){try{await post(`/api/schedules/${sr.dataset.schRun}/run`);toast("Started");reloadScheds(schedScope())}catch(x){toast(x.message)}return}
   const stg=t.closest("[data-sch-tog]");if(stg){await api(`/api/schedules/${stg.dataset.schTog}`,{method:"PATCH",body:{enabled:stg.dataset.on!=="1"}}).catch(x=>toast(x.message));return reloadScheds(schedScope())}

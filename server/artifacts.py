@@ -6,13 +6,14 @@ import json
 import mimetypes
 import os
 import re
+from collections import deque
 from pathlib import Path
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache", ".idea", "target", ".pytest_cache"}
 SKIP_EXT = {".pyc", ".pyo", ".log", ".lock", ".sqlite", ".db", ".DS_Store"}
-MAX_FILES = 20_000
+MAX_FILES = 60_000
 MAX_ARTIFACTS = 40
-MAX_BYTES = 2_000_000
+MAX_BYTES = 50_000_000  # bundled single-file apps (an editor with its data inlined) run well past a few MB
 VIDEO_EXT = {".mp4", ".webm", ".mov"}
 VIDEO_MAX_BYTES = 500_000_000  # recordings are served as files with range requests, never read into memory
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv", ".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".sh", ".sql",
@@ -33,14 +34,14 @@ def snapshot(root: str) -> dict[str, tuple[float, int]]:
     base = Path(root)
     if not root or not base.is_dir():
         return out
-    stack = [base]
-    while stack and len(out) < MAX_FILES:
+    queue = deque([base])  # breadth first: past the cap, deep toolchains go unscanned, not the folders the work lands in
+    while queue and len(out) < MAX_FILES:
         try:
-            with os.scandir(stack.pop()) as it:
+            with os.scandir(queue.popleft()) as it:
                 for e in it:
                     if e.is_dir(follow_symlinks=False):
                         if e.name not in SKIP_DIRS:
-                            stack.append(Path(e.path))
+                            queue.append(Path(e.path))
                     elif e.is_file(follow_symlinks=False) and Path(e.name).suffix not in SKIP_EXT:
                         st = e.stat()
                         out[os.path.relpath(e.path, base)] = (st.st_mtime, st.st_size)

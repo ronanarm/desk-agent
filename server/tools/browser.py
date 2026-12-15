@@ -9,10 +9,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import itertools
+import json
 import os
 import re
 import sys
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Optional
 
@@ -23,6 +25,8 @@ from server import config
 
 from . import passkeys
 from .recorder import PageRecorder, out_path
+
+VIEWPORTS = {"mobile": (375, 812), "tablet": (768, 1024), "desktop": (1280, 800)}
 
 SESSIONS: dict[str, "BrowserSession"] = {}  # web tasks by task id, agent sessions by "b<n>"
 _browser: dict[str, Any] = {}
@@ -118,6 +122,7 @@ class BrowserSession:
         self.recorder: Optional[PageRecorder] = None
         self.used = time.time()
         self.error = ""  # the last background navigation failure, shown in the live view
+        self.console: deque = deque(maxlen=200)  # console messages and uncaught errors, newest last
 
     async def start(self, url: str = "") -> None:
         self._use(await (await context()).new_page())
@@ -128,6 +133,8 @@ class BrowserSession:
         page.set_default_timeout(20000)
         page.on("popup", self._popup)
         page.on("close", lambda p: self._closed(p))
+        page.on("console", lambda m: self.console.append(f"[{m.type}] {m.text}"[:500]))
+        page.on("pageerror", lambda e: self.console.append(f"[exception] {e}"[:500]))
         self.page = page
 
     def _popup(self, popup: Any) -> None:
@@ -267,6 +274,16 @@ class BrowserSession:
             return f"back at {self.page.url}"
         if action == "read":
             return "page text: " + (await self.read())[:3000]
+        if action == "eval":
+            out = await self.page.evaluate(str(step.get("text", "")))
+            return "result: " + json.dumps(out, default=str)[:4000]
+        if action == "console":
+            rows = [r for r in self.console if not step.get("errors") or r.startswith(("[error]", "[exception]"))]
+            return "\n".join(rows[-50:]) or "no console messages"
+        if action == "resize":
+            w, h = VIEWPORTS.get(str(step.get("text") or ""), (int(step.get("x") or 1280), int(step.get("y") or 800)))
+            await self.page.set_viewport_size({"width": w, "height": h})
+            return f"viewport {w}x{h}"
         if action == "press":
             await self.page.keyboard.press(str(step.get("key", "Enter")))
             await self.page.wait_for_timeout(600)
