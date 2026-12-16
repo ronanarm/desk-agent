@@ -184,8 +184,9 @@ class ClaudeCLI(Provider):
         texts: list[str] = []
         todo: dict[str, dict] = {}
         cfg = await mcp_oauth.config_file() if spec.tools != "none" and not spec.cloud else None
+        lines = stream_lines(self.command(spec, cfg or ""), spec.cwd, spec.timeout, env)
         try:
-            async for line in stream_lines(self.command(spec, cfg or ""), spec.cwd, spec.timeout, env):
+            async for line in lines:
                 ev = parse_json_line(line)
                 if not ev:
                     if line.strip():
@@ -234,12 +235,16 @@ class ClaudeCLI(Provider):
                     if ev.get("is_error") or ev.get("subtype", "success") != "success":
                         res.error = str(ev.get("result") or ev.get("subtype") or "error")[:400]
                     res.text = ev.get("result") or ""
+                    # the run is over: don't wait for EOF, which a background process the agent started (dev server,
+                    # watcher) can hold off until the timeout, leaving the turn "running" after its final reply
+                    break
         except RuntimeError as exc:
             # claude reports its real failure as a stream-json result on stdout, then exits 1 with empty stderr
             if not (res.error or texts):
                 raise
             res.error = res.error or f"{exc}: {texts[-1][:300]}"
         finally:
+            await lines.aclose()
             if cfg:
                 os.unlink(cfg)
         if not res.text:

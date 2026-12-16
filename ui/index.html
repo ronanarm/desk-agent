@@ -607,7 +607,7 @@ button.tag:hover{background:var(--sel);color:var(--fg)}
 .plan .pi{align-items:center;gap:10px;padding:3px 0;font-size:13.5px}
 .plan .pc{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--faint);display:grid;place-items:center;font-size:9px;color:#fff}
 .plan .pi.completed{text-decoration:none;color:var(--faint)}.plan .pi.completed .pc{background:var(--accent);border-color:var(--accent)}
-.plan .pi.in_progress{font-weight:500}.plan .pi.in_progress .pc{border-color:color-mix(in srgb,var(--accent) 25%,transparent);border-top-color:var(--accent);animation:spin .8s linear infinite}
+.plan .pi.in_progress{font-weight:500}.plan:not(.idle) .pi.in_progress .pc{border-color:color-mix(in srgb,var(--accent) 25%,transparent);border-top-color:var(--accent);animation:spin .8s linear infinite}
 .planbar{background:var(--panel);border-color:var(--line)}
 .acard{padding:10px 12px;background:var(--panel)}.acard .ai{border-radius:8px;background:var(--panel2);color:var(--dim)}.acard.rv{border-color:var(--line)}
 .acard .ao{color:var(--dim)}.rvb{color:var(--accent)}
@@ -837,8 +837,10 @@ const PERS=()=>S.settings?.personal_dir||"";
 const pname=p=>p===PERS()&&p?"Personal":p?p.replace(/\/+$/,"").split("/").pop():"General";
 const spaces=()=>[PERS(),...projPaths()].filter(Boolean);
 const navSpaces=()=>[...spaces(),...(pTasks("").length||pGoals("").length||(S.view==="project"&&S.proj==="")?[""]:[])];
-const inProj=(cwd,p)=>{if(!cwd||!p)return false;const n=p.replace(/^~\//,"").replace(/\/+$/,"");return cwd===p||cwd===n||cwd.endsWith("/"+n)};
-const projOf=cwd=>spaces().find(p=>inProj(cwd,p))||"";
+// a project's subfolders count too: new sessions run in a worktree at <project>/.desk-worktrees/<name>
+const inProj=(cwd,p)=>{if(!cwd||!p)return false;const n=p.replace(/^~\//,"").replace(/\/+$/,""),c=cwd.replace(/\/+$/,"");
+  return c===n||c.endsWith("/"+n)||(n.startsWith("/")?c.startsWith(n+"/"):c.includes("/"+n+"/"))};
+const projOf=cwd=>spaces().filter(p=>inProj(cwd,p)).sort((a,b)=>b.length-a.length)[0]||"";
 const pTasks=p=>tasks().filter(t=>projOf(t.cwd)===p);
 const pGoals=p=>goals().filter(g=>projOf(g.workspace)===p);
 const pAttn=p=>pTasks(p).filter(t=>t.status==="waiting_for_human").length+pGoals(p).filter(g=>["blocked","paused"].includes(g.status)).length;
@@ -1310,8 +1312,8 @@ function stepsHtml(t){
   const n=L.filter(x=>x.t==="tool").length,d=(t.meta||{}).duration_s;
   return items?`<details class="act" data-dk="act:${t.id}" ${dOpen("act:"+t.id,live)}><summary>${t.status==="waiting_for_human"?"Waiting for you · ":live?`<span class="sg run"></span>Working · `:""}${n} step${n===1?"":"s"}${!live&&d?" · "+dur(d):""}</summary>${items}</details>`:"";
 }
-const todoHtml=t=>{const P=(t.meta||{}).plan||[];if(!P.length)return"";const done=P.filter(x=>x.status==="completed").length;
-  return `<div class="plan"><div class="ph">Tasks · ${done}/${P.length}</div>${P.map(x=>`<div class="pi ${x.status}"><span class="pc">${x.status==="completed"?"✓":""}</span>${esc(x.content)}</div>`).join("")}</div>`};
+const todoHtml=t=>{const P=(t.meta||{}).plan||[];if(!P.length)return"";const done=P.filter(x=>x.status==="completed").length,live=["queued","running"].includes(t.status);
+  return `<div class="plan ${live?"":"idle"}"><div class="ph">Tasks · ${done}/${P.length}${!live&&done<P.length?" · stopped":""}</div>${P.map(x=>`<div class="pi ${x.status}"><span class="pc">${x.status==="completed"?"✓":""}</span>${esc(x.content)}</div>`).join("")}</div>`};
 const shownFiles=t=>((t.meta||{}).shown||[]).map(a=>({...a,tid:t.id}));
 function turnHtml(t,isLast){
   const m=t.meta||{},acc=m.access||"",kind=m.question_kind,prog=S.progress[t.id];

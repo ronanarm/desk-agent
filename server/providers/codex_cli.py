@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from server import config
 
@@ -61,8 +61,16 @@ class CodexCLI(Provider):
 
     async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:
         res = RunResult(model=spec.model or "codex-default")
+        lines = stream_lines(self.command(spec), spec.cwd, spec.timeout)
+        try:
+            await self._read(lines, res, progress)
+        finally:
+            await lines.aclose()
+        return res
+
+    async def _read(self, lines: Any, res: RunResult, progress: Optional[ProgressCb]) -> None:
         started: dict = {}
-        async for line in stream_lines(self.command(spec), spec.cwd, spec.timeout):
+        async for line in lines:
             ev = parse_json_line(line)
             if not ev:
                 continue
@@ -93,6 +101,6 @@ class CodexCLI(Provider):
                 u = ev.get("usage") or {}
                 res.tokens_in += int(u.get("input_tokens", 0))
                 res.tokens_out += int(u.get("output_tokens", 0)) + int(u.get("reasoning_output_tokens", 0))
+                break  # don't wait for EOF: a background process the agent started can hold stdout open
             elif t in ("turn.failed", "error"):
                 res.error = str((ev.get("error") or {}).get("message") or ev.get("message") or "codex error")[:400]
-        return res

@@ -90,6 +90,42 @@ def route(text: str) -> tuple[str, str]:
     return "", ""
 
 
+PICK_SYSTEM = """You file a request into one of the operator's places. Reply with JSON only: {"pick": "<id>", "why": "<a few words>"}.
+Pick the project the request is about (by name, topic, or what its recent sessions cover). Pick "personal" for mail,
+calendar, money and private life. Pick "none" for general questions and research that belong to no project."""
+
+
+async def pick(text: str, recent: dict[str, list[str]]) -> tuple[str, str]:
+    """(folder, reason) chosen by the fast model (Haiku) from your projects; string matching when it can't answer."""
+    projects = [str(p) for p in settings_store.get().get("projects", [])]
+    low = text.lower()
+    if not projects or any(str(Path(p).expanduser()).lower() in low for p in projects):
+        return route(text)
+    options = {f"p{i}": p for i, p in enumerate(projects, 1)}
+    lines = []
+    for k, p in options.items():
+        seen = recent.get(str(Path(p).expanduser()), [])[:8]
+        lines.append(f"{k}: {Path(p).name} ({p})" + (" — recent sessions: " + "; ".join(t[:80] for t in seen) if seen else ""))
+    lines += ["personal: mail, calendar, money, personal files", "none: no project"]
+    from . import providers
+    from .director import parse_json
+    try:
+        res = await providers.complete("PLACES:\n" + "\n".join(lines) + f"\n\nREQUEST:\n{text[:2000]}", PICK_SYSTEM,
+                                       tier="fast", kind="plan", timeout=45, prefer="claude")
+        got = parse_json(res.text)
+        choice, why = str(got.get("pick", "")).strip(), str(got.get("why", "")).strip()[:80]
+    except Exception as exc:  # noqa: BLE001 — routing must never block a request
+        logger.info(f"project pick fell back to name matching: {exc}")
+        return route(text)
+    if choice in options:
+        return options[choice], why or "picked by Haiku"
+    if choice == "personal":
+        return str(personal_dir()), why or "personal topic"
+    if choice == "none":
+        return "", ""
+    return route(text)
+
+
 def _files_block(prompt: str, budget: int = 8000) -> str:
     root = personal_dir()
     files = sorted((p for p in root.rglob("*") if p.is_file() and not p.name.startswith(".")), key=lambda p: -p.stat().st_mtime)[:60]

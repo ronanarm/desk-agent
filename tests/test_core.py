@@ -1549,3 +1549,18 @@ def test_ask_user_holds_the_run_until_the_operator_answers(client):
     client.post(f"/api/tasks/{t['id']}/answer", json={"reply": "Blue"})
     assert fut.result(5) == "The operator answered: Blue"
     main.orch._rt.pop(t["id"], None)
+
+
+def test_claude_run_ends_at_result_even_if_a_background_process_holds_stdout(tmp_path, monkeypatch):
+    import asyncio
+    from server.providers.base import RunSpec
+    from server.providers.claude_cli import ClaudeCLI
+
+    result = json.dumps({"type": "result", "result": "done", "session_id": "s1"})
+    script = tmp_path / "fake-claude"
+    script.write_text(f"#!/bin/sh\necho '{result}'\nsleep 30 &\nsleep 30\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(ClaudeCLI, "command", lambda self, spec, mcp="": [str(script)])
+    t0 = time.time()
+    res = asyncio.run(ClaudeCLI().run(RunSpec(prompt="x", cwd=str(tmp_path), timeout=20)))
+    assert res.text == "done" and res.session_id == "s1" and time.time() - t0 < 5

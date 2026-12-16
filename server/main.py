@@ -395,7 +395,11 @@ async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: 
         raise HTTPException(400, "say something")
     routed = {}
     if route and not cwd:
-        cwd, why = spaces.route(text)
+        recent: dict[str, list[str]] = {}
+        for t in await db.list_tasks(300, light=True):
+            if not (t["meta"] or {}).get("parent") and (p := groups.scope(t["cwd"])):
+                recent.setdefault(p, []).append(t["title"] or t["goal"])
+        cwd, why = await spaces.pick(text, recent)
         routed = {"routed": {"cwd": cwd, "why": why}}
     if not (meta or {}).get("parent"):  # a new thread: file it under a task in its project
         meta = {**(meta or {}), "group": group.strip()[:60] or groups.pick(text, await groups.existing(db, groups.scope(cwd)))}

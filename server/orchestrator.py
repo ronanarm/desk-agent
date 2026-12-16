@@ -605,8 +605,10 @@ class TaskOrchestrator:
         totals = {"cost": 0.0, "tin": 0, "tout": 0}
         ctx = WorkerContext(self, rt, task)
         before = await asyncio.to_thread(artifacts.snapshot, cwd) if (kind == "code" or full) and cwd else None
-        attempt = limited = 0
+        attempt = limited = nudged = 0
         while attempt < 4:
+            if self.sem.locked():  # otherwise it reads "Working…" with nothing happening
+                await ctx.progress(f"Waiting for one of the {config.MAX_PARALLEL} parallel runs to finish…")
             async with self.sem:
                 if rt.cancel.is_set():
                     raise asyncio.CancelledError()
@@ -634,7 +636,17 @@ class TaskOrchestrator:
                 raise RuntimeError(res.error)
             question = extract_question(res.text)
             if not question:
-                break
+                # the agent stopped with its own task list unfinished: send it back to finish instead of waiting for a re-prompt
+                plan = ((await self.db.get_task(rt.id) or task)["meta"] or {}).get("plan") or []
+                left = [i["content"] for i in plan if i.get("status") != "completed"]
+                if not left or nudged >= 2 or access == "plan" or rt.cancel.is_set() or not (provider.resumable and res.session_id):
+                    break
+                nudged += 1
+                attempt -= 1
+                spec.resume, spec.prompt = res.session_id, ("Your task list still has unfinished steps: " + "; ".join(left)
+                                                            + ". Carry on with them now. If one is done or no longer needed, update the plan to say so."
+                                                            + contract)
+                continue
             if attempt >= 4:
                 raise RuntimeError(f"executor kept asking questions; last: {question[:200]}")
             reply = await ctx.ask_human(question)
