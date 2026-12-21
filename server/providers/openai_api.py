@@ -17,11 +17,11 @@ PRESETS = {
     "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1",
                "models": {"fast": "gpt-5-mini", "standard": "gpt-5", "deep": "gpt-5"}},
     "anthropic": {"label": "Anthropic API", "base_url": "https://api.anthropic.com/v1",
-                  "models": {"fast": "claude-haiku-5-5", "standard": "claude-sonnet-5-5", "deep": "claude-opus-5-5"}},
+                  "models": {"fast": "claude-haiku-5-5", "standard": "claude-sonnet-5-6", "deep": "claude-opus-5-6"}},
     "gemini": {"label": "Google Gemini API", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                "models": {"fast": "gemini-2.5-flash", "standard": "gemini-2.5-pro", "deep": "gemini-2.5-pro"}},
     "openrouter": {"label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1",
-                   "models": {"fast": "anthropic/claude-haiku-5.5", "standard": "anthropic/claude-sonnet-5.5", "deep": "anthropic/claude-opus-5.5"}},
+                   "models": {"fast": "anthropic/claude-haiku-5.5", "standard": "anthropic/claude-sonnet-5.6", "deep": "anthropic/claude-opus-5.6"}},
     "ollama": {"label": "Ollama (local)", "base_url": "http://127.0.0.1:11434/v1",
                "models": {"fast": "qwen2.5:7b-instruct", "standard": "qwen2.5:14b-instruct", "deep": "qwen2.5:32b-instruct"}},
 }
