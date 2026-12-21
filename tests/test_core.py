@@ -1234,6 +1234,64 @@ def test_mcp_oauth_flow(client, monkeypatch):
     assert settings_store.get_secret("mcp", sid, "tokens") is None
 
 
+def test_managed_mcp_reaches_full_ask_tasks(client):
+    from server import settings_store
+    from server.providers import claude_cli
+    from server.providers.base import RunSpec
+
+    # a quick question still runs with the full harness, so it needs the servers signed in under Settings
+    assert claude_cli.managed_mcp(RunSpec(prompt="hi", tools="none", cwd="/tmp", task=True))
+    assert not claude_cli.managed_mcp(RunSpec(prompt="hi", tools="none", cwd="/tmp"))  # internal calls stay lean
+    assert not claude_cli.managed_mcp(RunSpec(prompt="hi", tools="agent", cwd="/tmp", task=True, cloud="c"))
+    settings_store.update({"claude": {"access": "lean"}})
+    try:
+        assert not claude_cli.managed_mcp(RunSpec(prompt="hi", tools="none", cwd="/tmp", task=True))
+        assert claude_cli.managed_mcp(RunSpec(prompt="hi", tools="research", cwd="/tmp", task=True))
+    finally:
+        settings_store.update({"claude": {"access": "full"}})
+
+
+def test_mcp_oauth_refresh_margin_and_rejection(client, monkeypatch):
+    import asyncio
+    import json as _json
+    import time
+
+    import httpx
+
+    from server import mcp_oauth, settings_store
+
+    status = {"code": 200}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.startswith("/.well-known/oauth-protected-resource"):
+            return httpx.Response(200, json={"authorization_servers": ["https://r.test"]})
+        if req.url.path == "/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json={"authorization_endpoint": "https://r.test/a", "token_endpoint": "https://r.test/t"})
+        if req.url.path == "/t":
+            return httpx.Response(status["code"], json={"access_token": "new", "refresh_token": "ref2", "expires_in": 3600}
+                                  if status["code"] == 200 else {"error": "invalid_grant"})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(mcp_oauth, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    settings_store.update({"mcp": {"servers": []}})
+    sid = mcp_oauth.add("r", "https://r.test/mcp", "oauth")["id"]
+    put = lambda **t: settings_store.put_secret("mcp", sid, "tokens", _json.dumps({"access_token": "old", "refresh_token": "ref", **t}))  # noqa: E731
+    settings_store.put_secret("mcp", sid, "client", _json.dumps({"client_id": "cid"}))
+    bearer = lambda: asyncio.run(mcp_oauth._bearer(mcp_oauth.get(sid)))  # noqa: E731
+    try:
+        put(expires_at=time.time() + 300)  # five minutes left: too little for a run, so it is refreshed now
+        assert bearer() == "new"
+        put(expires_at=time.time() + 300)
+        status["code"] = 400  # provider rejects the refresh token: keep the still-valid token, show signed out once it lapses
+        assert bearer() == "old"
+        tok = _json.loads(settings_store.get_secret("mcp", sid, "tokens"))
+        assert tok["refresh_token"] == "" and mcp_oauth.view(mcp_oauth.get(sid))["connected"]
+        settings_store.put_secret("mcp", sid, "tokens", _json.dumps({**tok, "expires_at": time.time() - 1}))
+        assert bearer() is None and not mcp_oauth.view(mcp_oauth.get(sid))["connected"]
+    finally:
+        mcp_oauth.remove(sid)
+
+
 def test_mcp_header_server_and_validation(client):
     import asyncio
     import json as _json

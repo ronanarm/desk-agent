@@ -82,6 +82,12 @@ def can_bypass() -> bool:
     return os.name != "posix" or os.geteuid() != 0 or bool(os.environ.get("IS_SANDBOX"))
 
 
+def managed_mcp(spec: RunSpec) -> bool:
+    """Whether the run gets desk's own MCP servers (Settings → MCP servers). A full-access task has every tool
+    whatever its kind, so a quick "ask" task needs them as much as a code task does."""
+    return not spec.cloud and (spec.tools != "none" or (spec.task and access() == "full"))
+
+
 def resume_args(spec: RunSpec) -> list[str]:
     return ["--resume", spec.resume, *(["--fork-session"] if spec.fork else [])] if spec.resume else []
 
@@ -183,7 +189,7 @@ class ClaudeCLI(Provider):
         res = RunResult(model=spec.model)
         texts: list[str] = []
         todo: dict[str, dict] = {}
-        cfg = await mcp_oauth.config_file() if spec.tools != "none" and not spec.cloud else None
+        cfg = await mcp_oauth.config_file() if managed_mcp(spec) else None
         lines = stream_lines(self.command(spec, cfg or ""), spec.cwd, spec.timeout, env)
         try:
             async for line in lines:

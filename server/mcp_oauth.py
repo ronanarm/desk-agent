@@ -7,6 +7,7 @@ short-lived `--mcp-config` file with a fresh bearer token.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -25,6 +26,10 @@ from server import config, settings_store
 CALLBACK_PATH = "/api/mcp/oauth/callback"
 _pending: dict[str, dict] = {}  # state -> {id, verifier, redirect, ts}
 _TTL = 600
+# A run's --mcp-config holds one bearer for its whole life, so hand out tokens with room to spare,
+# and refresh one server at a time: providers that rotate refresh tokens reject (or revoke on) a second use.
+_MARGIN = 600
+_locks: dict[str, asyncio.Lock] = {}
 
 
 def _client() -> httpx.AsyncClient:
@@ -61,9 +66,14 @@ def tool_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", name)
 
 
+def _signed_in(tok: Any) -> bool:
+    """A login that can still produce a token: unexpired, or with a refresh token the provider hasn't rejected."""
+    return isinstance(tok, dict) and bool(tok.get("refresh_token") or tok.get("expires_at", 0) > time.time())
+
+
 def view(s: dict) -> dict:
     """What the UI sees: never a token."""
-    connected = bool(_secret(s["id"], "tokens")) if s["auth"] == "oauth" else bool(_secret(s["id"], "header")) if s["auth"] == "header" else True
+    connected = _signed_in(_secret(s["id"], "tokens")) if s["auth"] == "oauth" else bool(_secret(s["id"], "header")) if s["auth"] == "header" else True
     return {"id": s["id"], "name": s["name"], "url": s["url"], "auth": s["auth"], "enabled": s.get("enabled", True), "connected": connected}
 
 
@@ -202,25 +212,34 @@ async def finish(state: str, code: str) -> dict:
 
 
 async def _bearer(s: dict) -> Optional[str]:
+    async with _locks.setdefault(s["id"], asyncio.Lock()):
+        return await _fresh(s)
+
+
+async def _fresh(s: dict) -> Optional[str]:
     tok = _secret(s["id"], "tokens")
     if not tok:
         return None
-    if tok["expires_at"] - time.time() > 60:
+    left = tok["expires_at"] - time.time()
+    if left > _MARGIN:
         return tok["access_token"]
+    current = tok["access_token"] if left > 60 else None  # still usable if the refresh can't happen
     client = _secret(s["id"], "client")
     if not tok.get("refresh_token") or not client:
-        return None
+        return current
     try:
         async with _client() as c:
             meta = (await discover(c, s["url"]))["meta"]
             body, basic = _token_body(client, {"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]})
             r = await c.post(meta["token_endpoint"], data=body, auth=basic)
+        if r.status_code in (400, 401):  # refresh token rejected: show the server as signed out so it can be reconnected
+            _put(s["id"], "tokens", {**tok, "refresh_token": ""})
         if r.status_code != 200:
-            return None
+            return current
         _store_tokens(s["id"], r.json(), tok)
         return r.json()["access_token"]
     except (httpx.HTTPError, ValueError):
-        return None
+        return current
 
 
 # ---- per-run config ---------------------------------------------------------
