@@ -52,7 +52,8 @@ TOOLS = [
     {"name": "update_plan", "description": "Keep the task list desk pins under your message, like the Claude app's task list: the "
      "operator follows your progress on it instead of reading every step. For any request with more than one step, send the whole "
      "plan first (short imperative items, the first in_progress, the rest pending), then `advance: true` as each step finishes "
-     "(completes the current step and starts the next). Send `items` again whenever the plan changes.",
+     "(completes the current step and starts the next). Send `items` again whenever the plan changes. "
+     "List only your own work, never a step that waits on the operator.",
      "inputSchema": {"type": "object", "properties": {
          "items": {"type": "array", "maxItems": 12, "items": {"type": "object", "required": ["content", "status"], "properties": {
              "content": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}}}},
