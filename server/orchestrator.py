@@ -245,6 +245,8 @@ class TaskOrchestrator:
     # ---- lifecycle ------------------------------------------------------
     async def start(self) -> None:
         self.stopping = False
+        # asyncio primitives stick to the loop they were first contended on; a restart may run on a new one
+        self.sem, self._drain_lock = asyncio.Semaphore(config.MAX_PARALLEL), asyncio.Lock()
         for row in await self.db.unfinished():
             if row["status"] == "queued":
                 self._spawn(row["id"])
