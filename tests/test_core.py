@@ -1551,6 +1551,27 @@ def test_ask_user_holds_the_run_until_the_operator_answers(client):
     main.orch._rt.pop(t["id"], None)
 
 
+def test_unanswered_ask_user_keeps_its_buttons_after_the_run_ends(client, monkeypatch):
+    from server import main, orchestrator
+    from server.providers.base import RunResult
+    from server.providers.mock import MockProvider
+    monkeypatch.setattr(orchestrator, "ASK_WAIT", 0.05)
+
+    async def run(self, spec, progress=None):
+        if "Operator replied" in spec.prompt:
+            return RunResult(text="SUMMARY: done", session_id="m", model="mock")
+        tid = next(iter(main.orch._rt))
+        assert "hasn't answered" in await main.orch.ask_from_tool(tid, "Which colour?", ["Red", "Blue"])
+        return RunResult(text="QUESTION: Which colour is it?", session_id="m", model="mock")
+    monkeypatch.setattr(MockProvider, "run", run)
+    t = client.post("/api/command", json={"text": "what is 6+6", "mode": "ask"}).json()["task"]
+    get = lambda: client.get(f"/api/tasks/{t['id']}").json()
+    wait_for(lambda: get()["status"] == "waiting_for_human" and get()["question"] == "Which colour is it?")
+    assert get()["meta"]["question_options"] == ["Red", "Blue"]
+    client.post(f"/api/tasks/{t['id']}/answer", json={"reply": "Blue"})
+    wait_for(lambda: get()["status"] == "completed")
+
+
 def test_claude_run_ends_at_result_even_if_a_background_process_holds_stdout(tmp_path, monkeypatch):
     import asyncio
     from server.providers.base import RunSpec
