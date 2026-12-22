@@ -780,10 +780,11 @@ function connect(){
   ws.onopen=()=>{$("#conn").textContent="live";if(S.pageBuild)refreshExecs();ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
   ws.onclose=e=>{clearInterval(ws._ping);$("#conn").textContent="reconnecting…";if(e.code===4401){showLogin(S.loginMode||"token");return}setTimeout(connect,1500)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);render()}
+    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);if(m.read){S.seen=m.read.seen;S.seenBase=m.read.base}render()}
     else if(m.type==="task"){S.tasks[m.task.id]=m.task;if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
     else if(m.type==="goal"){S.goals[m.goal.id]=m.goal;schedule()}
     else if(m.type==="deleted"){forget(m.ids)}
+    else if(m.type==="seen"){S.seen[m.id]=Math.max(S.seen[m.id]||0,m.at);schedule()}
     else if(m.type==="ext"){hooks("ws",m)}
     else if(m.type==="step"){const cur=S.view==="session"&&S.tasks[m.id]&&rootOf(S.tasks[m.id]).id===S.sess;if(cur&&!S.steps[m.id])S.steps[m.id]=[];if(S.steps[m.id]){S.steps[m.id].push(m.step);if(cur)schedule()}}
     else if(m.type==="progress"){S.progress[m.id]=m.text;const el=document.querySelector(`[data-prog="${m.id}"]`);if(el)el.textContent=prettyProg(m.text);
@@ -847,12 +848,16 @@ const pAttn=p=>pTasks(p).filter(t=>t.status==="waiting_for_human").length+pGoals
 const pBusy=p=>pTasks(p).some(t=>["running","queued"].includes(t.status))||pGoals(p).some(g=>g.status==="active");
 const scrollEnd=(smooth)=>{const m=$("#main");m.scrollTo({top:m.scrollHeight,behavior:smooth?"smooth":"auto"});S.atEnd=true;$("#toLatest").hidden=true};
 /* ---------- sessions: one row per conversation (a chat/agent session or an autopilot goal) ---------- */
-S.seen=(()=>{try{return JSON.parse(localStorage.getItem("desk_seen")||"{}")}catch{return{}}})();
-S.seenBase=+(localStorage.getItem("desk_seen_base")||0)||(()=>{const t=Date.now()/1000;try{localStorage.setItem("desk_seen_base",t)}catch{}return t})();
+// Read state lives on the server so every device agrees; it arrives with the snapshot, then as "seen" events.
+S.seen={};S.seenBase=Infinity;S.opened={};  // opened: this page only, keeps a just-viewed row under Active
 S.shut=(()=>{try{return JSON.parse(localStorage.getItem("desk_shut")||"{}")}catch{return{}}})();
 S.more={};S.sfilt=localStorage.getItem("desk_sfilt")||"all";
 const seenAt=id=>Math.max(S.seen[id]||0,S.seenBase);
-function markSeen(id){if(!id||id==="new")return;S.seen[id]=Date.now()/1000+1;const k=Object.keys(S.seen);if(k.length>400)k.slice(0,k.length-400).forEach(x=>delete S.seen[x]);try{localStorage.setItem("desk_seen",JSON.stringify(S.seen))}catch{}}
+// A session left open in a background tab or a pocketed phone hasn't been read.
+const watching=()=>document.visibilityState==="visible"&&document.hasFocus();
+function markSeen(x){if(!watching())return;S.opened[x.id]=Date.now()/1000;
+  if(x.at>seenAt(x.id)){S.seen[x.id]=x.at;post("/api/seen",{id:x.id,at:x.at}).catch(()=>{})}}
+["focus","visibilitychange"].forEach(e=>addEventListener(e,()=>{if(S.view==="session"&&watching())schedule()}));
 function sInfo(r,L){
   const g=r.objective!==undefined,last=L?L[L.length-1]:r;
   const attn=g?["blocked","paused"].includes(r.status):last.status==="waiting_for_human";
@@ -876,7 +881,7 @@ function projNav(){
   const all=sessionList().filter(x=>!x.arch),f=S.sfilt;let h="";
   $$("#sfilt button").forEach(b=>b.classList.toggle("on",b.dataset.sf===f));
   for(const p of navSpaces()){
-    let L=all.filter(x=>x.proj===p).sort(sOrder);const live=L.filter(x=>x.attn||x.busy||x.unread||Date.now()/1000-(S.seen[x.id]||0)<300);
+    let L=all.filter(x=>x.proj===p).sort(sOrder);const live=L.filter(x=>x.attn||x.busy||x.unread||Date.now()/1000-(S.opened[x.id]||0)<300);
     if(f==="active"){L=live;if(!L.length)continue}
     const shut=!!S.shut[p],n=L.filter(x=>x.attn).length,shown=shut?L.filter(x=>x.attn||x.busy):S.more[p]?L:L.slice(0,Math.max(5,live.length));
     h+=`<div class="pj ${shut?"shut":""} ${S.view==="project"&&S.proj===p?"on":""}" data-pjt="${esc(p)}" title="${esc(p||"No project folder")}"><span class="car">▾</span><span class="pjn" data-proj="${esc(p)}">${esc(pname(p))}</span>${S.missing?.[p]?`<span class="miss" title="Folder not found on this machine">!</span>`:""}${n?`<span class="n">${n}</span>`:""}<button class="padd" data-padd="${esc(p)}" title="New session in ${esc(pname(p))}">＋</button></div>`
@@ -1246,7 +1251,7 @@ async function sendNew(tid){
     const r=await post("/api/command",body);
     c.value="";c.style.height="auto";setDraft(draftKey(),"");o.auto=false;
     const it=r.goal||r.task;if(r.goal)S.goals[it.id]=it;else{S.tasks[it.id]=it;folderNotice(it)}
-    if(r.routed?.why)toast(`→ ${pname(projOf(r.goal?it.workspace:it.cwd))} (${r.routed.why})`);markSeen(it.id);setView("session",it.id)}
+    if(r.routed?.why)toast(`→ ${pname(projOf(r.goal?it.workspace:it.cwd))} (${r.routed.why})`);setView("session",it.id)}
   catch(e){toast(e.message)}finally{if($("#ssend"))$("#ssend").disabled=false}}
 
 /* ---------- slash commands ---------- */
@@ -1350,7 +1355,7 @@ function sessionView(page,full){
   }
   const x=sess(S.sess);
   if(!x){page._k="";setDock("");page.innerHTML=`<div class="empty">This session isn't loaded. It may be older than the last 100 tasks.</div>`;return}
-  page._k=key;markSeen(x.id);
+  page._k=key;markSeen(x);
   const ch=sessHtml();
   page.innerHTML=`<div id="shead">${sessHead(x)}</div><div class="thread" id="sthread">${ch}</div>`;
   $("#sthread")._h=ch;$("#shead")._h=sessHead(x);if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);
@@ -1365,7 +1370,7 @@ function dockFor(x,force){
   const nc=x.g?wireComposer("scmd","ssend","",()=>sendSession(false),260):wireBig("scmd",sendSession);
   if(keep!=null&&keep!==nc.value){nc.value=keep;nc.dispatchEvent(new Event("input"))}if(had)nc.focus();
 }
-function sessRefresh(){const th=$("#sthread");if(!th)return;const x=sess(S.sess);if(!x)return;markSeen(x.id);
+function sessRefresh(){const th=$("#sthread");if(!th)return;const x=sess(S.sess);if(!x)return;markSeen(x);
   if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);patchHTML($("#shead"),sessHead(x));patchThread(th,sessHtml());dockFor(x)}
 async function sendSession(now){
   const c=$("#scmd"),text=c.value.trim();if(!text)return;
