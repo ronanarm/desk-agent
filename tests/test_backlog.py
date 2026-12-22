@@ -143,8 +143,8 @@ def test_restart_reattaches(client):
         await backlog.start(ctx)
 
     orphan = add(client, "what is 6+6")
+    wait_for(lambda: status(client, orphan) == "review")  # before pausing, or it may never be claimed
     client.post("/api/backlog/pause")
-    wait_for(lambda: status(client, orphan) == "review")
     client.portal.call(restart)  # an orphan: claimed but never given a session
     assert cards(client)[cid]["status"] in ("running", "review")
     wait_for(lambda: status(client, cid) == "review")
