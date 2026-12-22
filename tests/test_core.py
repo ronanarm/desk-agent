@@ -1622,3 +1622,20 @@ def test_claude_run_ends_at_result_even_if_a_background_process_holds_stdout(tmp
     t0 = time.time()
     res = asyncio.run(ClaudeCLI().run(RunSpec(prompt="x", cwd=str(tmp_path), timeout=20)))
     assert res.text == "done" and res.session_id == "s1" and time.time() - t0 < 5
+
+
+def test_read_state_is_shared_between_devices(client):
+    """One device marking a chat read reaches the others, live and on their next connect."""
+    url = "ws://localhost:8088/ws/events"
+    with client.websocket_connect(url) as phone:
+        base = phone.receive_json()["read"]["base"]
+        assert client.post("/api/seen", json={"id": "abc123", "at": base + 0.001}).status_code == 200
+        m = phone.receive_json()
+        while m["type"] != "seen":
+            m = phone.receive_json()
+        assert (m["id"], m["at"]) == ("abc123", base + 0.001)
+    # a device that is behind can't move it back
+    assert client.post("/api/seen", json={"id": "abc123", "at": 1}).json()["at"] == base + 0.001
+    with client.websocket_connect(url) as laptop:
+        assert laptop.receive_json()["read"]["seen"]["abc123"] == base + 0.001
+    assert client.post("/api/seen", json={"id": "_base", "at": 1}).status_code == 400

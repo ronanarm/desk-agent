@@ -16,6 +16,7 @@ reports back.
 
 Sidebar status: spinner = working · orange = needs you · blue = finished since you last looked · red = failed.
 *Active* filters the sidebar to sessions that are working, waiting or unread.
+Read and unread are kept by the server, so reading a session on one device clears its dot on all of them.
 
 ## Working in a session
 

@@ -374,7 +374,7 @@ async def ws_events(ws: WebSocket) -> None:
     await hub.register(ws)
     try:
         await ws.send_json({"type": "snapshot", "tasks": [public(t) for t in await orch.list(100)],
-                            "goals": await db.list_goals()})
+                            "goals": await db.list_goals(), "read": await db.seen_state()})
         while True:
             if (await ws.receive_text()).strip() == "ping":
                 await ws.send_json({"type": "pong"})
@@ -384,6 +384,21 @@ async def ws_events(ws: WebSocket) -> None:
         logger.debug("events socket closed")
     finally:
         await hub.unregister(ws)
+
+
+# ---- read state ---------------------------------------------------------
+class SeenIn(BaseModel):
+    id: str
+    at: float  # updated_at of what was on screen (server time, so device clocks don't matter)
+
+
+@app.post("/api/seen")
+async def mark_seen(body: SeenIn) -> dict:
+    if not 0 < len(body.id) <= 64 or body.id.startswith("_"):
+        raise HTTPException(400, "bad id")
+    at = await db.mark_seen(body.id, min(body.at, time.time()))
+    await hub.broadcast({"type": "seen", "id": body.id, "at": at})
+    return {"id": body.id, "at": at}
 
 
 # ---- the one input box --------------------------------------------------

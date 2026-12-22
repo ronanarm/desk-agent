@@ -95,6 +95,12 @@ CREATE TABLE IF NOT EXISTS schedules (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+-- How far each chat or goal has been read, shared by every device. The '_base' row is when tracking
+-- began: anything older counts as read.
+CREATE TABLE IF NOT EXISTS seen (
+    id TEXT PRIMARY KEY,
+    at REAL NOT NULL
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id');
 CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
   INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text);
@@ -155,6 +161,7 @@ class Database:
         # rows from before billing was tracked: plan-based CLIs are subscription, API endpoints metered
         await self._conn.execute("UPDATE tasks SET billing=CASE WHEN provider='mock' THEN 'free' WHEN provider LIKE 'api:%' THEN 'api'"
                                  " ELSE 'subscription' END WHERE billing='' AND provider!=''")
+        await self._conn.execute("INSERT OR IGNORE INTO seen (id, at) VALUES ('_base', ?)", (time.time(),))
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -322,13 +329,27 @@ class Database:
 
     async def delete_goal(self, goal_id: str) -> None:
         await self.conn.execute("DELETE FROM goals WHERE id=?", (goal_id,))
+        await self.conn.execute("DELETE FROM seen WHERE id=?", (goal_id,))
         await self.conn.commit()
 
     async def delete_tasks(self, ids: list[str]) -> None:
         q = ",".join("?" * len(ids))
         await self.conn.execute(f"DELETE FROM tasks WHERE id IN ({q})", ids)
         await self.conn.execute(f"DELETE FROM events WHERE task_id IN ({q})", ids)
+        await self.conn.execute(f"DELETE FROM seen WHERE id IN ({q})", ids)
         await self.conn.commit()
+
+    # ---- read state -----------------------------------------------------
+    async def seen_state(self) -> dict:
+        seen = {r["id"]: r["at"] for r in await self._all("SELECT id, at FROM seen")}
+        return {"base": seen.pop("_base", 0), "seen": seen}
+
+    async def mark_seen(self, thread_id: str, at: float) -> float:
+        """Only ever moves forward, so a device that is behind can't mark something unread again."""
+        await self.conn.execute("INSERT INTO seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET at=max(at, excluded.at)",
+                                (thread_id, at))
+        await self.conn.commit()
+        return (await self._one("SELECT at FROM seen WHERE id=?", (thread_id,)))["at"]  # type: ignore[index]
 
     # ---- schedules ------------------------------------------------------
     async def create_schedule(self, prompt: str, cron: str, next_run: float, mode: str = "task", cwd: str = "") -> dict:
