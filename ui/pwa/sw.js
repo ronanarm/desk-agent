@@ -1,8 +1,8 @@
 // The app shell works offline; API calls and sockets always go to the network and are never stored.
 // Online, a launch uses the server's files. If the server is slow or gone, the last complete shell opens instead.
 // The shell is stored as one set, so a page never mixes files from two versions.
-const CACHE = "desk-shell-v3", WAIT = 2500;
-const SHELL = ["/", "/setup", "/tokens.css", "/app.css", "/gestures.js", "/shell.js", "/ext.js", "/manifest.webmanifest", "/favicon.ico",
+const CACHE = "desk-shell-v4", WAIT = 2500;
+const SHELL = ["/", "/setup", "/tokens.css", "/app.css", "/gestures.js", "/shell.js", "/sidebar.js", "/views.js", "/workbench.js", "/ext.js", "/manifest.webmanifest", "/favicon.ico",
   "/icon-192.png", "/icon-512.png", "/icon-maskable-192.png", "/icon-maskable-512.png", "/apple-touch-icon.png"];
 const PAGES = ["/", "/setup"];
 const fromCache = new Set();  // clients whose page came from the cache: their files must too

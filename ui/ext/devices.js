@@ -16,13 +16,14 @@ function dvDraw(){
   if(s.err){box.innerHTML=`<p class="hint">${esc(s.err)}</p>`;return}
   const c=s.computer,tg=(k,label,on)=>`<label class="hint"><input type="checkbox" data-dvt="${k}" ${on?"checked":""}> ${label}</label>`;
   box.innerHTML=`<div class="dv">
-    <p class="hint" style="margin-top:0">Agents with full Claude Code access get these as desk MCP tools: <b>browser</b> (a shared headless Chromium that keeps logins, signs in from the vault, uses passkeys and records video), <b>computer</b> (screenshots, mouse and keyboard on this machine) and <b>vault</b>. Secrets are typed into pages without reaching the model.</p>
+    <section data-part="settings"><p class="hint" style="margin-top:0">Agents with full Claude Code access get these as desk MCP tools: <b>browser</b> (a shared headless Chromium that keeps logins, signs in from the vault, uses passkeys and records video), <b>computer</b> (screenshots, mouse and keyboard on this machine) and <b>vault</b>. Secrets are typed into pages without reaching the model.</p>
     <div class="row">${Object.entries({browser:"Browser",computer:"Computer use",vault:"Vault",recordings:"Recordings",web_task:"Web tasks"}).map(([k,l])=>tg(k,l,s.tools[k])).join("")}${tg("record_web","Record web tasks",s.record_web)}</div>
     <p class="hint">Agents can add, update and delete logins and passkeys, close browser sessions, manage recordings and run web tasks. Only you can let agents read a login's values. Deleted items wait in Recently deleted.</p>
     <div class="row"><span class="dot ${c.ok?"ok":"bad"}"></span><span class="hint">Computer use: ${c.ok?`${esc(c.platform)} ${c.size?.join("×")||""}, ready`:esc(c.why)}</span><span class="spacer"></span>${!c.ok&&c.platform==="macOS"?`<button class="btn sm" id="dvAccess">Request access</button>`:""}<button class="btn sm" id="dvShot" ${c.ok?"":"disabled"}>Test screenshot</button></div>
     ${DV.shot?`<img class="shot" src="${DV.shot}" alt="screenshot">`:""}
     ${s.ffmpeg?"":`<p class="hint" style="color:var(--warn)">ffmpeg not found: recordings need it (brew install ffmpeg / apt install ffmpeg).</p>`}
 
+    </section><section data-part="vault">
     <h4>Logins</h4>
     ${s.vault.length?`<table>${s.vault.map(e=>`<tr data-dve="${esc(e.service)}"><td><b>${esc(e.service)}</b><div class="hint">${esc(e.username||"")}${e.url?` · ${esc(e.url)}`:""}</div></td>
       <td>${e.has_password?`<span class="tag">password</span>`:""}${e.has_totp?`<span class="tag">2FA</span>`:""}${e.has_note?`<span class="tag">note</span>`:""}${e.reveal?`<span class="tag on">agents can read</span>`:""}${e.by_agent?`<span class="tag">made by an agent</span>`:""}</td>
@@ -41,9 +42,11 @@ function dvDraw(){
     ${s.passkeys.length?`<table>${s.passkeys.map(p=>`<tr><td><b>${esc(p.rp)}</b><div class="hint">${esc(p.user||"")} · used ${p.uses} times</div></td><td class="x"><button class="btn sm danger" data-dvpk="${esc(p.rp)}|${esc(p.id)}">Delete</button></td></tr>`).join("")}</table>`
       :`<p class="hint">None yet. When a site offers “create a passkey” in the agents' browser, it is saved here and used to sign in from then on.</p>`}
 
+    </section><section data-part="vault recordings">
     ${s.trash.length||s.trashed_recordings.length?`<h4>Recently deleted</h4><table>${s.trash.map(g=>`<tr><td><b>${esc(g.service)}</b><div class="hint">${esc(g.what)} · ${new Date(g.at*1000).toLocaleString()} · kept 30 days</div></td><td class="x"><button class="btn sm" data-dvrestore="${esc(g.id)}">Restore</button></td></tr>`).join("")}
       ${s.trashed_recordings.map(n=>`<tr><td class="mono">${esc(n)}<div class="hint">recording · kept 7 days</div></td><td class="x"><button class="btn sm" data-dvrrestore="${esc(n)}">Restore</button></td></tr>`).join("")}</table>`:""}
 
+    </section><section data-part="settings">
     <h4>Browser</h4>
     ${s.sessions.length?`<table>${s.sessions.map(b=>`<tr class="${DV.watch===b.id?"sel":""}"><td><b>${esc(b.id)}</b> ${b.agent?"":`<span class="tag">web task</span>`}${b.recording?`<span class="tag on">● recording</span>`:""}<div class="hint mono">${esc(b.url)}</div>${b.error?`<div class="hint" style="color:var(--bad)">${esc(b.error)}</div>`:""}</td>
       <td class="x"><button class="btn sm" data-dvwatch="${esc(b.id)}">${DV.watch===b.id?"Hide":"Watch"}</button>${b.agent?` <button class="btn sm" data-dvclose="${esc(b.id)}">Close</button>`:""}</td></tr>`).join("")}</table>`:`<p class="hint">No browser open.</p>`}
@@ -51,10 +54,12 @@ function dvDraw(){
     <p class="hint">Logins you make here stay in the shared profile, so agents are signed in too.</p>
     <div class="live" id="dvLive"></div>
 
+    </section><section data-part="recordings">
     <h4>Recordings</h4>
     ${s.recordings.length?`<table>${s.recordings.map(r=>`<tr><td class="mono">${esc(r.name)}<div class="hint">${dvSize(r.bytes)} · ${new Date(r.at*1000).toLocaleString()}</div></td>
       <td class="x"><button class="btn sm" data-dvplay="${esc(r.name)}">Play</button> <a class="btn sm" href="/api/recordings/${encodeURIComponent(r.name)}?x=1${dvTok()}" download>Download</a> <button class="btn sm danger" data-dvrm="${esc(r.name)}">Delete</button></td></tr>
       <tr hidden data-dvv="${esc(r.name)}"><td colspan="2"></td></tr>`).join("")}</table>`:`<p class="hint">No recordings yet. Web tasks record themselves; agents record with browser or computer record_start.</p>`}
+    </section>
   </div>`;
   if(DV.watch)dvWatch(DV.watch);
 }
