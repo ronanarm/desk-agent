@@ -225,7 +225,7 @@ install automatically when nothing is running. Docker: `docker compose pull && d
 
 ## Voice
 
-The installer sets it up (skip with `--no-voice`). Click **🎙 Jarvis** in the sidebar and allow the
+The installer sets it up (skip with `--no-voice`). Click **🎙 Jarvis** in the sidebar (on a phone: Library → Jarvis) and allow the
 microphone, then:
 
 | say | what happens |
