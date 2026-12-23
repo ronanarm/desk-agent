@@ -242,6 +242,16 @@ def test_pull_to_refresh_and_its_key(phone):
     phone.until("hits===2")
 
 
+def test_pull_inside_a_scrolled_box_scrolls_it_instead_of_refreshing(phone):
+    phone.js("""setView('library');window.hits=0;const f=api;api=(p,o)=>{if(p.startsWith('/api/goals'))hits++;return f(p,o)};
+      $('#page').insertAdjacentHTML('afterbegin','<div class="sx tool"><pre id="box">'+'line\\n'.repeat(200)+'</pre></div>');$('#box').scrollTop=600""")
+    x, y = phone.mid("#box")
+    phone.drag(x, y - 60, 0, 200)
+    phone.until("$('#box').scrollTop<600")
+    phone.p.wait_for_timeout(300)
+    assert phone.js("hits") == 0
+
+
 def test_sheets_drag_scroll_and_answer(phone):
     phone.js("openTask(tasks().find(t=>t.status==='completed').id)")
     phone.until("$('#dx')")

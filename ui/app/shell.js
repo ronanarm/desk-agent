@@ -202,7 +202,7 @@ function look(t,x){
   if(!main&&!bar||!phone&&!main)return{blocked:true};
   const row=main&&t.closest(".srow,.trow,.bcard"),arg=curArg();
   return{blocked,canBack:phone&&canBack(),edge:x<=Gest.EDGE,onBar:!!bar,root:phone&&!canBack(),segs:phone&&S.view==="project"&&!!main,row:row?.dataset.sess&&sess(row.dataset.sess)?row:null,
-    hscroll:!!main&&hscroller(t,$("#main")),atTop:$("#main").scrollTop<=0,refresh:refreshable()&&!S.refreshing}}
+    hscroll:!!main&&hscroller(t,$("#main")),atTop:!scrolled(t,$("#main")),refresh:refreshable()&&!S.refreshing}}
 const page=()=>$("#page");
 const follow=(el,css)=>{if(!CALM.matches)el.style.transform=css};
 /* slide the page off, run the change, and let the next one come in from the other side */
