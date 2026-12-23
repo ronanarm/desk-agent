@@ -7,15 +7,15 @@ reports back.
 ## The model: Project → Session
 
 - **Project** = a folder (or *General* for no folder, *Personal* for mail/calendar/money). The sidebar lists
-  every project with its sessions underneath. Collapse a project with its arrow; **＋** starts a session in it.
+  every project with its sessions underneath (on a phone: the **Sessions** tab). Collapse a project with its arrow; **＋** starts a session in it.
 - **Session** = one conversation with an agent, like a terminal Claude Code or Codex session. Every follow-up
   continues the same executor session, so it keeps its context. A session in a git project that does code work
   gets its **own worktree and branch** (`desk/<name>`), so parallel sessions never edit the same checkout.
 - **Autopilot** = a session handed to the director: it plans, runs agents in parallel, answers their questions
   from your goal and keeps going (with a budget) until it's done. Its agents are listed live inside it.
 
-Sidebar status: spinner = working · orange = needs you · blue = finished since you last looked · red = failed.
-*Active* filters the sidebar to sessions that are working, waiting or unread.
+Status: spinner = working · amber diamond = needs you · green dot = finished since you last looked · red ✕ = failed.
+*Active* filters the list to sessions that are working, waiting or unread.
 Read and unread are kept by the server, so reading a session on one device clears its dot on all of them.
 
 ## Working in a session
@@ -32,7 +32,7 @@ Read and unread are kept by the server, so reading a session on one device clear
   the next message resumes the same executor session.
 - **Fork** (header, or *Fork from here* on any turn) starts a new session from a copy of the conversation;
   the original is untouched. Good for trying a second approach in parallel.
-- **Questions**: when an agent needs you, the session turns orange and the message box answers it.
+- **Questions**: when an agent needs you, the session turns amber and the message box answers it.
 - Right-click a session (or **⋯**) to rename, fork, stop, archive or delete it.
 
 ### Slash commands
