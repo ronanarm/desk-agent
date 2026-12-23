@@ -64,11 +64,11 @@ def test_back_and_history_rules():
         return json.dumps({"view": view, "arg": arg, "hash": h or (f"s/{arg}" if view == "session" else f"{view}/{arg}" if arg else view)})
     def m(a, b):
         return f"G.historyMode({a},{b})"
-    assert gest(m("null", s("home")), m(s("home"), s("home")), m(s("home"), s("library")), m(s("library"), s("settings")), m(s("library"), s("memory")),
+    assert gest(m("null", s("home")), m(s("home"), s("home")), m(s("home"), s("library")), m(s("library"), s("sessions")), m(s("library"), s("memory")),
                 m(s("session", "new"), s("session", "abc")), m(s("settings"), s("settings", "budget"))) \
-        == ["replace", "none", "push", "replace", "push", "replace", "push"]
-    assert gest("G.parentOf('session','x')", "G.parentOf('memory','')", "G.parentOf('settings','budget')", "G.parentOf('home','')", "G.nextTab('home',-1)", "G.nextTab('home',1)") \
-        == [["sessions", ""], ["library", ""], ["settings", ""], None, None, "sessions"]
+        == ["replace", "none", "push", "push", "push", "replace", "push"]
+    assert gest("G.parentOf('session','x')", "G.parentOf('memory','')", "G.parentOf('settings','budget')", "G.parentOf('sessions','')", "G.parentOf('home','')", "G.parentOf('usage','')") \
+        == [["sessions", ""], ["library", ""], ["settings", ""], None, ["sessions", ""], ["library", ""]]
 
 
 def test_the_offline_shell_is_complete_and_served(client):

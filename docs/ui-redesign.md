@@ -125,6 +125,16 @@ A row marked "Used" lists what was operated; everything else in the row is "Comp
 - Inbox shows "Needs you" before the statistics.
 - Archiving offers Undo.
 
+## The native layout (design/sidebar.html)
+This replaces the tab bar and the project tree described above.
+
+- **Sidebar** (`ui/app/sidebar.js`): sessions waiting on you are cards you answer in place, then Pinned, Working and by day. Projects are spaces in a dock (keys 1–9). The bottom line shows the Claude week and opens the tools menu. `⌘\` hides it.
+- **Phone:** that list is the home screen. Everything else is pushed on top of it; swiping the list changes space.
+- **Workbench** (`ui/app/workbench.js`, `⌘I`): Files, Browser, Screen, Changes, Steps and Hand off beside the conversation.
+- **Views** (`ui/app/views.js`): Backlog, Schedules, Usage, Logins and Recordings have their own pages. The Inbox is now Today, and Library is All tools.
+- **Server:** `POST /api/threads/{id}/pin`, and `POST /api/devices/computer/input` for Take control on the Screen tab (click, type, key and scroll only).
+- Screen take control and the workbench browser do not pause the agent.
+
 ## Checks
 
 Run on 23 December 2026, Python 3.12, Chromium.
