@@ -1,35 +1,39 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="minimal">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Desk · Setup</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<meta name="theme-color" content="#f6f7f4" />
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("desk_theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch{}</script>
+<link rel="stylesheet" href="/tokens.css" />
 <style>
-  :root{--bg:#fafaf9;--fg:#0b0b0c;--dim:#6b6b70;--line:#d9d9d4;--panel:#fff;--panel2:#f1f1ee;--accent:#2a3dff;--warn:#b45309;--bad:#c62828;--ok:#15803d}
-  @media(prefers-color-scheme:dark){:root{--bg:#0b0b0c;--fg:#f2f2ef;--dim:#8a8a90;--line:#26262b;--panel:#121214;--panel2:#18181b;--accent:#6b7bff;--warn:#fbbf24;--bad:#f87171;--ok:#34d399}}
-  [data-theme="paper"]{--bg:#fafaf9;--fg:#0b0b0c;--dim:#6b6b70;--line:#d9d9d4;--panel:#fff;--panel2:#f1f1ee;--accent:#2a3dff}
-  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
-  .brand{font-weight:600}.brand span{color:var(--accent)}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;overscroll-behavior-y:contain}
+  *{box-sizing:border-box}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  header{display:flex;align-items:center;gap:14px;padding:calc(12px + var(--sat)) 22px 12px;border-bottom:1px solid var(--line)}
+  .brand{font-size:18px;font-weight:660;letter-spacing:-.03em}
   .grow{margin-left:auto;display:flex;gap:10px;align-items:center}
   main{display:grid;grid-template-columns:230px minmax(0,820px);gap:24px;padding:22px;max-width:1200px;margin:0 auto}
   @media(max-width:900px){main{grid-template-columns:1fr}}
   nav{display:flex;flex-direction:column;gap:4px;position:sticky;top:16px;align-self:start}
-  nav a{display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:2px;color:var(--dim);text-decoration:none;font-size:13px}
+  nav a{display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:var(--r-sm);color:var(--dim);text-decoration:none;font-size:14px}
   nav a.on{background:var(--panel2);color:var(--fg)}
   nav .dot{width:7px;height:7px;border-radius:50%;background:var(--line)}
   nav .dot.ok{background:var(--ok)} nav .dot.bad{background:var(--bad)}
-  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);scroll-margin-top:16px;padding:16px;margin-bottom:16px}
   h2{margin:0 0 4px;font-size:16px}
-  p.sub{margin:0 0 12px;color:var(--dim);font-size:12.5px}
-  label{display:block;font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:var(--dim);margin:10px 0 4px}
-  input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:2px;color:var(--fg);padding:8px 10px;font:inherit;font-size:13px}
+  p.sub{margin:0 0 12px;color:var(--dim);font-size:14px}
+  label{display:block;font-size:13px;color:var(--dim);margin:10px 0 4px}
+  input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-sm);color:var(--fg);padding:8px 11px;min-height:var(--tap);font:inherit;font-size:14px}
   textarea{min-height:90px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
-  .btn{border:1px solid var(--line);background:var(--panel2);color:var(--fg);border-radius:2px;padding:8px 13px;font-size:12.5px;cursor:pointer}
+  .btn{border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:var(--r-sm);padding:6px 14px;min-height:var(--tap);font-size:14px;font-weight:520;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
   .btn:hover{border-color:var(--accent)}
-  .btn.primary{background:var(--panel);border-color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
   .btn.danger{color:var(--bad);border-color:var(--bad)}
   .btn:disabled{opacity:.5;cursor:not-allowed}
   .list{margin-top:12px;display:flex;flex-direction:column;gap:8px}
@@ -45,11 +49,11 @@
   /* Phones: the section menu becomes a scrolling chip row instead of a sticky, see-through column that
      floated over the fields below it and ate their taps; fields are 16px so iOS doesn't zoom. */
   @media(max-width:900px){
-    header{padding:10px calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left))}
+    header{padding:calc(8px + var(--sat)) calc(14px + env(safe-area-inset-right)) 8px calc(14px + env(safe-area-inset-left))}
     main{padding:12px 12px calc(24px + env(safe-area-inset-bottom));gap:12px}
     nav{position:static;flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:4px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
     nav::-webkit-scrollbar{display:none}
-    nav a{flex:none;border:1px solid var(--line);border-radius:999px;padding:6px 12px;white-space:nowrap}
+    nav a{flex:none;border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-height:44px;white-space:nowrap}
   }
   @media(max-width:600px){.grid2{grid-template-columns:1fr}.item{flex-wrap:wrap}.item .right{margin-left:0}}
   @media(pointer:coarse){input,select,textarea{font-size:16px}.btn{padding:10px 14px}}
@@ -57,10 +61,10 @@
 </head>
 <body>
 <header>
-  <div class="brand">desk<span>.</span>agent <span style="color:var(--dim);font-weight:400">setup</span></div>
+  <div class="brand">desk <span style="color:var(--dim);font-weight:400">setup</span></div>
   <div class="grow">
-    <button class="btn" id="theme">Skin</button>
-    <a class="btn" href="/">Dashboard</a>
+    <button class="btn" id="theme">Theme</button>
+    <a class="btn" href="/">Back to desk</a>
   </div>
 </header>
 
@@ -209,13 +213,12 @@
     </section>
   </div>
 </main>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
 <script>
 const $ = id => document.getElementById(id);
-const THEMES=["minimal","paper"]; let ti=+(localStorage.getItem("desk-theme-i")||0);
-document.documentElement.dataset.theme=THEMES[ti%2];
-$("theme").onclick=()=>{ ti++; localStorage.setItem("desk-theme-i",ti); document.documentElement.dataset.theme=THEMES[ti%2]; };
+$("theme").onclick=()=>{ const t=document.documentElement.dataset.theme==="light"?"dark":"light"; document.documentElement.dataset.theme=t; localStorage.setItem("desk_theme",t); };
+document.querySelectorAll("label:not([for])").forEach(l=>{ const f=l.nextElementSibling; if(f&&f.id) l.htmlFor=f.id; });
 function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"),2400); }
 const esc=s=>(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const api=async(path,opts={})=>{ const t=localStorage.getItem("desk_token"); const r=await fetch("/api/setup"+path,{headers:{"Content-Type":"application/json",...(t?{Authorization:"Bearer "+t}:{})},...opts});

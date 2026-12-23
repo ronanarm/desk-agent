@@ -1591,20 +1591,26 @@ async def setup_page() -> FileResponse:
 
 
 PWA = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/icon-192.png": "image/png",
-       "/icon-512.png": "image/png", "/apple-touch-icon.png": "image/png"}
+       "/icon-512.png": "image/png", "/icon-maskable-192.png": "image/png", "/icon-maskable-512.png": "image/png",
+       "/apple-touch-icon.png": "image/png"}
+APP = {"/tokens.css": "text/css", "/app.css": "text/css", "/gestures.js": "text/javascript", "/shell.js": "text/javascript"}  # keep in step with SHELL in ui/pwa/sw.js
 
 
-def _pwa_route(path: str, mime: str) -> None:
+def _file_route(folder: str, path: str, mime: str) -> None:
     @app.get(path, include_in_schema=False)
     async def _serve() -> FileResponse:
-        return FileResponse(UI_DIR / "pwa" / path[1:], media_type=mime, headers={"Cache-Control": "no-cache"})
+        return FileResponse(UI_DIR / folder / path[1:], media_type=mime, headers={"Cache-Control": "no-cache"})
 
 
 for _p, _m in PWA.items():
-    _pwa_route(_p, _m)
+    _file_route("pwa", _p, _m)
+for _p, _m in APP.items():
+    _file_route("app", _p, _m)
 
 
 @app.get("/favicon.ico")
 async def favicon() -> Response:
-    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#111"/><circle cx="16" cy="16" r="7" fill="#7c9cff"/></svg>'
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#1b6a50"/><g transform="translate(4 3.6) scale(.667)">'
+           '<path fill="#ffe2a0" fill-opacity=".5" d="M5.5 11h13L22 20H2z"/><path stroke="#fff" stroke-width="2" stroke-linecap="round" d="M12 11v9M7 20h10"/>'
+           '<path fill="#fff" d="M3.5 11.5a8.5 8 0 0 1 17 0 1 1 0 0 1-1 .9h-15a1 1 0 0 1-1-.9z"/></g></svg>')
     return Response(svg, media_type="image/svg+xml")
