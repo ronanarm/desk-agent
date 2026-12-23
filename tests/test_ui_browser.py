@@ -144,7 +144,8 @@ def wide(browser, desk):
     g.ctx.close()
 
 
-SCREENS = ["home", "sessions", "library", "settings", "settings/executors", "settings/devices", "goals", "tasks", "agents", "memory", "s/new"]
+SCREENS = ["home", "sessions", "library", "settings", "settings/executors", "settings/devices", "goals", "tasks", "agents", "memory",
+           "backlog", "schedules", "usage", "vault", "recordings", "s/new"]
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -170,18 +171,59 @@ def test_every_screen_loads_without_errors_or_overflow(browser, desk, size, them
     g.ctx.close()
 
 
-def test_tabs_by_tap_swipe_and_key(phone):
-    phone.p.tap('.tab[data-view="library"]')
-    assert phone.at() == ["library", ""]
-    phone.drag(320, 24, -250, 3)
-    phone.until("S.view==='settings'")
-    phone.drag(320, 24, -250, 3)  # past the last tab: springs back
-    phone.p.wait_for_timeout(350)
-    assert phone.at() == ["settings", ""] and phone.js("$('#page').style.transform") == ""
+def test_the_phone_opens_on_the_list_and_spaces_change_by_tap_swipe_and_key(phone):
+    assert phone.at() == ["sessions", ""] and phone.p.is_visible("#tabbar")
+    first = phone.js("navSpaces()[0]")
+    phone.p.tap(f'#tabSpaces [data-space="{first}"]')
+    assert phone.js("S.space") == first
+    assert phone.js("[...document.querySelectorAll('#sessPage .srow')].every(r=>sess(r.dataset.sess).proj===S.space)")
+    phone.p.tap('#tabSpaces [data-space="*"]')
+    phone.drag(320, 190, -250, 3)  # across the empty top of the list
+    phone.until("S.space===navSpaces()[0]")
     phone.p.keyboard.press("1")
-    assert phone.at() == ["home", ""]
+    phone.until("S.space===null")
+    phone.p.tap("#tbTools")
+    assert phone.at() == ["library", ""] and not phone.p.is_visible("#tabbar")
+    phone.p.tap("#tbBack")
+    phone.until("S.view==='sessions'")
     phone.p.tap("#tabNew")
     assert phone.at() == ["session", "new"] and not phone.p.is_visible("#tabbar")
+
+
+def test_needs_you_is_answered_from_the_list_and_sessions_can_be_pinned(wide):
+    row = wide.js("sessionList().find(x=>/release notes/.test(x.title)).id")
+    wide.p.hover(f'#sessNav [data-sess="{row}"]')
+    wide.p.click(f'#sessNav [data-pin="{row}"]')
+    wide.until(f"!!sess('{row}').r.meta.pinned&&/Pinned/.test($('#sessNav').textContent)")
+    assert wide.at() == ["home", ""]  # pinning is not opening
+    sid = wide.js("sessionList().find(x=>/accent/.test(x.title)).id")
+    card = wide.p.locator(f'#sessNav [data-need="{sid}"]')
+    if not card.is_visible():
+        wide.p.click("#sessNav [data-needs]")
+    card.locator("input").fill("Terracotta")
+    card.locator("[data-send-task]").click()
+    wide.until(f"!sess('{sid}').attn")
+
+
+def test_workbench_tabs_files_and_shortcut(wide):
+    sid = wide.js("sessionList().find(x=>/retries/.test(x.title)).id")
+    wide.js(f"setView('session','{sid}')")
+    wide.p.keyboard.press("Control+i")
+    wide.until("document.body.classList.contains('art-open')")
+    for tab in ("browser", "screen", "changes", "steps", "handoff", "files"):
+        wide.p.click(f'[data-wb="{tab}"]')
+        wide.until(f"$('#wbBody').classList.contains('wb-{tab}')&&$('#wbBody').textContent.trim().length>0")
+    project = wide.js("projPaths().find(x=>/store/.test(x))")
+    wide.js(f"openProjFile({project!r},'README.md')")
+    wide.until("$('#vBody .md')")
+    wide.p.click("#vSrc")
+    wide.until("$('#vBody pre')")
+    wide.p.click("#wbFull")
+    assert wide.js("document.body.classList.contains('wb-full')")
+    wide.p.click("[data-fclose]")
+    wide.until("!$('#vBody')&&!$('.ftab')")
+    wide.p.click("#vX")
+    assert not wide.js("document.body.classList.contains('art-open')")
 
 
 def test_swipe_a_session_to_read_and_archive_with_undo(phone):
@@ -282,6 +324,7 @@ def test_project_segments_swipe_and_file_viewer(phone):
 
 
 def test_composer_unfolds_and_starts_a_session(phone):
+    phone.js("setView('home')")
     assert not phone.p.is_visible("#cAgent")
     phone.p.tap("#cmd")
     phone.until("$('#cAgent').checkVisibility()&&document.body.classList.contains('kb')")
@@ -331,7 +374,7 @@ def test_library_work_by_tapping(phone):
     phone.until("$$('#mList .card').length===1")
     p.tap("#mList [data-mdel]")
     phone.until("!/Prefers spaces/.test($('#mList').textContent)")
-    phone.js("setView('home')")
+    phone.js("setView('backlog')")
     p.fill("#blText", "Rotate the logs")
     p.keyboard.press("Enter")
     log = p.locator("#blBox .bc", has_text="Rotate the logs")
@@ -340,6 +383,7 @@ def test_library_work_by_tapping(phone):
     log.locator('[data-bl="done"]').tap()
     p.locator("#blBox .lane", has_text="Done today").locator(".bc", has_text="Rotate the logs").locator('[data-bl="del"]').tap()
     phone.until("!/Rotate the logs/.test($('#blBox').textContent)")
+    phone.js("setView('schedules')")
     p.fill("#sPrompt", "Check the certificates")
     p.select_option("#sWhen", "daily")
     p.tap("#sAdd")
@@ -355,7 +399,7 @@ def test_session_work_by_tapping(phone):
     p = phone.p
     box = "#dock .composer textarea"
     phone.js("setView('sessions')")
-    p.tap("#sessPage [data-addproj]")
+    p.tap("#tabSpaces [data-addproj]")
     p.fill("#mpName", "orchard")
     p.tap("#mpMake")
     phone.until("S.view==='project'&&/orchard/.test(S.proj)")
@@ -392,10 +436,10 @@ def test_session_work_by_tapping(phone):
 
 def test_reduced_motion_keeps_gestures_without_movement(browser, desk):
     g = Page(browser, desk[0], reduced_motion="reduce", **PHONE)
-    g.drag(320, 24, -250, 3, lift=False)
+    g.drag(320, 190, -250, 3, lift=False)
     assert g.js("$('#page').style.transform") == ""
     g.cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-    g.until("S.view==='sessions'")
+    g.until("S.space!==null")
     g.ctx.close()
 
 
@@ -404,6 +448,8 @@ def test_desktop_navigation_keys_and_settings_groups(wide):
     assert p.is_visible("#nav") and not p.is_visible("#tabbar") and not p.is_visible(".topbar")
     p.keyboard.press("Escape")
     for v in ("goals", "tasks", "agents", "memory", "settings"):
+        if v in ("tasks", "agents", "settings"):
+            p.click("#statusBtn")
         p.click(f'.nav-item[data-view="{v}"]')
         wide.until(f"S.view==='{v}'")
     wide.until("$$('.sgrp').length===17")
@@ -439,6 +485,7 @@ def test_theme_follows_the_system_until_chosen(wide):
     theme = "document.documentElement.dataset.theme"
     wide.p.emulate_media(color_scheme="dark")
     wide.until(f"{theme}==='dark'")
+    wide.p.click("#statusBtn")
     wide.p.click("#theme")
     assert wide.js(theme) == "light" and wide.js("localStorage.desk_theme") == "light"
     wide.p.reload()
@@ -497,7 +544,7 @@ class Shell(http.server.BaseHTTPRequestHandler):
         pass
 
 
-READY = "navigator.serviceWorker.ready.then(()=>caches.open('desk-shell-v3')).then(c=>c.keys()).then(k=>k.length)"
+READY = "navigator.serviceWorker.ready.then(()=>caches.open('desk-shell-v4')).then(c=>c.keys()).then(k=>k.length)"
 
 
 def test_a_slow_server_opens_the_saved_app_then_updates_it(browser):
@@ -509,7 +556,7 @@ def test_a_slow_server_opens_the_saved_app_then_updates_it(browser):
         p = ctx.new_page()
         url = f"http://localhost:{srv.server_port}/"
         p.goto(url)
-        assert p.evaluate(READY) == 14
+        assert p.evaluate(READY) == 17
         Shell.delay, Shell.css = 4, "\n:root{--marker:new}"
         marker = "getComputedStyle(document.documentElement).getPropertyValue('--marker')"
         t = time.time()
@@ -526,7 +573,7 @@ def test_a_slow_server_opens_the_saved_app_then_updates_it(browser):
 def test_installable_and_opens_offline(browser, desk):  # last: it stops the server
     url, proc = desk
     g = Page(browser, url, **PHONE)
-    assert g.p.evaluate(READY) == 14
+    assert g.p.evaluate(READY) == 17
     man = g.cdp.send("Page.getAppManifest")
     assert man["url"].endswith("/manifest.webmanifest") and not man["errors"]
     errs = [e["errorId"] for e in g.cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]]
@@ -537,7 +584,7 @@ def test_installable_and_opens_offline(browser, desk):  # last: it stops the ser
     g.until("S.booted&&document.body.classList.contains('offline')")
     assert g.p.is_visible("#tabbar") and "reach desk" in g.p.inner_text("#page") + g.p.inner_text("#netMsg")
     g.shot("phone-offline")
-    g.p.tap('.tab[data-view="library"]')
+    g.p.tap("#tbTools")
     assert g.at() == ["library", ""]
     assert g.js("fetch('/api/tasks').then(()=>1,()=>0)") == 0  # API answers are never kept
     g.ctx.close()
