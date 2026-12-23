@@ -5,19 +5,19 @@
 const SLOP=9,EDGE=32,HOLD=480,PULL=72;
 
 /* ---------- navigation model ---------- */
-const TABS=["home","sessions","library","settings"];
+/* On a phone the session list is the one home screen; everything else is pushed on top of it. */
+const TABS=["sessions"];
 const isTab=(view,arg)=>TABS.includes(view)&&!arg;
-const tabOf=view=>({project:"sessions",session:"sessions",goals:"library",tasks:"library",agents:"library",memory:"library"})[view]||view;
+const tabOf=view=>({goals:"library",tasks:"library",agents:"library",memory:"library",backlog:"library",schedules:"library",usage:"library",vault:"library",recordings:"library"})[view]||"sessions";
 /* Where Back goes when there is no history to return to (a deep link, a notification). */
-const parentOf=(view,arg)=>isTab(view,arg)?null:view==="settings"?["settings",""]:[tabOf(view),""];
+const parentOf=(view,arg)=>isTab(view,arg)?null:view==="settings"&&arg?["settings",""]:[tabOf(view),""];
 const nextTab=(view,dir)=>TABS[TABS.indexOf(view)+dir]||null;
-/* Does moving from a to b add a history entry? Tabs replace each other (so Back leaves from any tab via the Inbox)
-   and a new session replaces the empty "New session" screen it was started from. */
+/* Does moving from a to b add a history entry? A new session replaces the empty "New session" screen it was started from. */
 function historyMode(from,to){
   if(!from)return"replace";
   if(from.hash===to.hash)return"none";
   if(from.hash==="s/new"&&to.view==="session")return"replace";
-  return isTab(from.view,from.arg)&&isTab(to.view,to.arg)&&from.view!=="home"?"replace":"push";
+  return isTab(from.view,from.arg)&&isTab(to.view,to.arg)?"replace":"push";
 }
 
 /* ---------- recognising ---------- */

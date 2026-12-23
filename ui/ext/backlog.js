@@ -1,4 +1,4 @@
-/* Backlog: cards that agents pull from (server/ext/backlog.py). A "Backlog" section on the Inbox, /todo and a palette entry. */
+/* Backlog: cards that agents pull from (server/ext/backlog.py). The Backlog view, /todo and a palette entry. */
 const BL={cards:[],cfg:{},loaded:false,busy:false};
 const BL_MAX=8;
 if(!document.getElementById("blCss")){const st=document.createElement("style");st.id="blCss";st.textContent=`
@@ -16,9 +16,9 @@ if(!document.getElementById("blCss")){const st=document.createElement("style");s
 async function blLoad(){
   if(BL.busy)return;BL.busy=true;
   try{const r=await api("/api/backlog");BL.cards=r.cards;BL.cfg=r.settings;BL.loaded=true}catch(e){console.error("backlog",e)}
-  BL.busy=false;if(S.view!=="home"||!$("#hext"))return;
+  BL.busy=false;if(S.view!=="backlog"||!$("#hext"))return;
   const f=$("#blText"),idle=f&&document.activeElement===f&&!f.value;  // an empty focused box would block the refresh
-  if(idle)f.blur();homeRefresh();if(idle)$("#blText")?.focus();
+  if(idle)f.blur();paintBacklog();if(idle)$("#blText")?.focus();
 }
 function blAct(id,verb){return post(`/api/backlog/${id}/${verb}`).then(blLoad,e=>toast(e.message))}
 async function blAdd(text,start,proj=""){
@@ -51,14 +51,13 @@ function blHtml(){
   const meta=[`${run.length}/${BL.cfg.max_parallel} running`,paused?"paused":""].filter(Boolean).join(" · ");
   return `<div class="bl" id="blBox"><div class="row" style="align-items:center"><h2 style="margin:0">Backlog</h2><span class="hint" style="margin-left:10px">${meta}</span><span class="spacer"></span>
       <button class="btn sm ghost" data-bl="${paused?"resume":"pause"}" data-id="-">${paused?"Resume queue":"Pause queue"}</button></div>
-    <textarea class="f" id="blText" rows="2" style="width:100%;margin-top:8px;resize:vertical" placeholder="One task per line. Enter to add, ⌘↵ to add and start"></textarea>
+    <textarea class="f" id="blText" aria-label="New backlog tasks" rows="2" style="width:100%;margin-top:8px;resize:vertical" placeholder="One task per line. Enter to add, ⌘↵ to add and start"></textarea>
     ${C.length?`<div class="lanes">${blLane("To do",todo)}${blLane("Running",run)}${blLane("Review",rev,rev.some(c=>c.status==="failed")?"warn":"")}${blLane("Done today",done)}</div>`:""}</div>`;
 }
 
-hook("home",blHtml);
 hook("ws",m=>{if(m.name==="backlog"){clearTimeout(BL.t);BL.t=setTimeout(blLoad,150)}});
 hook("pal",q=>{const t=/^todo\s+(.+)/i.exec(q);
-  return[["Add to backlog…","",()=>{setView("home");setTimeout(()=>$("#blText")?.focus(),150)}],t&&[`Add to backlog: ${t[1]}`,"",()=>blAdd(t[1],false)]]});
+  return[["Add to backlog…","",()=>{setView("backlog");setTimeout(()=>$("#blText")?.focus(),150)}],t&&[`Add to backlog: ${t[1]}`,"",()=>blAdd(t[1],false)]]});
 hook("click",e=>{
   const b=e.target.closest("[data-bl]");if(!b)return false;
   const v=b.dataset.bl,id=b.dataset.id;

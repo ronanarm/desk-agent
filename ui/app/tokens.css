@@ -2,18 +2,20 @@
    green = working / available, brass = needs you, red = failed, blue-grey = secondary data. Finished work stays neutral.
    The names are used by ui/index.html, ui/setup.html and every ui/ext/*.js, so rename nothing here. */
 :root{
-  --bg:#f6f7f4;--bg2:#eceeea;--panel:#fff;--panel2:#eef0eb;--line:#dce0d8;--hair:#161a17;
-  --fg:#161a17;--dim:#4c544e;--faint:#646c66;
-  --accent:#1b6a50;--accent2:#1b6a50;--on:#fff;--ok:#1b6a50;--run:#1b6a50;--warn:#875500;--bad:#ad3320;--s2:#7088b3;
-  --ubub:#e6eae3;--hov:rgba(22,26,23,.05);--sel:rgba(22,26,23,.085);--scrim:rgba(14,18,15,.42);
-  --shadow:0 1px 2px rgba(18,28,22,.05),0 6px 20px rgba(18,28,22,.06);--lift:0 12px 48px rgba(18,28,22,.2);
+  --bg:#fdfcf9;--bg2:#f2efe8;--panel:#fff;--panel2:#f1eee6;--line:#e5e1d8;--hair:#1c1b19;
+  --fg:#1c1b19;--dim:#55524b;--faint:#6b675e;
+  --accent:#a84e30;--accent2:#a84e30;--on:#fff;--ok:#22734a;--run:#a84e30;--warn:#8a5608;--bad:#b23325;--s2:#6b83ad;
+  --ubub:#efebe2;--hov:rgba(40,30,20,.05);--sel:rgba(40,30,20,.085);--scrim:rgba(20,16,12,.4);
+  --shadow:0 0 0 .5px rgba(0,0,0,.09),0 1px 2px rgba(0,0,0,.05),0 8px 24px rgba(40,30,20,.08);--lift:0 0 0 .5px rgba(0,0,0,.1),0 18px 56px rgba(40,30,20,.2);
+  --side:rgba(246,244,238,.8);--wash:radial-gradient(120% 70% at 0% 0%,#f3e7da 0%,transparent 55%),radial-gradient(90% 60% at 0% 100%,#e9e6dc 0%,transparent 60%),#ebe8e0;
   color-scheme:light}
 [data-theme=dark]{
-  --bg:#121513;--bg2:#0d100e;--panel:#1a1e1b;--panel2:#242925;--line:#2c332e;--hair:#eceeea;
-  --fg:#eceeea;--dim:#aeb6b0;--faint:#8a938c;
-  --accent:#63c79f;--accent2:#63c79f;--on:#07130d;--ok:#63c79f;--run:#63c79f;--warn:#e4b354;--bad:#f28b78;--s2:#8ea6d2;
-  --ubub:#252b27;--hov:rgba(236,238,234,.055);--sel:rgba(236,238,234,.1);--scrim:rgba(0,0,0,.6);
-  --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.22);--lift:0 16px 56px rgba(0,0,0,.6);
+  --bg:#232321;--bg2:#1b1b19;--panel:#32312e;--panel2:#3a3935;--line:#44423d;--hair:#f4f2ea;
+  --fg:#f4f2ea;--dim:#c3bfb4;--faint:#a5a095;
+  --accent:#e58a68;--accent2:#e58a68;--on:#22100a;--ok:#62c794;--run:#e58a68;--warn:#e7a93f;--bad:#f58a79;--s2:#8ea6d2;
+  --ubub:#35332f;--hov:rgba(244,242,234,.06);--sel:rgba(244,242,234,.11);--scrim:rgba(0,0,0,.6);
+  --shadow:0 0 0 .5px rgba(255,255,255,.1),0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);--lift:0 0 0 .5px rgba(255,255,255,.12),0 18px 56px rgba(0,0,0,.6);
+  --side:rgba(40,39,36,.8);--wash:radial-gradient(120% 70% at 0% 0%,#382b24 0%,transparent 55%),radial-gradient(90% 60% at 0% 100%,#26261f 0%,transparent 60%),#181817;
   color-scheme:dark}
 :root{
   --sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",sans-serif;

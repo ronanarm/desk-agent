@@ -11,13 +11,12 @@ const glide=(el,frames,ms=220)=>CALM.matches||!el.animate?Promise.resolve():el.a
 const canBack=()=>!Gest.isTab(S.view,curArg());
 function goBack(){if(S.hn>0)return history.back();const p=Gest.parentOf(S.view,curArg());if(p)setView(p[0],p[1],"replace")}
 function onNav(from,dir){
-  const tab=Gest.tabOf(S.view),back=canBack();
+  const back=canBack();
   document.body.dataset.screen=S.view;
-  $$(".tab[data-view]").forEach(b=>{const on=b.dataset.view===tab;b.classList.toggle("on",on);on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current")});
   $$(".nav-item[data-view]").forEach(b=>b.classList.contains("on")?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
   $("#tbBack").hidden=!back;$("#tbMark").hidden=back;
   $("#tbNew").hidden=S.view!=="session"||S.sess==="new";$("#tbMore").hidden=$("#tbNew").hidden;
-  $("#tbFind").hidden=S.view==="session";
+  $("#tbFind").hidden=S.view==="session";$("#tbTools").hidden=S.view!=="sessions";$("#tbBench").hidden=S.view!=="session"||S.sess==="new";
   $("#page").style.transform=$("#page").style.opacity="";
   if(dir&&PHONE.matches)glide($("#page"),[{transform:`translateX(${dir*28}px)`,opacity:0},{transform:"none",opacity:1}]);
 }
@@ -25,39 +24,27 @@ $("#tbBack").onclick=goBack;
 $("#tbFind").onclick=()=>openPal();
 /* the phone's session menu also carries the header buttons that don't fit there (Take over, Guard) */
 $("#tbMore").onclick=e=>{const it=threadMenu(S.sess),r=e.currentTarget.getBoundingClientRect();if(!it)return;
-  const more=$$("#shead .sact .btn:not([data-smenu],[data-fork],[data-open-goal])").filter(b=>!b.offsetParent).map(b=>({label:b.matches("[data-guard]")?`Guard mode: ${b.textContent.replace(/[^a-z]/gi,"")} (tap to change)`:b.textContent.trim(),run:()=>b.click()}));
+  const more=$$("#shead .sact .btn:not([data-smenu],[data-fork],[data-open-goal],[data-bench])").filter(b=>!b.offsetParent).map(b=>({label:b.matches("[data-guard]")?`Guard mode: ${b.textContent.replace(/[^a-z]/gi,"")} (tap to change)`:b.textContent.trim(),run:()=>b.click()}));
   ctxMenu(r.left,r.bottom,[...more,{label:"Search and commands",run:openPal},null,...it])};
-/* tapping the tab you are on goes to its top */
-$("#tabbar").addEventListener("click",e=>{const b=e.target.closest("[data-view]");
-  if(b&&b.dataset.view===S.view&&!curArg()){e.stopPropagation();$("#main").scrollTo({top:0,behavior:CALM.matches?"auto":"smooth"})}});
 $("#main").addEventListener("scroll",()=>document.body.classList.toggle("scrolled",$("#main").scrollTop>4),{passive:true});
 /* badges and the lamp: lit while something runs, brass when you are needed */
 function paintShell(attn){
-  const run=tasks().some(t=>["running","queued"].includes(t.status)),n=$("#tabAttn"),L=sessionList().some(x=>x.unread&&!x.arch);
-  n.hidden=!attn;n.textContent=attn>99?"99+":attn;$("#tabUnread").hidden=!L;
+  const run=tasks().some(t=>["running","queued"].includes(t.status));
   const st=attn?"warn":run?"run":"";document.body.dataset.lamp=st;
   $("#tbMark").title=st==="warn"?`${attn} need you`:run?"Working":"Idle";
   try{attn?navigator.setAppBadge?.(attn):navigator.clearAppBadge?.()}catch{}
 }
 
-/* ---------- Sessions: the sidebar's list as a screen ---------- */
-VIEWS.sessions=(page,full)=>{
-  if(!full&&$("#sessPage")){paintSessions();return}
-  page.innerHTML=`<div class="row" style="margin-bottom:10px"><h1 class="vt">Sessions</h1><span class="spacer only-wide"></span><div class="seg" style="flex:0 1 auto"><button data-sf="all">All</button><button data-sf="active">Active</button></div></div><div id="sessPage"></div>`;
-  paintSessions();
-};
-function paintSessions(){const box=$("#sessPage");if(box)patchList(box,S.loaded?projNavHtml(12):waitHtml(5));
-  $$("[data-sf]").forEach(b=>b.classList.toggle("on",b.dataset.sf===S.sfilt))}
 const waitHtml=n=>S.netDown?`<div class="empty">Desk can't be reached, so nothing is loaded yet. It reconnects on its own.</div>`:`<div role="status" aria-label="Loading">${`<div class="skel"></div>`.repeat(n)}</div>`;
 
 /* ---------- Library: everything that isn't a session ---------- */
-const mi=(ic,title,sub,attrs,tag="button")=>`<${tag} class="mi" ${attrs}>${icon(ic)}<span class="mt"><b>${title}</b><small>${sub}</small></span>${icon("next","go")}</${tag}>`;
+const mi=(ic,title,sub,attrs,tag="button")=>`<${tag} class="mi" ${attrs}>${icon(ic)}<span class="mt"><b>${title}</b><small>${sub}</small></span></${tag}>`;
+const to=(v,ic,title,sub)=>mi(ic,title,sub,`data-view="${v}"`);
 VIEWS.library=(page,full)=>{
   if(!full&&$("#libStat")){paintLibrary();return}
-  page.innerHTML=`<h1 class="vt">Library</h1><div class="menu">${mi("goal","Goals","Long-running objectives on autopilot",'data-view="goals"')}${mi("runs","Agent runs","Every delegated piece of work",'data-view="tasks"')}
-    ${mi("agent","Agents","Claude Code, Codex and other sessions on this machine",'data-view="agents"')}${mi("memory","Memory","What agents remember about you",'data-view="memory"')}</div>
-    <div class="menu">${mi("mic","Jarvis",'<span id="libVoice"></span>','data-shell="voice"')}${mi("link","Connectors","Mail, calendar, SSH, remote access",'href="/setup"',"a")}${mi("key","Shortcuts and gestures","Everything you can press or swipe",'data-shell="keys"')}
-    ${mi("phone","Install desk","Open it from your home screen",'data-shell="install"')}</div>
+  page.innerHTML=`<h1 class="vt">All tools</h1><h2>Work</h2><div class="menu">${to("home","sun","Today","What needs you and what finished")}${to("goals","goal","Goals","Long-running objectives")}${to("backlog","board","Backlog","Cards agents pull from")}${to("schedules","clock","Schedules","Work that starts on its own")}${to("tasks","runs","Agent runs","Every delegated piece of work")}</div>
+    <h2>This machine</h2><div class="menu">${to("agents","agent","Agents","Claude Code, Codex and other sessions")}${to("memory","memory","Memory","What agents remember about you")}${to("vault","vault","Logins","Passwords and passkeys for agents")}${to("recordings","rec","Recordings","Videos of agent work")}${mi("link","Connectors","Mail, calendar, SSH, remote access",'href="/setup"',"a")}</div>
+    <h2>Desk</h2><div class="menu">${to("usage","chart","Usage","Plan and API spend")}${to("settings","settings","Settings","Executors, budget, devices")}${mi("mic","Jarvis",'<span id="libVoice"></span>','data-shell="voice"')}${mi("key","Shortcuts and gestures","Everything you can press or swipe",'data-shell="keys"')}${mi("phone","Install desk","Open it from your home screen",'data-shell="install"')}</div>
     <h2>This desk</h2><div class="set" id="libStat"></div>${themeSeg()}`;
   paintLibrary();
 };
@@ -112,12 +99,13 @@ navigator.serviceWorker?.addEventListener("message",e=>{if(e.data==="shell-updat
 /* ---------- refresh (pull, R, or the button) ---------- */
 async function resync(){const [t,g]=await Promise.all([api("/api/tasks?limit=100"),api("/api/goals")]);
   S.tasks=Object.fromEntries(t.tasks.map(x=>[x.id,x]));S.goals=Object.fromEntries(g.goals.map(x=>[x.id,x]));S.loaded=true;schedule()}
-const REFRESHES=["home","sessions","library","project","session","goals","tasks","agents","memory"];
+const REFRESHES=["home","sessions","library","project","session","goals","tasks","agents","memory","backlog","schedules","usage","vault","recordings"];
 const refreshable=()=>REFRESHES.includes(S.view)&&S.sess!=="new";
 async function refreshView(){
   if(!refreshable()||S.refreshing)return;S.refreshing=true;const v=S.view,jobs=[refreshExecs(),loadUsage()];
   if(!["agents","memory","library"].includes(v))jobs.push(resync());
-  if(v==="home")jobs.push(loadBrief(),reloadScheds(null),typeof blLoad==="function"&&blLoad());
+  if(v==="home")jobs.push(loadBrief());
+  if(v==="backlog")jobs.push(blLoad());if(v==="schedules")jobs.push(reloadScheds(null));if(["vault","recordings"].includes(v))jobs.push(dvLoad());
   if(v==="project"){jobs.push(loadMissing());if($("#pfiles"))jobs.push(loadFiles(S.proj,S.fsub||""));if($("#povr"))jobs.push(reloadScheds(S.proj))}
   if(v==="session"){if(S.goals[S.sess]){delete S.gev[S.sess+"@"];jobs.push(loadGoalEv(S.sess))}else jobs.push(loadTranscript(S.sess,true))}
   if(v==="agents")$("#agDays").dispatchEvent(new Event("change"));if(v==="memory")$("#mQ").dispatchEvent(new Event("input"));
@@ -145,8 +133,7 @@ document.addEventListener("keydown",e=>{
   if(e.target.matches("input,textarea,select,[contenteditable]")||e.metaKey||e.ctrlKey||e.altKey||topLayer())return;
   if(e.key==="r"){e.preventDefault();refreshView()}
   else if(e.key==="["&&canBack()){e.preventDefault();goBack()}
-  else if(/^[1-4]$/.test(e.key)){e.preventDefault();setView(Gest.TABS[e.key-1])}
-});
+  });
 
 /* ---------- layers: one place knows what is on top, traps focus there and closes it ---------- */
 const LAYERS=[["ctx",()=>$("#ctx").classList.contains("on"),()=>closeCtx()],["pal",()=>$("#pal").classList.contains("on"),()=>closePal()],["modal",()=>$("#modal").classList.contains("on"),()=>closeModal()],
@@ -196,9 +183,9 @@ const hscroller=(t,stop)=>{for(let e=t;e&&e!==stop&&e!==document.body;e=e.parent
 const scrolled=(t,stop)=>{for(let e=t;e;e=e.parentElement){if(e.scrollTop>0&&e.scrollHeight>e.clientHeight)return true;if(e===stop)break}return false};
 function look(t,x){
   const phone=PHONE.matches,sheet=t.closest(phone?"#drawer,#mbox,#ctx,.pal-box":"#drawer"),art=t.closest("#artpane"),main=t.closest("#main"),bar=t.closest(".topbar,.tabbar");
-  const blocked=!!t.closest("input,textarea,select,video,iframe,.browser img,#dvImg,.artgrip,.vorb,#login")||!!(t.closest(".modal,.pal")&&!sheet);
+  const blocked=!!t.closest("input,textarea,select,video,iframe,.browser img,#dvImg,#brImg,#scImg,.pinlayer.armed,.ftabs,.wbtabs,.artgrip,.vorb,#login")||!!(t.closest(".modal,.pal")&&!sheet);
   if(sheet){const r=sheet.getBoundingClientRect();return{blocked,sheet:phone?sheet:null,side:phone?null:sheet,onHandle:!!t.closest(".dh"),atTop:!scrolled(t,sheet),hscroll:hscroller(t,sheet.parentElement),h:r.height}}
-  if(art)return{blocked,canBack:phone,art:true,edge:x<=Gest.EDGE,onBar:!!t.closest(".vhead")};
+  if(art)return{blocked,canBack:phone,art:true,edge:x<=Gest.EDGE,onBar:!!t.closest(".wbhead")};
   if(!main&&!bar||!phone&&!main)return{blocked:true};
   const row=main&&t.closest(".srow,.trow,.bcard"),arg=curArg();
   return{blocked,canBack:phone&&canBack(),edge:x<=Gest.EDGE,onBar:!!bar,root:phone&&!canBack(),segs:phone&&S.view==="project"&&!!main,row:row?.dataset.sess&&sess(row.dataset.sess)?row:null,
@@ -210,8 +197,10 @@ async function leave(dir,go){const p=page();if(p.style.transform)await glide(p,[
 const settle=(el,to="none")=>{const from=el.style.transform;el.style.transform=el.style.opacity="";if(from)glide(el,[{transform:from},{transform:to}])};
 const PTABS=["chat","files","overview"];
 const ON={
-  tab:{move(d){const ok=Gest.nextTab(S.view,d<0?1:-1);follow(page(),`translateX(${ok?d*.7:Gest.rubber(d,40)}px)`)},
-    end(ok,g){const to=ok&&Gest.commits(g.d,innerWidth,g.v,.3)&&Gest.nextTab(S.view,g.d<0?1:-1);to?leave(Math.sign(g.d),()=>setView(to)):settle(page())}},
+  tab:{move(d){const ok=nextSpace(d<0?1:-1)!==undefined;follow(page(),`translateX(${ok?d*.7:Gest.rubber(d,40)}px)`)},
+    end(ok,g){const dir=Math.sign(g.d),to=ok&&Gest.commits(g.d,innerWidth,g.v,.3)?nextSpace(-dir):undefined;
+      if(to===undefined)return settle(page());
+      leave(dir,()=>{page().style.transform=page().style.opacity="";setSpace(to);glide(page(),[{transform:`translateX(${-dir*28}px)`,opacity:0},{transform:"none",opacity:1}])})}},
   seg:{next(d){return PTABS[PTABS.indexOf(S.ptab||"chat")+(d<0?1:-1)]},move(d){follow(page(),`translateX(${this.next(d)?d*.7:Gest.rubber(d,40)}px)`)},
     end(ok,g){const to=ok&&Gest.commits(g.d,innerWidth,g.v,.3)&&this.next(g.d);const dir=-Math.sign(g.d);
       to?leave(-dir,()=>{page().style.transform="";$(`#ptab [data-t="${to}"]`).click();glide(page(),[{transform:`translateX(${dir*28}px)`,opacity:0},{transform:"none",opacity:1}])}):settle(page())}},
