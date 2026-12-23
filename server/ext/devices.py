@@ -10,6 +10,8 @@ import asyncio
 from fastapi import HTTPException
 from loguru import logger
 from fastapi.responses import FileResponse, Response
+from typing import Literal
+
 from pydantic import BaseModel
 
 from credentials.broker import broker
@@ -62,6 +64,13 @@ async def _navigate(s: browser.BrowserSession, url: str) -> None:
     except Exception as exc:  # noqa: BLE001
         s.error = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else type(exc).__name__
         logger.warning(f"devices: {s.task_id} couldn't load {url}: {s.error}")
+
+
+class ComputerInput(BaseModel):
+    action: Literal["left_click", "right_click", "double_click", "scroll", "type", "key"]
+    coordinate: tuple[float, float] | None = None
+    text: str | None = None
+    scroll_direction: Literal["up", "down", "left", "right"] | None = None
 
 
 def setup(app, ctx) -> None:
@@ -151,6 +160,15 @@ def setup(app, ctx) -> None:
 
         out = await computer.run({"action": "screenshot"})
         return Response(base64.b64decode(out["image"]), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/devices/computer/input")
+    async def computer_input(body: ComputerInput) -> dict:
+        """The operator driving this machine from the dashboard's screen view."""
+        try:
+            await computer.run({**body.model_dump(exclude_none=True), "screenshot": False})
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True}
 
     @app.get("/api/recordings/{name}")
     async def recording(name: str):
