@@ -1,0 +1,27 @@
+/* Desk design tokens. One accent (the lamp), and colour only where it means something:
+   green = working / available, brass = needs you, red = failed, blue-grey = secondary data. Finished work stays neutral.
+   The names are used by ui/index.html, ui/setup.html and every ui/ext/*.js, so rename nothing here. */
+:root{
+  --bg:#f6f7f4;--bg2:#eceeea;--panel:#fff;--panel2:#eef0eb;--line:#dce0d8;--hair:#161a17;
+  --fg:#161a17;--dim:#4c544e;--faint:#646c66;
+  --accent:#1b6a50;--accent2:#1b6a50;--on:#fff;--ok:#1b6a50;--run:#1b6a50;--warn:#875500;--bad:#ad3320;--s2:#7088b3;
+  --ubub:#e6eae3;--hov:rgba(22,26,23,.05);--sel:rgba(22,26,23,.085);--scrim:rgba(14,18,15,.42);
+  --shadow:0 1px 2px rgba(18,28,22,.05),0 6px 20px rgba(18,28,22,.06);--lift:0 12px 48px rgba(18,28,22,.2);
+  color-scheme:light}
+[data-theme=dark]{
+  --bg:#121513;--bg2:#0d100e;--panel:#1a1e1b;--panel2:#242925;--line:#2c332e;--hair:#eceeea;
+  --fg:#eceeea;--dim:#aeb6b0;--faint:#8a938c;
+  --accent:#63c79f;--accent2:#63c79f;--on:#07130d;--ok:#63c79f;--run:#63c79f;--warn:#e4b354;--bad:#f28b78;--s2:#8ea6d2;
+  --ubub:#252b27;--hov:rgba(236,238,234,.055);--sel:rgba(236,238,234,.1);--scrim:rgba(0,0,0,.6);
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.22);--lift:0 16px 56px rgba(0,0,0,.6);
+  color-scheme:dark}
+:root{
+  --sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --serif:var(--sans);--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+  --t-xs:12px;--t-sm:13px;--t-md:15px;--t-lg:17px;--t-xl:22px;--t-2xl:28px;
+  --s1:4px;--s-2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
+  --r-sm:8px;--r:12px;--r-lg:20px;--r-full:999px;
+  --ease:cubic-bezier(.2,.8,.2,1);--fast:120ms;--med:240ms;
+  --tap:36px;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
+  accent-color:var(--accent)}
+@media(pointer:coarse),(max-width:800px){:root{--tap:44px}}
