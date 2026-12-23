@@ -283,6 +283,11 @@ details.step{border-top:.5px solid var(--line);padding:7px 0}details.step summar
 .phone .ihead{padding-top:22px}
 .phone .vbody{padding:12px 14px 24px}.phone .copts{width:calc(100% - 28px)}
 .phone .wb span{display:none}
+.ftabs{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;background:var(--hov);border-radius:8px;padding:2px}
+.ftab{display:flex;align-items:center;flex:none;border-radius:6px;color:var(--dim);padding-right:2px}.ftab.on{background:var(--card);color:var(--fg);box-shadow:var(--shadow);font-weight:550}
+.ftab>button:first-child{padding:3px 4px 3px 10px;white-space:nowrap}.fx{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;color:var(--faint)}.fx:hover{background:var(--press);color:var(--fg)}.fx svg{width:11px;height:11px}
+.ifull svg+svg,.win.full .ifull svg{display:none}.win.full .ifull svg+svg{display:block}
+.phone .fx{width:26px;height:28px}.phone .itool .ib{width:38px;height:36px}
 </style>
 </head>
 <body>
@@ -308,27 +313,33 @@ details.step{border-top:.5px solid var(--line);padding:7px 0}details.step summar
     </aside>
     <section class="main" id="main">
       <div class="mbar"><button class="ib back" data-act="back" aria-label="Back"></button><button class="ib reveal" data-act="toggle" aria-label="Show sidebar"></button>
-        <div class="tt"><b id="mTitle"></b><span id="mSub"></span></div><button class="ib wb" id="wb" data-x="wb" title="Workbench  ⌘I" aria-label="Workbench">◧<span>Workbench</span></button><button class="ib" data-act="rowMenu" aria-label="More"></button></div>
+        <div class="tt"><b id="mTitle"></b><span id="mSub"></span></div><button class="ib wb" id="wb" data-x="wb" title="Workbench  ⌘I" aria-label="Workbench"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2.5"/><path d="M10 2.5v11"/></svg><span>Workbench</span></button><button class="ib" data-act="rowMenu" aria-label="More"></button></div>
       <div class="thread" id="thread"></div>
       <div class="copts"><select aria-label="Model"><option>Auto model</option><option>Claude · Opus</option><option>Claude · Sonnet</option><option>Claude · Haiku</option><option>Codex</option><option>Gemini</option></select><select aria-label="Access"><option>Full access</option><option>Edit</option><option>Plan</option></select><button type="button" data-x="voice">🎙 Voice</button><button type="button" data-x="say" data-v="Slash commands: /plan /edit /model /autopilot /fork /stop /bestof /todo">/ Commands</button></div>
       <form class="composer" id="composer"><input id="msg" autocomplete="off" aria-label="Message"><button class="send" aria-label="Send">↑</button></form>
-      <div class="view"><div class="mbar"><button class="ib back" data-x="vback" aria-label="Back"></button><button class="ib reveal" data-act="toggle" aria-label="Show sidebar"></button><div class="tt"><b id="vTitle"></b></div><button class="ib" data-x="vback" aria-label="Close">✕</button></div><div class="vbody" id="vbody"></div></div>
+      <div class="view"><div class="mbar"><button class="ib back" data-x="vback" aria-label="Back"></button><button class="ib reveal" data-act="toggle" aria-label="Show sidebar"></button><div class="tt"><b id="vTitle"></b></div><button class="ib" data-x="vback" aria-label="Close"></button></div><div class="vbody" id="vbody"></div></div>
     </section>
-    <aside class="insp" id="insp" aria-label="Workbench"><div class="igrip" id="igrip"></div><div class="ihead"><div class="seg nosw" id="tabs"></div><button class="ib" data-x="ifull" title="Expand" aria-label="Expand">⤢</button><button class="ib" data-x="iclose" title="Close" aria-label="Close workbench">✕</button></div><div class="ibody" id="ibody"></div></aside>
+    <aside class="insp" id="insp" aria-label="Workbench"><div class="igrip" id="igrip"></div><div class="ihead"><div class="seg nosw" id="tabs"></div><button class="ib ifull" data-x="ifull" title="Expand or shrink" aria-label="Expand or shrink"></button><button class="ib" data-x="iclose" title="Close" aria-label="Close workbench"></button></div><div class="ibody" id="ibody"></div></aside>
   </div>
 </div>
 <script>
 "use strict";
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const P={side:'<rect x="1.5" y="2.5" width="13" height="11" rx="2.5"/><path d="M6 2.5v11"/>',
+const P={expand:'<path d="M9.5 2.5h4v4M13.5 2.5 9.3 6.7M6.5 13.5h-4v-4M2.5 13.5l4.2-4.2"/>',collapse:'<path d="M13.3 6.7h-4v-4M9.3 6.7l4.2-4.2M2.7 9.3h4v4M6.7 9.3l-4.2 4.2"/>',
+ x:'<path d="m4 4 8 8M12 4l-8 8"/>',copy:'<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 3.5v-.2A1.3 1.3 0 0 0 9.2 2H3.8a1.8 1.8 0 0 0-1.8 1.8v5.4a1.3 1.3 0 0 0 1.3 1.3h.2"/>',
+ download:'<path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 11v1.5A1.5 1.5 0 0 0 4 14h8a1.5 1.5 0 0 0 1.5-1.5V11"/>',check:'<path d="m3 8.5 3.2 3.2L13 4.5"/>',
+ mobile:'<rect x="4.5" y="1.5" width="7" height="13" rx="1.8"/><path d="M7 12.2h2"/>',desktop:'<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M5.5 14h5M8 11v3"/>',
+ comment:'<path d="M2 4.5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2V9a2 2 0 0 1-2 2H7l-3.5 3v-3A2 2 0 0 1 2 9z"/>',plus:'<path d="M8 3v10M3 8h10"/>',reload:'<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3"/>',
+ side:'<rect x="1.5" y="2.5" width="13" height="11" rx="2.5"/><path d="M6 2.5v11"/>',
  compose:'<path d="M7 3H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V9"/><path d="M12.5 1.8a1.2 1.2 0 0 1 1.7 1.7L8.5 9.2 6 10l.8-2.5z"/>',
  search:'<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',chev:'<path d="m4 6 4 4 4-4"/>',back:'<path d="M10 3 5 8l5 5"/>',
  more:'<path d="M3 8h.01M8 8h.01M13 8h.01" stroke-width="2.6"/>',pin:'<path d="M6 2h4l-.5 4 2.5 2.5H4L6.500 6zM8 8.500V14"/>',
  archive:'<rect x="2" y="3" width="12" height="3" rx="1"/><path d="M3 6v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 9h3"/>'};
 const svg=n=>`<svg viewBox="0 0 16 16">${P[n]}</svg>`;
 $('[data-act=toggle]').innerHTML=$('.reveal').innerHTML=svg("side");$('[data-act=new]').innerHTML=svg("compose");$("#mag").innerHTML=svg("search");
-$$(".back").forEach(b=>b.innerHTML=svg("back"));$$(".reveal").forEach(b=>b.innerHTML=svg("side"));$('[data-act=rowMenu]').innerHTML=svg("more");
+$$(".back").forEach(b=>b.innerHTML=svg("back"));$$(".reveal").forEach(b=>b.innerHTML=svg("side"));
+$(".ifull")&&($(".ifull").innerHTML=svg("expand")+svg("collapse"));$$('[data-x=iclose],[data-x=vback][aria-label=Close]').forEach(b=>b.innerHTML=svg("x"));$('[data-act=rowMenu]').innerHTML=svg("more");
 
 const SPACES=[{id:"all",name:"All work",c:"#c6613f",g:"✻"},{id:"desk",name:"desk",c:"#7a5bc0",g:"D"},{id:"atlas",name:"Atlas",c:"#2f7fb5",g:"A"},
  {id:"shop",name:"Storefront",c:"#2f8f6b",g:"S"},{id:"home",name:"Homelab",c:"#b5762f",g:"H"},{id:"me",name:"Personal",c:"#b84a72",g:"P"}];
@@ -543,7 +554,12 @@ const mdLite=s=>esc(s).replace(/^## (.*)$/gm,"<h3>$1</h3>").replace(/^# (.*)$/gm
 window.ARTSLIST=ARTS;
 let playing=null,playAt=0;
 const player=()=>`<div class="screen">${deskShot()}</div><div style="position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:8px;align-items:center;background:var(--side);backdrop-filter:blur(20px);border-radius:10px;padding:5px 10px 5px 5px"><button class="ib" data-x="play" aria-label="${playing?"Pause":"Play"}">${playing?"❚❚":"▶"}</button><div class="bar2" style="flex:1;margin:0"><i id="ph" style="width:${playAt}%"></i></div><span class="kbd">0:42</span></div>`;
+let openArts=ARTS.map((a,k)=>k);
+const showArt=k=>{if(!openArts.includes(k))openArts.push(k);art=k;artMode="preview";stopPlay()};
+const ib=(x,icon,label,on)=>`<button class="ib ${on?"on":""}" data-x="${x}" title="${label}" aria-label="${label}">${svg(icon)}</button>`;
 function filesPane(){
+  const closed=ARTS.map((a,k)=>k).filter(k=>!openArts.includes(k));
+  if(!openArts.length)return `<div class="ipad"><div class="empty">No files open</div>${group("In this session",closed.map(k=>li(tile(ARTS[k].g,"#c6613f"),ARTS[k].name,ARTS[k].kind,"",`data-x="art" data-v="${k}"`)).join(""))}</div>`;
   const a=ARTS[art],textual=art===0||art===1;
   const src=art===2?"<!-- image: vector sample -->\n"+a.src:a.src;
   let body;
@@ -555,19 +571,18 @@ function filesPane(){
   else body=player();
   const over=commenting?`<div class="shot" data-x="drop">${pins.filter(p=>p.a===art).map((p,k)=>`<span class="pinm" style="left:${p.x}%;top:${p.y}%" title="${esc(p.t)}">${k+1}</span>`).join("")}</div>`:"";
   const mine=pins.filter(p=>p.a===art);
-  return `<div class="itool"><div class="seg nosw">${ARTS.map((x,k)=>`<button class="${k===art?"on":""}" data-x="art" data-v="${k}">${x.name}</button>`).join("")}</div></div>
+  return `<div class="itool"><div class="ftabs nosw">${openArts.map(k=>`<span class="ftab ${k===art?"on":""}" data-file="${k}"><button data-x="art" data-v="${k}">${ARTS[k].name}</button><button class="fx" data-x="fclose" data-v="${k}" title="Close" aria-label="Close ${ARTS[k].name}">${svg("x")}</button></span>`).join("")}</div>${closed.length?ib("reopen","plus","Open a file"):""}</div>
   <div class="itool">${textual?seg(artMode,[["preview","Preview"],["source","Source"]],"artmode"):`<span class="tag">${a.kind}</span>`}
-    <button class="btn ${commenting?"pri":""}" data-x="comment">Comment</button>
-    <span class="sp2"></span>${art===0?`<button class="btn" data-x="narrow" title="Preview at phone width">${narrow?"Wide":"Mobile"}</button>`:""}<button class="btn" data-x="copy">Copy</button><button class="btn" data-x="download">Download</button></div>
+    <span class="sp2"></span>${ib("comment","comment","Comment",commenting)}${art===0?ib("narrow",narrow?"desktop":"mobile",narrow?"Desktop width":"Mobile width"):""}${a.src?ib("copy","copy","Copy"):""}${ib("download","download","Download")}</div>
   <div class="stagebox ${narrow&&art===0?"narrow":""}">${body}${over}</div>
-  ${commenting?`<div class="banner"><span>${mine.length?mine.map((p,k)=>`<b>${k+1}</b> ${esc(p.t)}`).join(" · "):"Tap the preview to pin a comment."}</span>${mine.length?`<button class="btn pri" data-x="sendpins">Send to session</button>`:""}</div>`:""}`;
+  ${commenting?`<div class="banner"><span>${mine.length?mine.map((p,k)=>`<b>${k+1}</b> ${esc(p.t)}`).join(" · "):"Tap the preview to pin a comment."}</span>${mine.length?`<button class="btn pri" data-x="sendpins">Send to session</button>`:""}${ib("comment","x","Stop commenting")}</div>`:""}`;
 }
 
 /* browser */
 let br={step:0,run:true,took:false,tab:"actions",url:"shop.example/checkout",ok:false};
 const STEPS=[["Opened shop.example/checkout",".u0",30,20],["Signed in from the vault (password hidden from the agent)","#f0",45,30],["Typed shipping address","#f1",50,45],["Chose standard shipping","#f2",50,60],["Filled test card","#f3",55,72],["Waiting for approval to place the order","#buy",50,88]];
 function browserPane(){
-  return `<div class="itool"><button class="ib" data-x="brback" aria-label="Back">${svg("back")}</button><button class="ib" data-x="brre" aria-label="Replay" title="Replay">↻</button>
+  return `<div class="itool"><button class="ib" data-x="brback" aria-label="Back">${svg("back")}</button><button class="ib" data-x="brre" aria-label="Replay" title="Replay">${svg("reload")}</button>
     <form class="url field" data-form="url"><span class="ok">●</span><input value="${esc(br.url)}" aria-label="Address"></form>
     <button class="btn ${br.took?"pri":""}" data-x="take">${br.took?"Hand back":"Take control"}</button></div>
   <div id="brBanner"></div>
@@ -667,7 +682,7 @@ const SET={
  budget:()=>group("Daily caps",[["API spend","$5.00"],["Plan value","$20.00"],["Parallel runs","3"]].map(b=>li("",b[0],"",`<button class="btn" data-x="step" data-v="-1" aria-label="Less">−</button><b class="num">${b[1]}</b><button class="btn" data-x="step" data-v="1" aria-label="More">+</button>`)).join("")),
  voice:()=>toggles("Voice",[["Hey Jarvis","Wake word runs on your machine",0],["Spoken briefing","Read at 07:30",1]])+`<button class="btn" data-x="voice" style="margin-bottom:14px">Talk now</button>`+toggles("Notifications",[["Desktop","When something needs you",1],["ntfy to phone","When a goal finishes",1]]),
  system:()=>group("Appearance",li("","Theme","",`<button class="btn" data-x="theme">Light / Dark</button>`))+group("Remote access",li("","Public URL","https://desk.example.net",testBtn))+group("Devices",li("","This machine","Screen and accessibility access granted"))+group("Updates",li("","desk","Up to date",`<button class="btn" data-x="say" data-v="Already up to date">Check</button>`))};
-const memList=()=>{const L=mem.map((m,k)=>[...m,k]).filter(m=>(memKind==="all"||m[0]===memKind)&&m[1].toLowerCase().includes(memQ.toLowerCase()));return group("",L.map(m=>li(`<span class="tag">${m[0]}</span>`,m[1],m[2]?"Pinned: sent with every task":"",`<button class="ib ${m[2]?"on":""}" data-x="mpin" data-v="${m[3]}" aria-label="Pin">${svg("pin")}</button><button class="ib" data-x="mdel" data-v="${m[3]}" aria-label="Delete">✕</button>`)).join("")||li("","No matches",""))};
+const memList=()=>{const L=mem.map((m,k)=>[...m,k]).filter(m=>(memKind==="all"||m[0]===memKind)&&m[1].toLowerCase().includes(memQ.toLowerCase()));return group("",L.map(m=>li(`<span class="tag">${m[0]}</span>`,m[1],m[2]?"Pinned: sent with every task":"",`<button class="ib ${m[2]?"on":""}" data-x="mpin" data-v="${m[3]}" aria-label="Pin">${svg("pin")}</button><button class="ib" data-x="mdel" data-v="${m[3]}" aria-label="Delete">${svg("x")}</button>`)).join("")||li("","No matches",""))};
 function paintView(){if(!view)return;const b=$("#vbody"),y=b.scrollTop;$("#vTitle").textContent=APPS[view][0];b.innerHTML=`<div class="${view==="backlog"?"":"col"}">${VIEWS[view]()}</div>`;b.scrollTop=y;$$(".quick [data-go]").forEach(e=>e.classList.toggle("on",e.dataset.go===view))}
 function openView(v){closeInsp();closeOver();view=v;$("#main").classList.add("viewing");$("#vbody").scrollTop=0;paintView();if(isPhone())win.classList.add("pushed")}
 function closeView(){view=null;$("#main").classList.remove("viewing");$$(".quick .on").forEach(e=>e.classList.remove("on"))}
@@ -687,7 +702,7 @@ function palette(){
   inp.onkeydown=e=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();on=Math.max(0,Math.min(res.length-1,on+(e.key==="ArrowDown"?1:-1)));paint()}if(e.key==="Enter")run(on);if(e.key==="Escape")closeOver();e.stopPropagation()};
   box.onclick=e=>{const b=e.target.closest("[data-k]");if(b){e.stopPropagation();run(+b.dataset.k)}};paint();inp.focus();
 }
-function voice(){closeOver();$(".voice")?.remove();const v=document.createElement("div");v.className="voice";v.innerHTML=`<span class="orb"></span><span id="vtxt">Listening…</span><button class="ib" data-x="voff" aria-label="Stop voice">✕</button>`;document.body.append(v);
+function voice(){closeOver();$(".voice")?.remove();const v=document.createElement("div");v.className="voice";v.innerHTML=`<span class="orb"></span><span id="vtxt">Listening…</span><button class="ib" data-x="voff" aria-label="Stop voice">${svg("x")}</button>`;document.body.append(v);
   [[1400,"“What's running?”"],[3000,`${items.filter(i=>i.state==="run"&&!i.arch).length} sessions are working. ${items.filter(i=>i.state==="ask"&&!i.arch).length} need you.`]].forEach(([t,m])=>setTimeout(()=>{const e=v.querySelector("#vtxt");if(e)e.textContent=m},t))}
 
 /* ───── wiring ───── */
@@ -695,11 +710,12 @@ const act={
  sw:(v,el)=>{el.classList.toggle("on");el.setAttribute("aria-checked",el.classList.contains("on"))},
  say:v=>toast(v),theme:()=>theme(),voice:()=>voice(),voff:()=>$(".voice")?.remove(),apps:()=>launcher(),
  wb:()=>win.classList.contains("inspect")?closeInsp():openTool(tab),iclose:()=>closeInsp(),ifull:()=>win.classList.toggle("full"),vback:()=>{if(isPhone())win.classList.remove("pushed");else{closeView();thread()}},
- art:v=>{art=+v;artMode="preview";stopPlay();paintInsp()},artmode:v=>{artMode=v;paintInsp()},narrow:()=>{narrow=!narrow;paintInsp()},comment:()=>{commenting=!commenting;paintInsp()},
+ art:v=>{showArt(+v);paintInsp()},fclose:v=>{const k=openArts.indexOf(+v);openArts.splice(k,1);if(art===+v){stopPlay();art=openArts[Math.min(k,openArts.length-1)]??0;artMode="preview";commenting=false}paintInsp()},
+ reopen:(v,el)=>{const r=el.getBoundingClientRect();menu(r.right-210,r.bottom+4,ARTS.map((a,k)=>[a.name,()=>{showArt(k);paintInsp()}]).filter((e,k)=>!openArts.includes(k)))},artmode:v=>{artMode=v;paintInsp()},narrow:()=>{narrow=!narrow;paintInsp()},comment:()=>{commenting=!commenting;paintInsp()},
  drop:(v,el,e)=>{if(e.target.closest(".pinm"))return;const r=el.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*100,y=(e.clientY-r.top)/r.height*100;
    $(".shot input")?.closest("form").remove();if(e.target.closest("form"))return;const f=document.createElement("form");f.dataset.form="pin";f.dataset.x0=x;f.dataset.y0=y;f.style.cssText=`position:absolute;left:min(${x}%,calc(100% - 210px));top:min(${y}%,calc(100% - 40px))`;f.innerHTML=`<input class="field" style="width:200px" placeholder="Comment, then ↵" aria-label="Comment">`;el.append(f);f.firstChild.focus()},
  sendpins:()=>{const i=get(sel);(i.log=i.log||[]).push(`On ${ARTS[art].name}: `+pins.filter(p=>p.a===art).map(p=>p.t).join("; "));i.state="run";i.sub="Applying your comments";i.age=0;pins=pins.filter(p=>p.a!==art);commenting=false;render();thread();paintInsp();toast("Comments sent to the session")},
- copy:()=>{const t=tab==="handoff"?"cd ~/projects/storefront && claude --resume 4f1c":ARTS[art].src;navigator.clipboard?.writeText(t).then(()=>toast("Copied"),()=>toast("Copy is blocked in this preview"))},
+ copy:(v,el)=>{const done=()=>{if(el.classList.contains("ib"))el.innerHTML=svg("check");toast("Copied")};const t=tab==="handoff"?"cd ~/projects/storefront && claude --resume 4f1c":ARTS[art].src;const old=()=>{const x=document.createElement("textarea");x.value=t;document.body.append(x);x.select();const ok=document.execCommand("copy");x.remove();ok?done():toast("Copy is blocked in this preview")};navigator.clipboard?navigator.clipboard.writeText(t).then(done,old):old()},
  download:()=>{const a=ARTS[art];if(!a.src||art===2)return toast("Sample file: nothing to download");const u=URL.createObjectURL(new Blob([a.src])),l=document.createElement("a");l.href=u;l.download=a.name;l.click();URL.revokeObjectURL(u)},
  play:()=>{if(playing)stopPlay();else playing=setInterval(()=>{playAt=(playAt+2)%101;scr.n++;if($("#ph"))$("#ph").style.width=playAt+"%";const t=$(".stagebox .term");if(t)t.textContent=TERM.slice(0,2+scr.n%6).join("\n")},350);paintInsp()},
  take:()=>{br.took=!br.took;paintInsp()},brtab:v=>{br.tab=v;paintInsp()},brre:()=>{br.step=0;br.ok=false;br.took=false;paintInsp()},brback:()=>{br.step=Math.max(0,br.step-1);br.ok=false;paintBrowser()},
@@ -711,8 +727,9 @@ const act={
  open:v=>{closeView();select(v)},goal:v=>{goalOpen=goalOpen===+v?-1:+v;paintView()},gpause:v=>{const g=goals[v];g.on=g.on?0:1;g.s=g.on?"Running":"Paused";paintView()},newgoal:()=>{openView("today");$("#vbody input").focus();toast("Describe it, then Start")},
  adv:v=>{cards[v][2]++;paintView()},stog:v=>{scheds[v][2]=scheds[v][2]?0:1;paintView()},mkind:v=>{memKind=v;paintView()},mpin:v=>{mem[v][2]=mem[v][2]?0:1;paintView()},mdel:v=>{mem.splice(v,1);paintView();toast("Forgotten")},
  agent:v=>{agentOpen=agentOpen===+v?-1:+v;paintView()},dellogin:v=>{trash=logins.splice(v,1)[0];paintView()},restore:()=>{logins.push(trash);trash=null;paintView()},
- openart:v=>{art=+v;artMode="preview";openTool("files")},
- rec:()=>{art=4;openTool("files")},spane:v=>{setPane=v;paintView()},step:(v,el)=>{const b=el.parentElement.querySelector(".num"),n=Math.max(1,parseFloat(b.textContent.replace("$",""))+ +v);b.textContent=b.textContent.startsWith("$")?"$"+n.toFixed(2):n}};
+ openart:v=>{showArt(+v);openTool("files")},
+ rec:()=>{showArt(4);openTool("files")},spane:v=>{setPane=v;paintView()},step:(v,el)=>{const b=el.parentElement.querySelector(".num"),n=Math.max(1,parseFloat(b.textContent.replace("$",""))+ +v);b.textContent=b.textContent.startsWith("$")?"$"+n.toFixed(2):n}};
+document.addEventListener("auxclick",e=>{const t=e.button===1&&e.target.closest("[data-file]");if(t)act.fclose(t.dataset.file)});
 function stopPlay(){clearInterval(playing);playing=null}
 document.addEventListener("click",e=>{
   const go=e.target.closest("[data-go]");if(go)return openView(go.dataset.go);
