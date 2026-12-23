@@ -554,6 +554,18 @@ async def archive_thread(thread_id: str, body: ArchiveIn) -> dict:
     return {"ok": True}
 
 
+class PinIn(BaseModel):
+    pinned: bool = True
+
+
+@app.post("/api/threads/{thread_id}/pin")
+async def pin_thread(thread_id: str, body: PinIn) -> dict:
+    kind, row = await _thread(thread_id)
+    meta = {k: v for k, v in (row["meta"] or {}).items() if k != "pinned"} | ({"pinned": True} if body.pinned else {})
+    await _save_thread(kind, thread_id, meta=meta)
+    return {"ok": True}
+
+
 @app.delete("/api/threads/{thread_id}")
 async def delete_thread(thread_id: str) -> dict:
     """A thread and everything in it: a chat's turns, or a goal and the tasks it ran."""
@@ -1593,7 +1605,8 @@ async def setup_page() -> FileResponse:
 PWA = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/icon-192.png": "image/png",
        "/icon-512.png": "image/png", "/icon-maskable-192.png": "image/png", "/icon-maskable-512.png": "image/png",
        "/apple-touch-icon.png": "image/png"}
-APP = {"/tokens.css": "text/css", "/app.css": "text/css", "/gestures.js": "text/javascript", "/shell.js": "text/javascript"}  # keep in step with SHELL in ui/pwa/sw.js
+APP = {"/tokens.css": "text/css", "/app.css": "text/css", "/gestures.js": "text/javascript", "/shell.js": "text/javascript",
+       "/sidebar.js": "text/javascript", "/views.js": "text/javascript", "/workbench.js": "text/javascript"}  # keep in step with SHELL in ui/pwa/sw.js
 
 
 def _file_route(folder: str, path: str, mime: str) -> None:
@@ -1610,7 +1623,7 @@ for _p, _m in APP.items():
 
 @app.get("/favicon.ico")
 async def favicon() -> Response:
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#1b6a50"/><g transform="translate(4 3.6) scale(.667)">'
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#a84e30"/><g transform="translate(4 3.6) scale(.667)">'
            '<path fill="#ffe2a0" fill-opacity=".5" d="M5.5 11h13L22 20H2z"/><path stroke="#fff" stroke-width="2" stroke-linecap="round" d="M12 11v9M7 20h10"/>'
            '<path fill="#fff" d="M3.5 11.5a8.5 8 0 0 1 17 0 1 1 0 0 1-1 .9h-15a1 1 0 0 1-1-.9z"/></g></svg>')
     return Response(svg, media_type="image/svg+xml")
