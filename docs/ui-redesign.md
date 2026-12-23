@@ -133,7 +133,7 @@ Run on 23 December 2026, Python 3.12, Chromium.
 |---|---|
 | Existing suite, own port and `HOME` | 222 passed, 3 skipped, the same as before the change |
 | `tests/test_ui.py` (new: gesture rules, shell files, manifest, contrast) | 7 passed |
-| `tests/test_ui_browser.py` (new: 390×844 and 1440×900) | 23 passed |
+| `tests/test_ui_browser.py` (new: 390×844 and 1440×900) | 24 passed |
 | `node --check`, `python -m compileall server credentials` | no errors |
 
 There is no build step. The browser tests open every main screen at both sizes in light and dark and fail on a
