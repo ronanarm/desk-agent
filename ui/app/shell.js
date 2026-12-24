@@ -23,9 +23,7 @@ function onNav(from,dir){
 $("#tbBack").onclick=goBack;
 $("#tbFind").onclick=()=>openPal();
 /* the phone's session menu also carries the header buttons that don't fit there (Take over, Guard) */
-$("#tbMore").onclick=e=>{const it=threadMenu(S.sess),r=e.currentTarget.getBoundingClientRect();if(!it)return;
-  const more=$$("#shead .sact .btn:not([data-smenu],[data-fork],[data-open-goal],[data-bench])").filter(b=>!b.offsetParent).map(b=>({label:b.matches("[data-guard]")?`Guard mode: ${b.textContent.replace(/[^a-z]/gi,"")} (tap to change)`:b.textContent.trim(),run:()=>b.click()}));
-  ctxMenu(r.left,r.bottom,[...more,{label:"Search and commands",run:openPal},null,...it])};
+$("#tbMore").onclick=e=>sessMenu(e.currentTarget,[{label:"Search and commands",run:openPal}]);
 $("#main").addEventListener("scroll",()=>document.body.classList.toggle("scrolled",$("#main").scrollTop>4),{passive:true});
 /* badges and the lamp: lit while something runs, brass when you are needed */
 function paintShell(attn){

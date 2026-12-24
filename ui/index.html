@@ -94,11 +94,13 @@ S.drafts=(()=>{try{return JSON.parse(localStorage.getItem("desk_drafts")||"{}")}
 S.atEnd=true;
 const draftKey=()=>S.view==="home"?"home":S.view==="project"?"p|"+S.proj:"s|"+S.sess;
 function setDraft(k,v){if(v)S.drafts[k]=v;else delete S.drafts[k];try{localStorage.setItem("desk_drafts",JSON.stringify(S.drafts))}catch{}}
-function setDock(html){const d=$("#dock");if(d._h===html)return;d.innerHTML=html;d._h=html;$("#footbar").hidden=!html;if(!html)$("#toLatest").hidden=true}
+function setDock(html){const d=$("#dock");if(d._h===html)return;d.innerHTML=html;d._h=html;$("#footbar").hidden=!html;if(!html)$("#toLatest").hidden=true;footSize()}
+/* the composer floats over the page, which scrolls underneath it: leave that much room at the end */
+function footSize(){document.documentElement.style.setProperty("--foot-h",$("#footbar").offsetHeight+"px")}
 const modeSeg=id=>`<div class="seg" id="${id}">${["auto","ask","task","goal"].map(m=>`<button type="button" data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div>`;
-function composerBox({id="",tid,ph,rows=1,seg,send,extra="",hint="",adv=""}){
-  return `<div class="composer"${id?` id="${id}"`:""}><textarea id="${tid}" rows="${rows}" placeholder="${esc(ph)}" enterkeyhint="${TOUCH?"enter":"send"}" autocomplete="off" autocapitalize="sentences">${esc(S.drafts[draftKey()]||"")}</textarea>
-  <div class="crow">${seg?modeSeg(seg):""}${extra}<span class="spacer"></span>${hint}<button type="button" class="send" id="${send}" title="Send" aria-label="Send">↑</button></div>${adv}</div>`}
+function composerBox({id="",tid,ph,rows=1,seg,send,extra="",hint="",stop="",adv=""}){
+  return `<div class="composer"${id?` id="${id}"`:""}><div class="crow">${seg?modeSeg(seg):""}${extra}<span class="spacer"></span>${hint}</div>
+  <div class="cpill"><textarea id="${tid}" rows="${rows}" placeholder="${esc(ph)}" aria-label="Message" enterkeyhint="${TOUCH?"enter":"send"}" autocomplete="off" autocapitalize="sentences">${esc(S.drafts[draftKey()]||"")}</textarea>${stop}<button type="button" class="send" id="${send}" title="Send" aria-label="Send">↑</button></div>${adv}</div>`}
 function wireComposer(tid,sendId,segId,onSend,maxH=260){
   const c=$("#"+tid),k=draftKey(),fit=()=>{c.style.height="auto";c.style.height=Math.min(maxH,c.scrollHeight)+"px"};
   c.addEventListener("input",()=>{fit();setDraft(k,c.value)});
@@ -556,10 +558,13 @@ function setAccess(a){const o=curOpt();o.access=a;const c=$("#cAcc");if(c){c.val
 
 /* ---------- composer: Enter sends (queues while the agent works), ⌘↵ interrupts and sends now, / for commands ---------- */
 function bigComposer(tid,ph,{isNew=false,busy=false,hint=true}={}){
-  return composerBox({tid,ph,rows:isNew&&!TOUCH?2:1,send:"ssend",extra:ctlRow(curOpt(),isNew)+`<div class="slash" id="slash"></div>`,
-    hint:(hint&&!TOUCH?`<span class="hint">${busy?`<span class="kbd">↵</span> queue · <span class="kbd">⌘↵</span> send now`:`<span class="kbd">↵</span> send · <span class="kbd">/</span> commands`}</span>`:"")+(busy?`<button type="button" class="stopb" data-sstop title="Stop (Esc)">■</button>`:"")})}
+  return composerBox({tid,ph,send:"ssend",extra:ctlRow(curOpt(),isNew)+`<button type="button" class="tog" data-voice aria-label="Voice">${icon("mic")}Voice</button><button type="button" class="tog" data-cmds aria-label="Commands">/ Commands</button><div class="slash" id="slash"></div>`,
+    hint:(hint&&busy&&!TOUCH?`<span class="hint"><span class="kbd">↵</span> queue · <span class="kbd">⌘↵</span> send now</span>`:""),stop:busy?`<button type="button" class="stopb" data-sstop title="Stop (Esc)" aria-label="Stop">■</button>`:""})}
 const newComposer=(tid,ph)=>bigComposer(tid,ph,{isNew:true});
 function wireBig(tid,onSend){const c=wireComposer(tid,"ssend","",()=>onSend(false),300);wireCtl();wireSlash(c,onSend);
+  const box=c.closest(".composer");
+  box.querySelector("[data-voice]").onclick=()=>V.ws?voiceStop():voiceStart();
+  box.querySelector("[data-cmds]").onclick=()=>{if(!c.value.startsWith("/"))c.value="/"+c.value;c.focus();c.dispatchEvent(new Event("input",{bubbles:true}))};
   c.addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)&&!e.isComposing){e.preventDefault();onSend(true)}});return c}
 const wireNew=tid=>wireBig(tid,()=>sendNew(tid));
 async function sendNew(tid){
@@ -640,34 +645,42 @@ const todoHtml=t=>{const P=(t.meta||{}).plan||[];if(!P.length)return"";const don
 const shownFiles=t=>((t.meta||{}).shown||[]).map(a=>({...a,tid:t.id}));
 function turnHtml(t,isLast){
   const m=t.meta||{},acc=m.access||"",kind=m.question_kind,prog=S.progress[t.id];
-  const head=`<div class="mh"><span class="dot ${dotFor(t.status)}"></span>${esc(t.provider||t.kind)}${t.model?" · "+esc(t.model):""}${acc&&acc!=="full"?` · <span class="tag ${acc}">${ACC_L[acc]}</span>`:""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</div>`;
+  const who=`<span class="tmeta">${esc(t.provider||t.kind)}${t.model?" · "+esc(t.model):""}${acc&&acc!=="full"?` · <span class="tag ${acc}">${ACC_L[acc]}</span>`:""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</span>`;
   let body;
   const opts=m.question_options||[];
-  if(["queued","running"].includes(t.status))body=`<div class="think"><b class="spk"></b><span data-prog="${t.id}">${esc(prettyProg(prog)||(t.status==="queued"?"Queued…":"Working…"))}</span></div>${artCards(shownFiles(t))}`;
-  else if(t.status==="waiting_for_human")body=`<div class="ask">${esc(t.question)}${kind==="approval"?`<div class="answer" data-stop><button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button></div>`:opts.length?`<div class="answer opts" data-stop>${opts.map((o,i)=>`<button class="btn" data-opt="${t.id}" data-val="${esc(o)}"><span class="onum">${i+1}</span>${esc(o)}</button>`).join("")}</div><div class="hint" style="margin-top:6px">Or reply below.</div>`:`<div class="hint" style="margin-top:6px">Reply below to answer.</div>`}</div>${artCards(shownFiles(t))}`;
+  const watch=t.kind==="web"&&ACTIVE.includes(t.status)?`<div class="acards"><button class="acard" data-watch="${t.id}"><span class="ai web">${icon("globe")}</span><div><span class="an">Watch browser</span><span class="ak">Live</span></div></button></div>`:"";
+  if(["queued","running"].includes(t.status))body=`<div class="think"><b class="spk"></b><span data-prog="${t.id}">${esc(prettyProg(prog)||(t.status==="queued"?"Queued…":"Working…"))}</span></div>${watch}${artCards(shownFiles(t))}`;
+  else if(t.status==="waiting_for_human")body=`${watch}<div class="ask"><b class="askh">Needs you</b>${esc(t.question)}${kind==="approval"?`<div class="answer" data-stop><button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button></div>`:opts.length?`<div class="answer opts" data-stop>${opts.map((o,i)=>`<button class="btn" data-opt="${t.id}" data-val="${esc(o)}"><span class="onum">${i+1}</span>${esc(o)}</button>`).join("")}</div><div class="hint" style="margin-top:6px">Or reply below.</div>`:`<div class="hint" style="margin-top:6px">Reply below to answer.</div>`}</div>${artCards(shownFiles(t))}`;
   else if(["failed","cancelled"].includes(t.status))body=`<div class="err">${esc(t.status==="cancelled"?"Stopped.":t.summary||t.status)}</div>`;
   else body=`<div class="md">${md(S.res[t.id]||t.summary||"Done.")}</div>${artCards(taskFiles(t))}`
     +(isLast&&acc==="plan"?`<div class="planbar"><p class="hint">This was a plan. Approve it to let the agent make the changes in this session.</p><button class="btn primary" data-approve-plan="edit">Approve &amp; run</button><button class="btn" data-approve-plan="full">Run with full access</button></div>`:"");
   const acts=[["Copy",`data-copyturn="${t.id}"`],t.session_id&&["Fork from here",`data-fork="${t.id}"`],["failed","cancelled"].includes(t.status)&&["Retry",`data-retry="${t.id}"`],["Details",`data-open-task="${t.id}"`]].filter(Boolean);
-  return `<div class="u">${esc(t.goal)}</div>${qaHtml(t)}<div class="a turn">${head}${stepsHtml(t)}${body}${isLast?todoHtml(t):""}<div class="tacts">${acts.map(([l,a])=>`<button type="button" ${a}>${l}</button>`).join("")}</div></div>`;
+  return `<div class="u">${esc(t.goal)}</div>${qaHtml(t)}<div class="a turn">${stepsHtml(t)}${body}${isLast?todoHtml(t):""}<div class="tacts">${acts.map(([l,a])=>`<button type="button" ${a}>${l}</button>`).join("")}${who}</div></div>`;
 }
 function sessHtml(){const x=sess(S.sess);if(!x)return"";if(x.g)return goalThreadHtml(x.r);
   return x.turns.map((t,i)=>turnHtml(t,i===x.turns.length-1)).join("")+((x.r.meta||{}).queue||[]).map((q,i)=>`<div class="u queued"><span>${esc(q.text)}</span><span class="ql">queued${q.access&&q.access!=="full"?" · "+ACC_L[q.access]:""}</span><button class="qx" data-unq="${i}" title="Remove from queue">✕</button></div>`).join("")}
 function sessHead(x){const r=x.r,wt=(r.meta||{}).worktree||(x.last.meta||{}).worktree,cost=x.g?0:x.turns.reduce((a,t)=>a+(t.cost_usd||0),0),fk=(r.meta||{}).forked_from;
-  const gb=x.g?({active:["pause","step"],paused:["resume"],blocked:[],cancelled:["resume"],failed:["resume"]}[r.status]||[]).map(a=>`<button class="btn sm" data-goal-act="${a}" data-id="${r.id}">${{pause:"Pause",resume:"Resume",step:"Plan next step"}[a]}</button>`).join("")+`<button class="btn sm ghost" data-open-goal="${r.id}">Details</button>`
-    :(x.busy?`<button class="btn sm" data-sstop title="Stop (Esc)">■ Stop</button>`:"")+(x.last.session_id?`<button class="btn sm ghost" data-fork="${x.last.id}" title="Start a new session from a copy of this conversation">⑂ Fork</button>`:"");
-  return `<div class="shead"><div style="min-width:0;flex:1"><h1 class="sttl" id="sTitle" title="Click to rename">${esc(x.title)}</h1><div class="smeta">
-    <button class="tag" data-proj="${esc(x.proj)}">${esc(pname(x.proj))}</button>${wt?`<span class="tag mono" title="Git worktree: ${esc(wt.path)}">⎇ ${esc(wt.branch)}</span>`:""}
-    ${x.g?`<span class="tag">◎ Autopilot · ${esc(r.status)} · step ${r.steps} · ${money(r.spent_usd)} of ${money(r.max_usd)}</span>`:`<span class="tag">${x.turns.length} turn${x.turns.length===1?"":"s"}</span>${cost?`<span class="tag">${money(cost)}</span>`:""}`}
-    ${fk&&S.tasks[fk]?`<button class="tag" data-sess="${rootOf(S.tasks[fk]).id}" title="Forked from">⑂ ${esc((rootOf(S.tasks[fk]).title||"").slice(0,30))}</button>`:""}${x.arch?`<span class="tag">archived</span>`:""}
-  </div></div><div class="sact">${gb}${hookHtml("sessAct",x)}<button class="btn sm ghost" data-smenu title="More actions">⋯</button></div></div><div id="sext">${hookHtml("sessPanel",x)}</div>`}
+  const gb=x.g?({active:["pause","step"],paused:["resume"],blocked:[],cancelled:["resume"],failed:["resume"]}[r.status]||[]).map(a=>`<button class="btn sm" data-goal-act="${a}" data-id="${r.id}">${{pause:"Pause",resume:"Resume",step:"Plan next step"}[a]}</button>`).join("")+`<button class="btn sm ghost" data-open-goal="${r.id}">Details</button>`:"";
+  const state=x.attn?"needs you":x.busy?"working":x.failed?"failed":x.g?r.status:"done";
+  const stop=!x.g&&x.busy?`<button class="btn sm" data-sstop title="Stop (Esc)">■ Stop</button>`:"";
+  return `<div class="shead"><div class="stt"><h1 class="sttl" id="sTitle" title="Click to rename">${esc(x.title)}</h1><div class="smeta">
+    <button class="sproj" data-proj="${esc(x.proj)}"><i class="pdot" style="--h:${hueOf(x.proj)}"></i>${esc(pname(x.proj))}</button><span class="sstate ${x.attn?"warn":x.busy?"run":""}">${state}</span>
+    ${x.g?`<span>◎ step ${r.steps} · ${money(r.spent_usd)} of ${money(r.max_usd)}</span>`:`<span class="more1">${x.turns.length} turn${x.turns.length===1?"":"s"}${cost?" · "+money(cost):""}</span>`}${wt?`<span class="more1 mono" title="Git worktree: ${esc(wt.path)}">⎇ ${esc(wt.branch)}</span>`:""}
+    ${fk&&S.tasks[fk]?`<button class="sproj more1" data-sess="${rootOf(S.tasks[fk]).id}" title="Forked from">⑂ ${esc((rootOf(S.tasks[fk]).title||"").slice(0,30))}</button>`:""}${x.arch?`<span>archived</span>`:""}
+  </div></div><div class="sact">${x.g?gb:stop}<button class="btn sm wbbtn" data-bench title="Workbench (⌘I)" aria-label="Workbench">${icon("panel")}<span>Workbench</span></button><button class="btn sm ghost" data-smenu title="More actions" aria-label="More actions">${icon("more")}</button><span class="shide">${x.g?"":gb}${hookHtml("sessAct",x)}</span></div></div>`}
+/* everything the header doesn't show: the hidden buttons, then the thread's own actions */
+function sessMenu(anchor,extra=[]){
+  const it=threadMenu(S.sess);if(!it)return;const r=anchor.getBoundingClientRect();
+  const more=$$("#shead .shide .btn:not([data-fork])").map(b=>({label:b.matches("[data-guard]")?`Guard mode: ${b.textContent.replace(/[^a-z]/gi,"")} (click to change)`:b.textContent.trim(),run:()=>b.click()}));
+  ctxMenu(r.right-230,r.bottom+4,[...more,...extra,{label:"Workbench",run:()=>openBench()},null,...it]);
+}
 function sessionView(page,full){
   const key="s|"+S.sess;
   if(!full&&page._k===key){sessRefresh();return}
   page.className="page chat";
   if(S.sess==="new"){
     page._k=key;const o=curOpt();
-    page.innerHTML=`<div class="blank" style="padding-top:14vh"><h1>New session</h1><p class="sub">Talk to an agent like you would in a terminal: it works in your project, streams every step, and you stay in control.<br>Pick the project, model and access below, or turn on Autopilot for long goals.</p>
+    page.innerHTML=`<div class="blank hello"><span class="spark" aria-hidden="true">✻</span><h1>What should desk do?</h1><p class="sub">Ask, hand off a task, or turn on Autopilot for a long goal.</p>
       <div class="chips" style="justify-content:center">${EXAMPLES.map(([,x])=>`<button class="chip" data-fillp="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`;
     setDock(newComposer("scmd","What should the agent do?"));const c=wireNew("scmd");scrollEnd();autoFocus(c);return;
   }
@@ -675,7 +688,7 @@ function sessionView(page,full){
   if(!x){page._k="";setDock("");page.innerHTML=!S.loaded?waitHtml(4):`<div class="empty">This session isn't loaded. It may be older than the last 100 tasks.</div>`;return}
   page._k=key;markSeen(x);
   const ch=sessHtml();
-  page.innerHTML=`<div id="shead">${sessHead(x)}</div><div class="thread" id="sthread">${ch}</div>`;
+  page.innerHTML=`<div id="shead">${sessHead(x)}</div><div class="thread" id="sthread">${ch}</div><div id="sext">${hookHtml("sessPanel",x)}</div>`;
   $("#sthread")._h=ch;$("#shead")._h=sessHead(x);if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);
   dockFor(x,true);scrollEnd();autoFocus($("#scmd"));
 }
@@ -689,7 +702,7 @@ function dockFor(x,force){
   if(keep!=null&&keep!==nc.value){nc.value=keep;nc.dispatchEvent(new Event("input"))}if(had)nc.focus();
 }
 function sessRefresh(){const th=$("#sthread");if(!th)return;const x=sess(S.sess);if(!x)return;markSeen(x);
-  if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);patchHTML($("#shead"),sessHead(x));patchThread(th,sessHtml());dockFor(x)}
+  if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);patchHTML($("#shead"),sessHead(x));patchThread(th,sessHtml());patchHTML($("#sext"),hookHtml("sessPanel",x));dockFor(x)}
 async function sendSession(now){
   const c=$("#scmd"),text=c.value.trim();if(!text)return;
   if(text.startsWith("/")&&await runSlash(text,c))return;const t2=c.value.trim();if(!t2)return;
@@ -727,8 +740,6 @@ async function reloadScheds(p){
 const schedScope=()=>S.view==="project"?S.proj:null;
 
 /* ---------- views ---------- */
-const benchBtn=()=>`<button class="btn sm ghost" data-bench title="Workbench (⌘I)" aria-label="Workbench"><svg class="ico" aria-hidden="true"><use href="#i-panel"/></svg></button>`;
-hook("sessAct",benchBtn);
 const VIEWS={home,project:projectView,session:sessionView,goals:goalsView,tasks:tasksView,agents:agentsView,memory:memoryView,settings:settingsView};
 const hashOf=(v,a)=>v==="project"?"p/"+encodeURIComponent(a):v==="session"?"s/"+a:v==="settings"&&a?"settings/"+a:v;
 const curArg=()=>S.view==="session"?S.sess:S.view==="project"?S.proj:S.view==="settings"?S.setg||"":"";
@@ -1260,7 +1271,7 @@ function palItems(q){
     ["Projects",navSpaces().filter(p=>hit(pname(p))).map(p=>({label:pname(p),hint:"project",run:()=>setView("project",p)}))],
     ["Actions",A.filter(a=>hit(a[0])).map(([l,k,run])=>({label:l,hint:k,run}))]].filter(g=>g[1].length)}
 function openPal(){const p=$("#pal"),i=$("#palIn");p.classList.add("on");i.value="";S.palSel=0;paintPal();i.focus()}
-function closePal(){$("#pal").classList.remove("on")}
+function closePal(){$("#palIn").blur();$("#pal").classList.remove("on")}
 function paintPal(){const G=palItems($("#palIn").value);S.palFlat=G.flatMap(g=>g[1]);S.palSel=Math.min(S.palSel,Math.max(0,S.palFlat.length-1));let n=0;
   $("#palList").innerHTML=G.map(([h,L])=>`<div class="ph">${h}</div>`+L.map(it=>`<button data-pi="${n}" class="${n++===S.palSel?"on":""}">${it.cls?`<span class="${it.cls}"></span>`:""}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.label)}</span><small>${esc(it.hint||"")}</small></button>`).join("")).join("")||`<div class="empty">No matches</div>`;
   $("#palList .on")?.scrollIntoView({block:"nearest"})}
@@ -1366,7 +1377,8 @@ document.addEventListener("click",async e=>{
   if(t.closest("#newChat"))return newSess();
   if(t.closest("#palBtn"))return openPal();
   if(t.closest("[data-sstop]"))return stopSess(S.sess);
-  if(t.closest("[data-smenu]")){const r=t.closest("[data-smenu]").getBoundingClientRect(),it=threadMenu(S.sess);return it&&ctxMenu(r.left,r.bottom+4,it)}
+  if(t.closest("[data-smenu]"))return sessMenu(t.closest("[data-smenu]"));
+  const wa=t.closest("[data-watch]");if(wa){WB.br.id=wa.dataset.watch;return openBench("browser")}
   if(t.closest("#sTitle")){const x=sess(S.sess);return x&&renameThread(x.r)}
   const fk=t.closest("[data-fork]");if(fk)return forkTurn(fk.dataset.fork);
   const rt=t.closest("[data-retry]");if(rt)return retryTurn(rt.dataset.retry);
@@ -1441,7 +1453,7 @@ function fitViewport(){
 }
 window.visualViewport?.addEventListener("resize",fitViewport);window.visualViewport?.addEventListener("scroll",fitViewport);
 addEventListener("resize",fitViewport);addEventListener("orientationchange",()=>setTimeout(fitViewport,250));fitViewport();
-if(window.ResizeObserver){const o=new ResizeObserver(()=>document.documentElement.style.setProperty("--dock-h",$("#footbar").offsetHeight+$("#tabbar").offsetHeight+"px"));o.observe($("#footbar"));o.observe($("#tabbar"))}
+if(window.ResizeObserver){const o=new ResizeObserver(()=>{document.documentElement.style.setProperty("--dock-h",$("#footbar").offsetHeight+$("#tabbar").offsetHeight+"px");footSize();if(S.atEnd&&inChat())scrollEnd()});o.observe($("#footbar"));o.observe($("#tabbar"))}
 function showLogin(mode){const pw=mode==="password"&&!S.useToken;$("#lgPw").hidden=!pw;$("#lgTok").hidden=pw;$("#lgSwap").hidden=mode!=="password";
   $("#lgSwap").textContent=pw?"Use an access token instead":"Sign in with your password";$("#login").classList.add("on");S.loginMode=mode;setTimeout(()=>(pw?$("#lgUser"):$("#tok")).focus(),0)}
 $("#lgSwap").onclick=()=>{S.useToken=!S.useToken;showLogin(S.loginMode)};

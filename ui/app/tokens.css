@@ -7,7 +7,9 @@
   --accent:#a84e30;--accent2:#a84e30;--on:#fff;--ok:#22734a;--run:#a84e30;--warn:#8a5608;--bad:#b23325;--s2:#6b83ad;
   --ubub:#efebe2;--hov:rgba(40,30,20,.05);--sel:rgba(40,30,20,.085);--scrim:rgba(20,16,12,.4);
   --shadow:0 0 0 .5px rgba(0,0,0,.09),0 1px 2px rgba(0,0,0,.05),0 8px 24px rgba(40,30,20,.08);--lift:0 0 0 .5px rgba(0,0,0,.1),0 18px 56px rgba(40,30,20,.2);
-  --side:rgba(246,244,238,.8);--wash:radial-gradient(120% 70% at 0% 0%,#f3e7da 0%,transparent 55%),radial-gradient(90% 60% at 0% 100%,#e9e6dc 0%,transparent 60%),#ebe8e0;
+  --desk:linear-gradient(145deg,#ecd3bd 0%,#cbd8ec 55%,#dccbe9 100%);
+  --side:rgba(248,246,240,.56);--glass:rgba(253,252,249,.68);--glass2:rgba(252,250,246,.82);--card:rgba(255,255,255,.66);--tint:rgba(70,45,25,.065);
+  --edge:inset 0 0 0 1px rgba(255,255,255,.55);--frost:blur(30px) saturate(1.8);--sp:var(--accent);
   color-scheme:light}
 [data-theme=dark]{
   --bg:#232321;--bg2:#1b1b19;--panel:#32312e;--panel2:#3a3935;--line:#44423d;--hair:#f4f2ea;
@@ -15,7 +17,9 @@
   --accent:#e58a68;--accent2:#e58a68;--on:#22100a;--ok:#62c794;--run:#e58a68;--warn:#e7a93f;--bad:#f58a79;--s2:#8ea6d2;
   --ubub:#35332f;--hov:rgba(244,242,234,.06);--sel:rgba(244,242,234,.11);--scrim:rgba(0,0,0,.6);
   --shadow:0 0 0 .5px rgba(255,255,255,.1),0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);--lift:0 0 0 .5px rgba(255,255,255,.12),0 18px 56px rgba(0,0,0,.6);
-  --side:rgba(40,39,36,.8);--wash:radial-gradient(120% 70% at 0% 0%,#382b24 0%,transparent 55%),radial-gradient(90% 60% at 0% 100%,#26261f 0%,transparent 60%),#181817;
+  --desk:linear-gradient(145deg,#452a1f 0%,#172542 55%,#31203f 100%);
+  --side:rgba(34,32,31,.52);--glass:rgba(32,31,31,.66);--glass2:rgba(44,42,41,.8);--card:rgba(255,255,255,.075);--tint:rgba(255,245,230,.09);
+  --edge:inset 0 0 0 1px rgba(255,255,255,.09);
   color-scheme:dark}
 :root{
   --sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",sans-serif;
