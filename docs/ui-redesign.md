@@ -132,7 +132,8 @@ This replaces the tab bar and the project tree described above.
 - **Phone:** that list is the home screen. Everything else is pushed on top of it; swiping the list changes space.
 - **Workbench** (`ui/app/workbench.js`, `⌘I`): Files, Browser, Screen, Changes, Steps and Hand off beside the conversation.
 - **Look:** one glass material (`--desk`, `--glass`, `--card`, `--frost` in `tokens.css`): sidebar, conversation and Workbench float as frosted panes over a gradient tinted by the current space. `prefers-reduced-transparency` makes them solid.
-- **Chat:** the header is the title, one status line, Workbench and ⋯ (Fork, Take over and Guard mode are in the menu). The composer floats over the thread, with model, access, Voice and Commands chips above it.
+- **Chat:** the header is the title, one status line, Workbench and ⋯ (Fork, Take over and Guard mode are in the menu). The message box floats over the thread with model, access, Voice and Commands along its bottom edge; on a new chat it starts mid-window and glides down when you send.
+- **Motion:** layout changes animate (views, Workbench open, close, tabs and full width, menus, sidebar). `prefers-reduced-motion` turns it off.
 - **Views** (`ui/app/views.js`): Backlog, Schedules, Usage, Logins and Recordings have their own pages. The Inbox is now Today, and Library is All tools.
 - **Server:** `POST /api/threads/{id}/pin`, and `POST /api/devices/computer/input` for Take control on the Screen tab (click, type, key and scroll only).
 - Screen take control and the workbench browser do not pause the agent.

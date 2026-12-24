@@ -65,7 +65,8 @@ function spacesHtml(){
     +navSpaces().map(p=>b(p,pname(p),`<span class="mono2" style="--h:${hueOf(p)}">${esc(mono(p))}</span>${pBusy(p)?`<i class="live"></i>`:""}`,pAttn(p),S.space===p,`data-pspace="${esc(p)}"`)).join("")
     +`<button class="space add" data-addproj title="Add project" aria-label="Add project">${icon("plus")}</button>`;
 }
-function setSpace(p){S.space=p;S.needsAll=false;S.more.all=false;store("desk_space",p);projNav()}
+function setSpace(p){S.space=p;S.needsAll=false;S.more.all=false;store("desk_space",p);projNav();
+  if(!PHONE.matches)glide($("#sessNav"),[{opacity:0,transform:"translateY(6px)"},{opacity:1,transform:"none"}],240)}
 /* the light behind the glass takes the colour of the space you're in */
 const tint=()=>document.documentElement.style.setProperty("--sp",S.space===null?"var(--accent)":`hsl(${hueOf(S.space)} 55% 55%)`);
 const allSpaces=()=>[null,...navSpaces()];

@@ -99,8 +99,8 @@ function setDock(html){const d=$("#dock");if(d._h===html)return;d.innerHTML=html
 function footSize(){document.documentElement.style.setProperty("--foot-h",$("#footbar").offsetHeight+"px")}
 const modeSeg=id=>`<div class="seg" id="${id}">${["auto","ask","task","goal"].map(m=>`<button type="button" data-mode="${m}" class="${S.mode===m?"on":""}">${m[0].toUpperCase()+m.slice(1)}</button>`).join("")}</div>`;
 function composerBox({id="",tid,ph,rows=1,seg,send,extra="",hint="",stop="",adv=""}){
-  return `<div class="composer"${id?` id="${id}"`:""}><div class="crow">${seg?modeSeg(seg):""}${extra}<span class="spacer"></span>${hint}</div>
-  <div class="cpill"><textarea id="${tid}" rows="${rows}" placeholder="${esc(ph)}" aria-label="Message" enterkeyhint="${TOUCH?"enter":"send"}" autocomplete="off" autocapitalize="sentences">${esc(S.drafts[draftKey()]||"")}</textarea>${stop}<button type="button" class="send" id="${send}" title="Send" aria-label="Send">↑</button></div>${adv}</div>`}
+  return `<div class="composer"${id?` id="${id}"`:""}><div class="cpill"><textarea id="${tid}" rows="${rows}" placeholder="${esc(ph)}" aria-label="Message" enterkeyhint="${TOUCH?"enter":"send"}" autocomplete="off" autocapitalize="sentences">${esc(S.drafts[draftKey()]||"")}</textarea>
+  <div class="crow"><div class="copts">${seg?modeSeg(seg):""}${extra}</div>${hint}${stop}<button type="button" class="send" id="${send}" title="Send" aria-label="Send">↑</button></div></div>${adv}</div>`}
 function wireComposer(tid,sendId,segId,onSend,maxH=260){
   const c=$("#"+tid),k=draftKey(),fit=()=>{c.style.height="auto";c.style.height=Math.min(maxH,c.scrollHeight)+"px"};
   c.addEventListener("input",()=>{fit();setDraft(k,c.value)});
@@ -702,7 +702,7 @@ function dockFor(x,force){
   if(keep!=null&&keep!==nc.value){nc.value=keep;nc.dispatchEvent(new Event("input"))}if(had)nc.focus();
 }
 function sessRefresh(){const th=$("#sthread");if(!th)return;const x=sess(S.sess);if(!x)return;markSeen(x);
-  if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);patchHTML($("#shead"),sessHead(x));patchThread(th,sessHtml());patchHTML($("#sext"),hookHtml("sessPanel",x));dockFor(x)}
+  if(x.g)loadGoalEv(x.id);else loadTranscript(x.id);patchHTML($("#shead"),sessHead(x));const had=th.children.length;patchThread(th,sessHtml());arriveNew(th,had);patchHTML($("#sext"),hookHtml("sessPanel",x));dockFor(x)}
 async function sendSession(now){
   const c=$("#scmd"),text=c.value.trim();if(!text)return;
   if(text.startsWith("/")&&await runSlash(text,c))return;const t2=c.value.trim();if(!t2)return;
@@ -747,13 +747,14 @@ const curArg=()=>S.view==="session"?S.sess:S.view==="project"?S.proj:S.view==="s
 function setView(v,proj="",nav="push"){
   const from=S.booted?{view:S.view,arg:curArg(),hash:hashOf(S.view,curArg())}:null,h=hashOf(v,proj),m=$("#main");
   if(from)(S.tops=S.tops||{})[from.hash]=m.scrollTop;
+  const box=composerRect();
   const how=nav==="push"?Gest.historyMode(from,{view:v,arg:proj,hash:h}):nav;
   if(how==="push")history.pushState({n:S.hn=(S.hn||0)+1},"","#"+h);else if(how==="replace")history.replaceState({n:S.hn=S.hn||0},"","#"+h);
   const dir=!from||from.hash===h?0:nav==="pop"||nav==="replace"?-1:Gest.isTab(v,proj)?-1:1;
   S.booted=true;if(document.body.classList.contains("art-open")&&PHONE.matches)closeArt();
   if(v!=="project"||proj!==S.proj)S.fsub="";S.view=v;S.proj=v==="project"?proj:"";S.sess=v==="session"?proj:"";S.setg=v==="settings"?proj:"";$$(".nav-item[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===v));
   m.scrollTop=0;if(!(v==="settings"&&from?.view==="settings"&&showGroup()))render(true);  // switching groups keeps what you typed in the others
-  if(nav==="pop"&&S.tops[h]&&!["session"].includes(v))m.scrollTop=S.tops[h];onNav(from,dir)}
+  if(nav==="pop"&&S.tops[h]&&!["session"].includes(v))m.scrollTop=S.tops[h];onNav(from,dir);if(from&&from.hash!==h){flyComposer(box);arrive()}}
 function fromHash(){const h=location.hash.slice(1);return h.startsWith("p/")?["project",decodeURIComponent(h.slice(2))]:h.startsWith("s/")?["session",h.slice(2)]:h.startsWith("settings/")?["settings",h.slice(9)]:VIEWS[h]&&!["project","session"].includes(h)?[h,""]:null}
 window.addEventListener("popstate",e=>{const r=fromHash();if(!r||!S.booted)return;
   if(e.state?.n===undefined)history.replaceState({n:S.hn=(S.hn||0)+1},"");  // an address typed by hand or a link
@@ -765,6 +766,7 @@ function render(full){
   const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);projNav();paintShell(attn);
   document.title=attn?`(${attn}) Desk Agent`:"Desk Agent";
   const page=$("#page");
+  document.body.classList.toggle("hero",S.view==="session"&&S.sess==="new");
   if(!full&&touchBusy())return laterTouch(schedule);
   if(full){page.className="page";page._k="";setDock("")}
   else if(["agents","memory","settings","vault","recordings"].includes(S.view))return;  // self-contained pages: live task events must not wipe what you typed

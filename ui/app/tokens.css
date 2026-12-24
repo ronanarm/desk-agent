@@ -8,7 +8,7 @@
   --ubub:#efebe2;--hov:rgba(40,30,20,.05);--sel:rgba(40,30,20,.085);--scrim:rgba(20,16,12,.4);
   --shadow:0 0 0 .5px rgba(0,0,0,.09),0 1px 2px rgba(0,0,0,.05),0 8px 24px rgba(40,30,20,.08);--lift:0 0 0 .5px rgba(0,0,0,.1),0 18px 56px rgba(40,30,20,.2);
   --desk:linear-gradient(145deg,#ecd3bd 0%,#cbd8ec 55%,#dccbe9 100%);
-  --side:rgba(248,246,240,.56);--glass:rgba(253,252,249,.68);--glass2:rgba(252,250,246,.82);--card:rgba(255,255,255,.66);--tint:rgba(70,45,25,.065);
+  --side:rgba(248,246,240,.56);--glass:rgba(253,252,249,.68);--glass2:rgba(252,250,246,.82);--bar:rgba(253,252,249,.95);--card:rgba(255,255,255,.66);--tint:rgba(70,45,25,.065);
   --edge:inset 0 0 0 1px rgba(255,255,255,.55);--frost:blur(30px) saturate(1.8);--sp:var(--accent);
   color-scheme:light}
 [data-theme=dark]{
@@ -18,7 +18,7 @@
   --ubub:#35332f;--hov:rgba(244,242,234,.06);--sel:rgba(244,242,234,.11);--scrim:rgba(0,0,0,.6);
   --shadow:0 0 0 .5px rgba(255,255,255,.1),0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);--lift:0 0 0 .5px rgba(255,255,255,.12),0 18px 56px rgba(0,0,0,.6);
   --desk:linear-gradient(145deg,#452a1f 0%,#172542 55%,#31203f 100%);
-  --side:rgba(34,32,31,.52);--glass:rgba(32,31,31,.66);--glass2:rgba(44,42,41,.8);--card:rgba(255,255,255,.075);--tint:rgba(255,245,230,.09);
+  --side:rgba(34,32,31,.52);--glass:rgba(32,31,31,.66);--glass2:rgba(44,42,41,.8);--bar:rgba(34,33,32,.95);--card:rgba(255,255,255,.075);--tint:rgba(255,245,230,.09);
   --edge:inset 0 0 0 1px rgba(255,255,255,.09);
   color-scheme:dark}
 :root{
@@ -27,7 +27,7 @@
   --t-xs:12px;--t-sm:13px;--t-md:15px;--t-lg:17px;--t-xl:22px;--t-2xl:28px;
   --s1:4px;--s-2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
   --r-sm:8px;--r:12px;--r-lg:20px;--r-full:999px;
-  --ease:cubic-bezier(.2,.8,.2,1);--fast:120ms;--med:240ms;
+  --ease:cubic-bezier(.2,.8,.2,1);--fast:140ms;--med:260ms;--slow:340ms;
   --tap:36px;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
   accent-color:var(--accent)}
 @media(pointer:coarse),(max-width:800px){:root{--tap:44px}}

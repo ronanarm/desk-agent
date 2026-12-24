@@ -7,6 +7,23 @@ const EASE="cubic-bezier(.2,.8,.2,1)";
 /* Animate and resolve when done; instant when the system asks for less motion. */
 const glide=(el,frames,ms=220)=>CALM.matches||!el.animate?Promise.resolve():el.animate(frames,{duration:ms,easing:EASE}).finished.catch(()=>{});
 
+/* ---------- motion: things move from where they were to where they are ---------- */
+const composerRect=()=>$("#dock .cpill")?.getBoundingClientRect();
+/* the message box glides between the middle of a new chat and the foot of a conversation */
+function flyComposer(from){
+  const el=$("#dock .cpill"),to=el?.getBoundingClientRect();if(!from||!to||!to.width||PHONE.matches)return;
+  const dx=from.left-to.left,dy=from.top-to.top;if(Math.abs(dy)<4&&Math.abs(dx)<4)return;
+  glide($("#footbar"),[{transform:`translate(${dx}px,${dy}px)`},{transform:"none"}],380);  /* the bar, not the box: live updates redraw the box */
+}
+/* what you switched to settles in; the header stays put */
+function arrive(){
+  if(PHONE.matches)return;
+  const rise=[{opacity:0,transform:"translateY(8px)"},{opacity:1,transform:"none"}];
+  if($("#sthread")){glide($("#sthread"),rise,260);glide($("#sext"),rise,260);glide($("#shead .shead"),[{opacity:0},{opacity:1}],200)}
+  else glide($("#page"),rise,260);
+}
+const arriveNew=(box,had)=>[...box.children].slice(had).forEach(el=>glide(el,[{opacity:0,transform:"translateY(10px)"},{opacity:1,transform:"none"}],280));
+
 /* ---------- tabs, title bar, Back ---------- */
 const canBack=()=>!Gest.isTab(S.view,curArg());
 function goBack(){if(S.hn>0)return history.back();const p=Gest.parentOf(S.view,curArg());if(p)setView(p[0],p[1],"replace")}
@@ -204,7 +221,7 @@ const ON={
       to?leave(-dir,()=>{page().style.transform="";$(`#ptab [data-t="${to}"]`).click();glide(page(),[{transform:`translateX(${dir*28}px)`,opacity:0},{transform:"none",opacity:1}])}):settle(page())}},
   back:{el:g=>g.c.art?$("#artpane"):page(),move(d,g){d=Math.max(0,d);follow(this.el(g),`translateX(${d}px)`);if(!g.c.art)page().style.opacity=1-Math.min(.5,d/innerWidth*.6)},
     end(ok,g){const el=this.el(g);if(!ok||!Gest.commits(Math.max(0,g.d),innerWidth,g.v,.33))return settle(el);
-      if(g.c.art)glide(el,[{transform:el.style.transform||"none"},{transform:"translateX(100%)"}],160).then(()=>{closeArt();el.style.transform=""});else leave(1,goBack)}},
+      if(g.c.art)glide(el,[{transform:el.style.transform||"none"},{transform:"translateX(100%)"}],160).then(()=>{el.style.visibility="hidden";closeArt();el.style.transform="";setTimeout(()=>el.style.visibility="",340)});else leave(1,goBack)}},
   sheet:{move(d,g){d=Math.max(0,d);g.c.sheet.style.transition="none";g.c.sheet.style.transform=`translateY(${d}px)`},
     end(ok,g){const el=g.c.sheet,from=el.style.transform||"none",reset=()=>{el.style.transform=el.style.transition=""};
       if(ok&&Gest.commits(Math.max(0,g.d),g.c.h,g.v,.3))glide(el,[{transform:from},{transform:"translateY(102%)"}],170).then(()=>{closeTop();el.style.transform="";requestAnimationFrame(()=>requestAnimationFrame(reset))});
