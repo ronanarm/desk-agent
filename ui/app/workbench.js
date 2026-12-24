@@ -19,7 +19,7 @@ function copyOut(text){
 /* ---------- the frame ---------- */
 function frameBench(){
   const pane=$("#artpane");if(pane.querySelector(".wbhead"))return;
-  pane.innerHTML=`<div class="artgrip" id="artGrip"></div><div class="wbhead"><div class="wbtabs" role="tablist" aria-label="Workbench">${WB_TABS.map(([k,ic,l])=>`<button role="tab" data-wb="${k}" title="${l}">${icon(ic)}<span>${l}</span></button>`).join("")}</div>
+  pane.innerHTML=`<div class="artgrip" id="artGrip"></div><div class="wbhead"><div class="wbtabs" role="tablist" aria-label="Workbench"><i class="thumb" aria-hidden="true"></i>${WB_TABS.map(([k,ic,l])=>`<button role="tab" data-wb="${k}" title="${l}">${icon(ic)}<span>${l}</span></button>`).join("")}</div>
     ${ib("wbFull","expand","Full width")}${ib("vX","x","Close")}</div><div class="wbbody" id="wbBody"></div>`;
   $("#vX").onclick=closeArt;
   $("#wbFull").onclick=()=>benchFull(!document.body.classList.contains("wb-full"));
@@ -29,20 +29,43 @@ function frameBench(){
   pane.onclick=benchClick;
 }
 function benchFull(on){
+  const pane=$("#artpane"),from=pane.getBoundingClientRect();
   document.body.classList.toggle("wb-full",on);const b=$("#wbFull");if(!b)return;
+  grow(pane,from);setTimeout(moveThumb,340);
   b.innerHTML=icon(on?"collapse":"expand");b.title=on?"Exit full width":"Full width";b.setAttribute("aria-label",b.title);
 }
 function openBench(tab){
   frameBench();document.body.classList.add("art-open");showTab(tab||WB.tab);
 }
 function toggleBench(){benchOpen()?closeArt():openBench()}
-function closeArt(){document.body.classList.remove("art-open","wb-full");$("#artpane").innerHTML="";WB.gen++;WB.ctx=""}
+/* what's inside stays while the pane slides away, then goes */
+function closeArt(){
+  document.body.classList.remove("art-open","wb-full");WB.gen++;WB.ctx="";
+  const clear=()=>{if(!benchOpen())$("#artpane").innerHTML=""};CALM.matches?clear():setTimeout(clear,340);
+}
+/* into and out of full width: the pane itself stretches from one rectangle to the other */
+function grow(pane,from){
+  const to=pane.getBoundingClientRect();if(PHONE.matches||CALM.matches||!pane.animate||!from.width)return;
+  const box=r=>({left:r.left+"px",top:r.top+"px",width:r.width+"px",height:r.height+"px"});
+  Object.assign(pane.style,{position:"fixed",right:"auto",bottom:"auto",margin:"0",zIndex:38});
+  const run=pane.animate([box(from),box(to)],{duration:340,easing:EASE,fill:"forwards"});  // held until the styles are back, or one frame snaps
+  const done=()=>{["position","right","bottom","margin","zIndex"].forEach(k=>pane.style[k]="");run.cancel()};
+  run.finished.then(done,()=>{});
+}
+/* the highlight slides to the tab you picked */
+function moveThumb(){
+  const on=$(".wbtabs button.on"),t=$(".wbtabs .thumb");if(!on||!t)return;
+  Object.assign(t.style,{width:on.offsetWidth+"px",height:on.offsetHeight+"px",transform:`translate(${on.offsetLeft}px,${on.offsetTop}px)`});
+}
+addEventListener("resize",()=>benchOpen()&&moveThumb());
 /* which conversation (or project folder) the pane is about */
 const ctxNow=()=>curSession()?.id||(S.view==="project"?"p:"+S.proj:"");
 function showTab(tab){
-  WB.tab=tab;WB.gen++;WB.ctx=ctxNow();
+  const changed=tab!==WB.tab;WB.tab=tab;WB.gen++;WB.ctx=ctxNow();
   $$("[data-wb]").forEach(b=>{const on=b.dataset.wb===tab;b.classList.toggle("on",on);b.setAttribute("aria-selected",on)});
+  moveThumb();setTimeout(moveThumb,340);
   const body=$("#wbBody");body._h="";body.className="wbbody wb-"+tab;body.innerHTML="";
+  if(changed)glide(body,[{opacity:0,transform:"translateY(6px)"},{opacity:1,transform:"none"}],220);
   ({files:paintFiles,browser:paintBrowser,screen:paintScreen,changes:paintChanges,steps:paintSteps,handoff:paintHandoff})[tab](body);
 }
 /* called after every render: follow the conversation on screen */
