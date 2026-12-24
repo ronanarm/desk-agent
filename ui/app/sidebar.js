@@ -66,6 +66,8 @@ function spacesHtml(){
     +`<button class="space add" data-addproj title="Add project" aria-label="Add project">${icon("plus")}</button>`;
 }
 function setSpace(p){S.space=p;S.needsAll=false;S.more.all=false;store("desk_space",p);projNav()}
+/* the light behind the glass takes the colour of the space you're in */
+const tint=()=>document.documentElement.style.setProperty("--sp",S.space===null?"var(--accent)":`hsl(${hueOf(S.space)} 55% 55%)`);
 const allSpaces=()=>[null,...navSpaces()];
 const nextSpace=dir=>{const L=allSpaces(),i=L.indexOf(S.space)+dir;return i<0||i>=L.length?undefined:L[i]};
 function spaceMenu(el){
@@ -92,6 +94,7 @@ function paintList(box,max){
 function projNav(){
   paintList($("#sessNav"),12);
   const t=$("#spaceName");if(t)t.textContent=spaceName();
+  tint();
   [$("#spaces"),$("#tabSpaces")].forEach(el=>patchHTML(el,S.loaded?spacesHtml():""));
   $$("[data-sf]").forEach(b=>b.classList.toggle("on",b.dataset.sf===S.sfilt));
   paintStatus();paintSessions();
