@@ -61,7 +61,7 @@ class CodexCLI(Provider):
 
     async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:
         res = RunResult(model=spec.model or "codex-default")
-        lines = stream_lines(self.command(spec), spec.cwd, spec.timeout)
+        lines = stream_lines(self.command(spec), spec.cwd, spec.timeout, stall=spec.stall)
         try:
             await self._read(lines, res, progress)
         finally:

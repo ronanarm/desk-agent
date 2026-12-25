@@ -20,10 +20,14 @@ from loguru import logger
 from . import artifacts, config, desk_context, plan_usage, providers, settings_store, spaces, worktrees
 from .db import TERMINAL, Database
 from .events import EventHub
-from .providers.base import RunResult
+from .providers.base import RunResult, Stalled
 
 AttentionCb = Callable[[str, dict], Awaitable[None]]
 ASK_WAIT = 600  # how long ask_user holds a live run open; after that the question waits with the run ended
+REAP_GRACE = 60  # an unfinished task with no live run for this long is dead
+MAX_RESTARTS = 2  # how often a goal's task is picked up again after desk restarts under it
+CARRY_ON = (" Check what is already done (git status, files, running processes), don't redo it, and carry on until the task"
+            " is finished. Commit work as you go, and run anything long in the background with a timeout instead of waiting on it.")
 DoneCb = Callable[[dict], Awaitable[None]]
 
 CONTRACT = (
@@ -227,6 +231,7 @@ class Runtime:
     handle: Optional[asyncio.Task] = None
     progress: str = ""
     last_progress_at: float = 0.0
+    over: bool = False  # the run ended: a question still waiting on it is abandoned
 
 
 class TaskOrchestrator:
@@ -252,11 +257,47 @@ class TaskOrchestrator:
         # asyncio primitives stick to the loop they were first contended on; a restart may run on a new one
         self.sem, self._drain_lock = asyncio.Semaphore(config.MAX_PARALLEL), asyncio.Lock()
         for row in await self.db.unfinished():
+            meta = row["meta"] or {}
             if row["status"] == "queued":
+                self._spawn(row["id"])
+            elif await self._restore_finished(row):
+                pass
+            elif (row["status"] == "running" and row["goal_id"] and row["session_id"]
+                  and (p := providers.registry().get(row["provider"])) and p.resumable and meta.get("restarts", 0) < MAX_RESTARTS):
+                await self.db.update_task(row["id"], status="queued",
+                                          meta={**meta, "restarts": meta.get("restarts", 0) + 1, "interrupted": True})
+                await self.db.log_event(row["id"], "queued", {"why": "resuming after a restart"})
                 self._spawn(row["id"])
             else:
                 await self.db.update_task(row["id"], status="failed", summary="interrupted by restart", finished_at=time.time())
         logger.info("orchestrator ready")
+
+    async def _restore_finished(self, row: dict) -> bool:
+        """A task that had already completed but reads as live again: put it back."""
+        if not (row["finished_at"] and row["result"]):
+            return False
+        await self.db.update_task(row["id"], status="completed", question="")
+        return True
+
+    async def reap(self, grace: float = REAP_GRACE) -> None:
+        """A goal waits for its tasks and the UI shows them working, so a task with no live run behind it would
+        hang both for ever. Start a lost queued one; settle any other."""
+        if self.stopping:
+            return
+        for row in await self.db.unfinished():
+            rt = self._rt.get(row["id"])
+            if (rt and (not rt.handle or not rt.handle.done())) or time.time() - row["updated_at"] < grace:
+                continue
+            logger.warning(f"task {row['id']} is {row['status']} with no live run")
+            self._rt.pop(row["id"], None)
+            if row["status"] == "queued":
+                self._spawn(row["id"])
+                continue
+            if not await self._restore_finished(row):
+                await self._finish(row["id"], "failed", "the run stopped without reporting back; retry it")
+                continue
+            await self._publish(row["id"])
+            await self._notify_done(await self.db.get_task(row["id"]))
 
     async def shutdown(self) -> None:
         # Leave statuses alone: start() re-queues queued tasks and marks running ones interrupted.
@@ -474,6 +515,8 @@ class TaskOrchestrator:
     # ---- desk tools a running Claude calls (ask_user, show_file) ---------
     async def ask_from_tool(self, task_id: str, question: str, options: list[str]) -> str:
         rt, task = self._rt.get(task_id), await self.db.get_task(task_id)
+        if rt and rt.reply and not rt.reply.is_set():
+            return "A question of yours is already waiting for the operator; ask one at a time."
         if not rt or not task or task["status"] != "running" or not question:
             return "Can't ask now: this run isn't live. End your turn with only 'QUESTION: <the question>'."
         try:
@@ -549,6 +592,9 @@ class TaskOrchestrator:
             logger.exception(f"task {rt.id} failed")
             await self._finish(rt.id, "failed", f"{type(exc).__name__}: {exc}"[:600])
         finally:
+            rt.over = True
+            if rt.reply:  # the agent gave up on its ask_user call and finished: stop waiting for an answer
+                rt.reply.set()
             self._rt.pop(rt.id, None)
             (config.DATA_DIR / "mcp" / f"{rt.id}.json").unlink(missing_ok=True)  # the run's own MCP config holds the token
 
@@ -609,10 +655,13 @@ class TaskOrchestrator:
         if spec.resume or spec.cloud:
             spec.resume = "" if spec.cloud else spec.resume
             spec.prompt = task["goal"] + ("" if spec.cloud else contract)
+        if meta.get("interrupted") and spec.resume:
+            spec.prompt = "Desk restarted while you were working on this task." + CARRY_ON + contract
+        spec.stall = 0 if spec.cloud else config.TASK_STALL_SECS
         totals = {"cost": 0.0, "tin": 0, "tout": 0}
         ctx = WorkerContext(self, rt, task)
         before = await asyncio.to_thread(artifacts.snapshot, cwd) if (kind == "code" or full) and cwd else None
-        attempt = limited = nudged = 0
+        attempt = limited = nudged = continued = 0
         while attempt < 4:
             if self.sem.locked():  # otherwise it reads "Working…" with nothing happening
                 await ctx.progress(f"Waiting for one of the {config.MAX_PARALLEL} parallel runs to finish…")
@@ -621,6 +670,19 @@ class TaskOrchestrator:
                     raise asyncio.CancelledError()
                 try:
                     res = await provider.run(spec, ctx.progress)
+                except asyncio.TimeoutError as exc:
+                    why = (f"no output for {spec.stall / 60:.0f} min" if isinstance(exc, Stalled)
+                           else f"the {spec.timeout / 60:.0f} min time limit")
+                    session = ((await self.db.get_task(rt.id)) or task)["session_id"]
+                    if continued >= config.TASK_CONTINUES or not (provider.resumable and session):
+                        raise RuntimeError(f"executor timed out ({why}, {continued + 1} runs). Partial work is in {spec.cwd};"
+                                           " continue from it in smaller steps") from exc
+                    continued += 1
+                    await self.db.log_event(rt.id, "continued", {"why": why, "n": continued})
+                    await ctx.progress(f"Stopped after {why}; picking up where it left off…")
+                    spec.resume, spec.fork = session, False
+                    spec.prompt = f"You were stopped after {why}." + CARRY_ON + contract
+                    continue
                 except RuntimeError as exc:
                     res = RunResult(error=str(exc))
                 spec.fork = False  # forked once; later runs continue the new session
@@ -855,7 +917,7 @@ class WorkerContext:
                 await self._orch._publish(self.rt.id)
                 await self.progress(f"director answered: {ans[:150]}")
                 return ans
-        self.rt.reply = asyncio.Event()
+        reply_event = self.rt.reply = asyncio.Event()
         task = await db.get_task(self.rt.id) or self.task
         await db.update_task(self.rt.id, status="waiting_for_human", question=question[:500],
                              meta={**task["meta"], "question_kind": kind, "question_options": options or []})
@@ -863,18 +925,25 @@ class WorkerContext:
         await self._orch._publish(self.rt.id)
         await self._orch._attention(f"A task needs you: {question[:140]}", await db.get_task(self.rt.id))
         try:
-            await asyncio.wait_for(self.rt.reply.wait(), wait)
+            await asyncio.wait_for(reply_event.wait(), wait)
         except asyncio.TimeoutError:
-            self.rt.reply = None
-            await db.update_task(self.rt.id, status="running", question="")
-            await self._orch._publish(self.rt.id)
+            await self._resume_running()
             raise
         if self.rt.cancel.is_set():
             raise asyncio.CancelledError()
-        reply, self.rt.reply_value, self.rt.reply = self.rt.reply_value, "", None
-        await db.update_task(self.rt.id, status="running", question="")
-        await self._orch._publish(self.rt.id)
+        if self.rt.over:
+            raise asyncio.TimeoutError()
+        reply, self.rt.reply_value = self.rt.reply_value, ""
+        await self._resume_running()
         return reply
+
+    async def _resume_running(self) -> None:
+        """Back to work after a question. Never revive a task that has finished in the meantime."""
+        self.rt.reply = None
+        task = await self._orch.db.get_task(self.rt.id)
+        if task and not self.rt.over and task["status"] not in TERMINAL:
+            await self._orch.db.update_task(self.rt.id, status="running", question="")
+            await self._orch._publish(self.rt.id)
 
 
 async def recall_block(db: Database, query: str, goal_id: str = "", limit: int = 5, max_chars: int = 1500) -> str:

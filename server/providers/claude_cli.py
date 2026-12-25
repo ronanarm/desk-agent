@@ -190,7 +190,7 @@ class ClaudeCLI(Provider):
         texts: list[str] = []
         todo: dict[str, dict] = {}
         cfg = await mcp_oauth.config_file() if managed_mcp(spec) else None
-        lines = stream_lines(self.command(spec, cfg or ""), spec.cwd, spec.timeout, env)
+        lines = stream_lines(self.command(spec, cfg or ""), spec.cwd, spec.timeout, env, spec.stall)
         try:
             async for line in lines:
                 ev = parse_json_line(line)

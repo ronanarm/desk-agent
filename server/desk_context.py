@@ -134,7 +134,7 @@ def mcp_url(task_id: str = "") -> str:
 def mcp_config(task_id: str = "") -> str:
     """Path to an MCP config giving a run desk's status tools plus browser, computer and vault (written 0600: it holds the token).
     With a task id the connection is that run's own, so ask_user and show_file reach its chat."""
-    server: dict[str, Any] = {"type": "http", "url": mcp_url(task_id)}
+    server: dict[str, Any] = {"type": "http", "url": mcp_url(task_id), "timeout": 900_000}
     if TOKEN:
         server["headers"] = {"Authorization": f"Bearer {TOKEN}"}
     path = config.DATA_DIR / (f"mcp/{task_id}.json" if task_id else "desk-mcp.json")

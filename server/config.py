@@ -43,6 +43,11 @@ REPORTS_DIR = DATA_DIR / "reports"
 # ---- execution ----------------------------------------------------------
 MAX_PARALLEL = int(_env("DESK_MAX_PARALLEL", "3"))
 TASK_TIMEOUT_SECS = int(_env("DESK_TASK_TIMEOUT_SECS", _env("CODE_TIMEOUT_SECS", "2700")))
+# A run that prints nothing for this long is wedged (longer than any single tool call); it is killed and resumed.
+TASK_STALL_SECS = int(_env("DESK_TASK_STALL_SECS", "1200"))  # 0 = off
+# How many times a run that stalled or hit the time limit is resumed in its own session before it fails.
+TASK_CONTINUES = int(_env("DESK_TASK_CONTINUES", "3"))
+DIRECTOR_STEP_TIMEOUT_SECS = float(_env("DESK_DIRECTOR_STEP_TIMEOUT_SECS", "900"))
 AGENT_MAX_TURNS = int(_env("DESK_AGENT_MAX_TURNS", _env("CODE_MAX_TURNS", "200")))  # 0 = no limit (the task timeout still applies)
 SCHEDULER_TICK_SECS = float(_env("DESK_SCHEDULER_TICK_SECS", "20"))
 # A fake provider that echoes prompts; used by tests and `desk-agent demo`.
