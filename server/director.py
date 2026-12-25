@@ -171,6 +171,7 @@ class Director:
         while True:
             try:
                 await self.orch.refresh_caps()
+                await self.orch.reap()
                 for g in await self.db.due_goals(time.time()):
                     if not self._locks.get(g["id"], asyncio.Lock()).locked():  # mid-step: that step sets the next run
                         self.kick(g["id"])
@@ -262,6 +263,11 @@ class Director:
         notes = f"{g['notes']}\nOperator answered \"{g['question'][:200]}\": {reply[:600]}".strip()
         await self.db.update_goal(goal_id, notes=notes[-3000:], question="", status="active", next_run_at=0, **extra)
         await self.db.log_event(goal_id, "operator", {"reply": reply[:500]})
+        await self.orch.reap()
+        busy = [t for t in await self.db.list_tasks(50, goal_id=goal_id, light=True) if t["status"] in ACTIVE]
+        if busy:  # the director only plans between tasks: say so, or the message looks ignored
+            now = "; ".join(f"{t['title'][:60]} ({t['status']}, {(time.time() - t['created_at']) / 60:.0f} min)" for t in busy)
+            await self.db.log_event(goal_id, "director", {"thought": f"Noted. Still working on: {now}. I'll act on your message when that finishes."})
         await self._publish(goal_id)
         self.kick(goal_id)
         return await self._get(goal_id)
@@ -301,7 +307,12 @@ class Director:
             self._again.add(goal_id)  # a task finished (or the operator acted) mid-step; look again once it ends
             return
         async with lock:
-            await self._step(goal_id)
+            try:  # a wedged step would hold the goal's lock, and the goal, for ever
+                await asyncio.wait_for(self._step(goal_id), config.DIRECTOR_STEP_TIMEOUT_SECS)
+            except asyncio.TimeoutError:
+                logger.warning(f"goal {goal_id} step timed out")
+                await self.db.log_event(goal_id, "director_error", {"error": "planning step timed out; trying again"})
+                await self.db.update_goal(goal_id, next_run_at=time.time() + 60)
         if goal_id in self._again:
             self._again.discard(goal_id)
             self.kick(goal_id)
@@ -347,13 +358,19 @@ class Director:
                 decision = again
             await self._apply(g, decision, cost)
         except Exception as exc:  # noqa: BLE001 — bad planner output backs off instead of re-running every tick
+            why = str(exc) or type(exc).__name__
+            if providers.LIMIT_RE.search(why):  # a limit or an overloaded API passes by itself: wait, don't pause the goal
+                await self.db.log_event(goal_id, "waiting", {"thought": f"Planner hit a limit ({why[:160]}); trying again in 15 min"})
+                await self.db.update_goal(goal_id, next_run_at=time.time() + 900)
+                await self._publish(goal_id)
+                return
             errors = int((g["meta"] or {}).get("errors", 0)) + 1
-            logger.warning(f"goal {goal_id} director error #{errors}: {exc}")
-            await self.db.log_event(goal_id, "director_error", {"error": str(exc)[:300]})
+            logger.warning(f"goal {goal_id} director error #{errors}: {why}")
+            await self.db.log_event(goal_id, "director_error", {"error": why[:300]})
             meta = {**g["meta"], "errors": errors}
             if errors >= 5:
                 await self.db.update_goal(goal_id, meta=meta)
-                await self._pause(await self._get(goal_id), f"Planner keeps failing: {str(exc)[:200]}")
+                await self._pause(await self._get(goal_id), f"Planner keeps failing: {why[:200]}")
             else:
                 await self.db.update_goal(goal_id, meta=meta, next_run_at=time.time() + 60 * 2 ** errors)
                 await self._publish(goal_id)

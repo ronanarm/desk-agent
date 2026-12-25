@@ -13,6 +13,8 @@ reports back.
   gets its **own worktree and branch** (`desk/<name>`), so parallel sessions never edit the same checkout.
 - **Autopilot** = a session handed to the director: it plans, runs agents in parallel, answers their questions
   from your goal and keeps going (with a budget) until it's done. Its agents are listed live inside it.
+  Agents that go silent for 20 minutes or hit the time limit are resumed where they stopped, up to 3 times
+  (`DESK_TASK_STALL_SECS`, `DESK_TASK_CONTINUES`); goal agents also resume after desk restarts.
 
 Status: spinner = working · amber diamond = needs you · green dot = finished since you last looked · red ✕ = failed.
 *Active* filters the list to sessions that are working, waiting or unread.

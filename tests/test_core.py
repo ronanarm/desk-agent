@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import time
@@ -1660,3 +1661,139 @@ def test_read_state_is_shared_between_devices(client):
     with client.websocket_connect(url) as laptop:
         assert laptop.receive_json()["read"]["seen"]["abc123"] == base + 0.001
     assert client.post("/api/seen", json={"id": "_base", "at": 1}).status_code == 400
+
+
+# ---- the ways autopilot used to hang ----------------------------------------
+
+def _done_task(client, text="what is 5+5"):
+    t = client.post("/api/command", json={"text": text, "mode": "ask"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{t['id']}").json()["status"] == "completed")
+    return t["id"]
+
+
+def _status(client, tid):
+    return client.get(f"/api/tasks/{tid}").json()["status"]
+
+
+@pytest.mark.parametrize("run_ends_first", [True, False])
+def test_an_abandoned_question_never_revives_a_finished_task(client, monkeypatch, run_ends_first):
+    """The agent's tool call gave up, the run completed, then desk's wait expired and set it 'running' for ever."""
+    from server import main, orchestrator
+    tid = _done_task(client)
+    monkeypatch.setattr(orchestrator, "ASK_WAIT", 0.5)
+    rt = orchestrator.Runtime(tid)
+
+    async def live():
+        await main.db.update_task(tid, status="running")
+        main.orch._rt[tid] = rt
+    client.portal.call(live)
+    fut = client.portal.start_task_soon(main.orch.ask_from_tool, tid, "Where is the source?", [])
+    wait_for(lambda: _status(client, tid) == "waiting_for_human")
+
+    async def finish():
+        if run_ends_first:  # what _run's cleanup does
+            rt.over = True
+            rt.reply.set()
+        await main.db.update_task(tid, status="completed")
+    client.portal.call(finish)
+    assert "hasn't answered" in fut.result(5)
+    assert _status(client, tid) == "completed"
+    main.orch._rt.pop(tid, None)
+
+
+def test_tasks_with_no_live_run_are_settled(client):
+    from server import main
+    ghost, lost = _done_task(client), _done_task(client, "what is 6+6")
+
+    async def break_them():
+        await main.db.update_task(ghost, status="running")  # it has a result: it really did finish
+        await main.db.update_task(lost, status="running", result="", finished_at=0)
+        await main.orch.reap()  # too fresh to judge
+        assert (await main.db.get_task(lost))["status"] == "running"
+        await main.orch.reap(grace=0)
+    client.portal.call(break_them)
+    assert (_status(client, ghost), _status(client, lost)) == ("completed", "failed")
+
+
+def _script(tmp_path, body):
+    p = tmp_path / "cli"
+    p.write_text("#!/bin/sh\n" + body)
+    p.chmod(0o755)
+    return str(p)
+
+
+def test_a_silent_cli_is_stopped_as_stalled(tmp_path):
+    from server.providers.base import Stalled, stream_lines
+
+    async def go():
+        async for _ in stream_lines([_script(tmp_path, "echo hi\nsleep 30\n")], str(tmp_path), 20, stall=0.5):
+            pass
+    t0 = time.time()
+    with pytest.raises(Stalled):
+        asyncio.run(go())
+    assert time.time() - t0 < 5
+
+
+def test_a_detached_process_holding_the_pipes_cannot_hang_the_run(tmp_path, monkeypatch):
+    from server.providers import base
+    real = base._reap
+    monkeypatch.setattr(base, "_reap", lambda proc, secs=10: real(proc, 0.5))
+
+    async def go():
+        lines = base.stream_lines([_script(tmp_path, "setsid sleep 8 &\necho hi\nsleep 30\n")], str(tmp_path), 20)
+        assert await lines.__anext__() == "hi"
+        await lines.aclose()
+    t0 = time.time()
+    asyncio.run(go())
+    assert time.time() - t0 < 5
+
+
+@pytest.mark.parametrize("stuck_runs,status", [(2, "completed"), (99, "failed")])
+def test_a_run_that_times_out_is_resumed_in_its_session(client, monkeypatch, stuck_runs, status):
+    from server.providers import mock
+    from server.providers.base import Stalled
+    real, seen = mock.MockProvider.run, []
+
+    async def run(self, spec, progress=None):
+        if spec.task and ("STALL_ME" in spec.prompt or "You were stopped" in spec.prompt):
+            seen.append((spec.resume, spec.prompt[:20]))
+            if len(seen) <= stuck_runs:
+                await progress({"t": "session", "id": "mock-1"})
+                raise Stalled()
+        return await real(self, spec, progress)
+    monkeypatch.setattr(mock.MockProvider, "run", run)
+    t = client.post("/api/command", json={"text": "STALL_ME write a script", "kind": "code", "mode": "task"}).json()["task"]
+    wait_for(lambda: _status(client, t["id"]) in ("completed", "failed"))
+    assert _status(client, t["id"]) == status
+    assert seen[1] == ("mock-1", "You were stopped aft") and len(seen) == min(stuck_runs + 1, 4)
+
+
+def test_a_goals_running_task_resumes_after_a_restart(client):
+    from server import main
+    from server.providers import mock
+    tid = _done_task(client)
+
+    async def restart():
+        await main.db.update_task(tid, status="running", goal_id="nogoal", session_id="mock-1", result="", finished_at=0, provider="mock")
+        await main.orch.start()
+    client.portal.call(restart)
+    wait_for(lambda: _status(client, tid) == "completed")
+    assert mock.SEEN[-1].resume == "mock-1" and mock.SEEN[-1].prompt.startswith("Desk restarted")
+
+
+def test_a_planner_limit_waits_instead_of_pausing_the_goal(client, monkeypatch):
+    from server import main, providers
+
+    async def limited(*a, **k):
+        raise RuntimeError("API Error: 529 overloaded")
+    monkeypatch.setattr(providers, "complete", limited)
+    gid = client.post("/api/command", json={"text": "learn about widgets", "mode": "goal"}).json()["goal"]["id"]
+    wait_for(lambda: client.portal.call(main.db.get_goal, gid)["next_run_at"] > time.time() + 600)
+    g = client.portal.call(main.db.get_goal, gid)
+    assert g["status"] == "active" and not (g["meta"] or {}).get("errors")
+
+
+def test_desk_tools_outlast_claudes_idle_abort():
+    from server import desk_context, orchestrator
+    cfg = json.loads(open(desk_context.mcp_config("t1")).read())
+    assert cfg["mcpServers"]["desk"]["timeout"] > orchestrator.ASK_WAIT * 1000

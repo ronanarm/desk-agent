@@ -42,6 +42,7 @@ class RunSpec:
     cwd: str = ""
     resume: str = ""
     timeout: float = 1800
+    stall: float = 0  # kill the run after this long without output (0 = only the timeout)
     max_turns: int = 60
     json_schema: Optional[dict] = None
     persist: bool = True  # keep the session so it can be resumed (follow-ups, answers)
@@ -86,7 +87,21 @@ def find_binary(explicit: str, names: list[str], extra: list[str] = ()) -> str:
     return ""
 
 
-async def stream_lines(cmd: list[str], cwd: str, timeout: float, env: Optional[dict] = None) -> AsyncIterator[str]:
+class Stalled(asyncio.TimeoutError):
+    """The CLI stopped printing anything: wedged, not slow."""
+
+
+async def _reap(proc: asyncio.subprocess.Process, secs: float = 10) -> None:
+    """Wait for a killed CLI. wait() also waits for its pipes to close, which a process the agent detached into
+    another session can hold open for ever: then drop the pipes instead of hanging the run."""
+    try:
+        await asyncio.wait_for(proc.wait(), secs)
+    except asyncio.TimeoutError:
+        proc._transport.close()  # type: ignore[attr-defined]
+
+
+async def stream_lines(cmd: list[str], cwd: str, timeout: float, env: Optional[dict] = None,
+                       stall: float = 0) -> AsyncIterator[str]:
     """Run a CLI and yield stdout lines; stderr tail is raised on non-zero exit."""
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=cwd or None, stdin=asyncio.subprocess.DEVNULL,
@@ -112,11 +127,16 @@ async def stream_lines(cmd: list[str], cwd: str, timeout: float, env: Optional[d
             left = deadline - loop.time()
             if left <= 0:
                 raise asyncio.TimeoutError()
-            line = await asyncio.wait_for(proc.stdout.readline(), timeout=left)
+            try:
+                line = await asyncio.wait_for(proc.stdout.readline(), timeout=min(left, stall) if stall else left)
+            except asyncio.TimeoutError:
+                if stall and stall < left:
+                    raise Stalled() from None
+                raise
             if not line:
                 break
             yield line.decode(errors="replace").rstrip("\n")
-        await asyncio.wait_for(proc.wait(), timeout=30)
+        await _reap(proc, 30)
         try:
             await asyncio.wait_for(asyncio.shield(err_task), timeout=5)
         except asyncio.TimeoutError:
@@ -129,8 +149,7 @@ async def stream_lines(cmd: list[str], cwd: str, timeout: float, env: Optional[d
             os.killpg(proc.pid, signal.SIGKILL)  # whole group, also after a normal exit (stray children)
         except (ProcessLookupError, PermissionError):
             pass
-        if proc.returncode is None:
-            await proc.wait()
+        await _reap(proc)
         err_task.cancel()
 
 
