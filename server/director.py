@@ -195,15 +195,16 @@ class Director:
                 await self.orch.reap()
                 for g in await self.db.due_goals(time.time()):
                     if not self._locks.get(g["id"], asyncio.Lock()).locked():  # mid-step: that step sets the next run
-                        self.kick(g["id"])
+                        self.kick(g["id"], news=False)
             except Exception:  # noqa: BLE001
                 logger.exception("director tick failed")
             await asyncio.sleep(config.SCHEDULER_TICK_SECS)
 
-    def kick(self, goal_id: str) -> None:
+    def kick(self, goal_id: str, news: bool = True) -> None:
+        """Run a step. `news`: something changed, so a step already under way must be followed by another."""
         if self.orch.stopping:
             return
-        t = asyncio.create_task(self.step(goal_id), name=f"goal-{goal_id}")
+        t = asyncio.create_task(self.step(goal_id, news), name=f"goal-{goal_id}")
         self._pending.add(t)
         t.add_done_callback(self._pending.discard)
 
@@ -260,7 +261,7 @@ class Director:
             **({"meta": meta} if meta else {}),
         )
         await self._publish(goal["id"])
-        self.kick(goal["id"])
+        self.kick(goal["id"], news=False)  # the scheduler may have started it already
         return goal
 
     async def answer(self, goal_id: str, reply: str) -> dict:
@@ -323,10 +324,11 @@ class Director:
         return await self._get(goal_id)
 
     # ---- the step -------------------------------------------------------
-    async def step(self, goal_id: str) -> None:
+    async def step(self, goal_id: str, news: bool = True) -> None:
         lock = self._locks.setdefault(goal_id, asyncio.Lock())
         if lock.locked():
-            self._again.add(goal_id)  # a task finished (or the operator acted) mid-step; look again once it ends
+            if news:
+                self._again.add(goal_id)  # a task finished (or the operator acted) mid-step; look again once it ends
             return
         async with lock:
             try:  # a wedged step would hold the goal's lock, and the goal, for ever

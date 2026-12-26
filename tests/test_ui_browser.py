@@ -357,6 +357,7 @@ def test_a_goal_follow_up_shows_the_directors_reply(phone):
     text = phone.js("document.body.innerText")
     assert "The director asked" not in text and "Read full report" in text
     phone.shot("goal-follow-up")
+    phone.js("setView('home')")  # a page still showing the goal would fetch it again once it's gone
     phone.js(f"api('/api/goals/{gid}',{{method:'DELETE'}})")
 
 

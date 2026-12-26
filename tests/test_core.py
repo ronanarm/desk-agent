@@ -179,14 +179,20 @@ def test_director_never_runs_two_steps_at_once(client):
         await asyncio.sleep(0.6)
         return await real(*a, **k)
 
-    director._decide = slow
+    publish = director._publish
+
+    async def slow_publish(gid):  # a scheduler tick lands between saving the goal and its first step
+        await asyncio.sleep(0.4)
+        await publish(gid)
+
+    director._decide, director._publish = slow, slow_publish
     try:
         g = client.post("/api/goals", json={"objective": "BAD_TASK slow planner", "max_usd": 1}).json()
         wait_for(lambda: calls)
         time.sleep(1.0)  # several scheduler ticks (0.2 s in tests) land while the planner is thinking
         assert len(calls) == 1
     finally:
-        director._decide = real
+        director._decide, director._publish = real, publish
         client.post(f"/api/goals/{g['id']}/cancel")
 
 
