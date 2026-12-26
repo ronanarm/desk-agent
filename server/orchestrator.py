@@ -212,7 +212,7 @@ def split_summary(text: str) -> tuple[str, str]:
 
 def add_qa(meta: dict, question: str, answer: str, by: str) -> dict:
     """Keep a goal's or task's questions and their answers (latest 20) so the chat can show them."""
-    qa = [*(meta.get("qa") or []), {"q": question[:500], "a": answer[:800], "by": by, "at": time.time()}][-20:]
+    qa = [*(meta.get("qa") or []), {"q": question[:500], "a": answer[:4000 if by == "reply" else 800], "by": by, "at": time.time()}][-20:]
     return {**meta, "qa": qa}
 
 

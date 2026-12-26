@@ -80,11 +80,21 @@ Rules:
 - Recurring objectives ("every morning", "keep", "monitor") are never "done": after each cycle put
   the result in notes (and final_report as the latest digest) and "wait" until the next cycle.
 - Keep notes as a compact plan + progress log; drop stale detail.
+- OPERATOR MESSAGES, when present, are what the operator is waiting for right now. They extend or replace
+  the objective and outrank it and your notes. An earlier limit ("don't push", "don't deploy") gives way only
+  to a message that asks for that very step; otherwise it still holds. The original objective being met is no reason to finish: judge "done" by whether the messages are dealt
+  with. A message that asks for work (change, fix, merge, publish, build, check, find out) needs a task now,
+  even if it is unrelated to the objective. A message that asks a question needs the actual answer in "reply":
+  from the facts shown here if they fully answer it, else send a task to find out first. If it tells you to
+  stop, stop.
+- "reply" is your chat message to the operator, in plain words, addressing what they wrote: the answer, or what
+  was done about it and the result. With new tasks, one sentence on what you are starting. Never just "done",
+  never a repeat of the old report. Leave it empty when there are no operator messages.
 
 Respond with JSON only, no prose:
 {{"thought":"<=40 words","status":"continue|wait|done|blocked","notes":"<=1200 chars",
 "tasks":[{{"title":"short","kind":"ask|research|code|web","tier":"fast|standard|deep","prompt":"...","executor":""}}],
-"wait_minutes":0,"question":"","remember":["durable facts worth keeping"],"final_report":""}}"""
+"wait_minutes":0,"question":"","reply":"","remember":["durable facts worth keeping"],"final_report":""}}"""
 
 # A goal's task asked a question mid-run: answer it for the operator when the goal's context allows.
 DELEGATE = """You answer questions from a worker executing one step of a goal the operator delegated to an
@@ -101,6 +111,12 @@ RECHECK = ("YOU JUST CHOSE \"blocked\" TO ASK THE OPERATOR: {q}\nThe operator is
            " with a sensible default? Something a task could find out, install, create or work around? If so, return"
            " \"continue\" with the tasks that move on and note the assumption. Keep \"blocked\" only for input that"
            " only the operator has.")
+
+UNANSWERED = ("YOU JUST CHOSE \"{status}\" WITH NO NEW TASK, while the operator is waiting on the messages above. Your"
+              " reply was: {reply}\nCheck each message again. If any asks for work that no completed task has done, return"
+              " \"continue\" with the task that does it: the operator has authorized it, so don't hand the decision back or"
+              " call it a separate goal. If it asks something the facts here don't fully answer, send a task to find out."
+              " Otherwise finish, with a \"reply\" that really answers it.")
 
 ACTIVE = ("queued", "running", "waiting_for_human")
 MAX_SUBMIT_FAILURES = 3  # consecutive steps where no task could start before the goal pauses
@@ -127,6 +143,11 @@ def _limits_now() -> str:
         + [f"{c} executors are over their spend cap" for c in sorted(providers._capped) if not (c == "subscription" and providers.plan_known())] \
         + [f"{n} is rate-limited for {int(t - time.time()) // 60} more min" for n, t in providers.cooling().items()]
     return "; ".join(bits) or "none. No rate limit, cap or hold is active; executors accept tasks now, so retry failed work instead of waiting"
+
+
+def _tasks_of(d: dict) -> list[dict]:
+    raw = d.get("tasks") if isinstance(d.get("tasks"), list) else []
+    return [t for t in raw if isinstance(t, dict) and t.get("prompt")][: config.MAX_PARALLEL]
 
 
 class Director:
@@ -262,7 +283,8 @@ class Director:
         extra["meta"] = add_qa(extra.get("meta") or g["meta"] or {}, g["question"] or "", reply, "you")
         notes = f"{g['notes']}\nOperator answered \"{g['question'][:200]}\": {reply[:600]}".strip()
         await self.db.update_goal(goal_id, notes=notes[-3000:], question="", status="active", next_run_at=0, **extra)
-        await self.db.log_event(goal_id, "operator", {"reply": reply[:500]})
+        # A folder that answered "where is the workspace?" is used above; anything else waits for the director.
+        await self.db.log_event(goal_id, "operator", {"reply": reply[:6000], "q": (g["question"] or "")[:500], "open": "workspace" not in extra})
         await self.orch.reap()
         busy = [t for t in await self.db.list_tasks(50, goal_id=goal_id, light=True) if t["status"] in ACTIVE]
         if busy:  # the director only plans between tasks: say so, or the message looks ignored
@@ -344,19 +366,26 @@ class Director:
             return
         if g["workspace"] and not await self._check_workspace(g):
             return
+        msgs = await self.db.open_messages(goal_id, int(g["meta"].get("handled_to", 0)))
         # Claim the step so the scheduler can't start a second planner call while this one thinks.
         await self.db.update_goal(goal_id, next_run_at=time.time() + 3600)
         try:
-            decision, cost = await self._decide(g, tasks, spent)
+            decision, cost = await self._decide(g, tasks, spent, msgs)
             if str(decision.get("status") or "").lower() == "blocked":
                 # One second look before interrupting the operator: most "blockers" are decisions or snags.
-                again, more = await self._decide(g, tasks, spent, recheck=str(decision.get("question") or "")[:600])
+                again, more = await self._decide(g, tasks, spent, msgs, recheck=RECHECK.format(q=str(decision.get("question") or "")[:600]))
                 cost += more
                 if str(again.get("status") or "").lower() != "blocked":
                     await self.db.log_event(goal_id, "director", {"thought": f"Didn't ask you: {str(decision.get('question') or '')[:200]}"
                                                                          f" — decided to carry on. {str(again.get('thought') or '')[:160]}"})
                 decision = again
-            await self._apply(g, decision, cost)
+            if self._ignores(g, decision, msgs):
+                again = UNANSWERED.format(status=decision.get("status"), reply=str(decision.get("reply") or "").strip()[:600] or "(empty)")
+                decision, more = await self._decide(g, tasks, spent, msgs, recheck=again)
+                cost += more
+                if not str(decision.get("reply") or "").strip() and self._ignores(g, decision, msgs):
+                    decision = self._insist(g, decision, tasks, msgs)
+            await self._apply(g, decision, cost, msgs)
         except Exception as exc:  # noqa: BLE001 — bad planner output backs off instead of re-running every tick
             why = str(exc) or type(exc).__name__
             if providers.LIMIT_RE.search(why):  # a limit or an overloaded API passes by itself: wait, don't pause the goal
@@ -367,13 +396,36 @@ class Director:
             errors = int((g["meta"] or {}).get("errors", 0)) + 1
             logger.warning(f"goal {goal_id} director error #{errors}: {why}")
             await self.db.log_event(goal_id, "director_error", {"error": why[:300]})
-            meta = {**g["meta"], "errors": errors}
+            meta = {**(await self._get(goal_id))["meta"], "errors": errors}
             if errors >= 5:
                 await self.db.update_goal(goal_id, meta=meta)
                 await self._pause(await self._get(goal_id), f"Planner keeps failing: {why[:200]}")
             else:
                 await self.db.update_goal(goal_id, meta=meta, next_run_at=time.time() + 60 * 2 ** errors)
                 await self._publish(goal_id)
+
+    @staticmethod
+    def _ignores(g: dict, d: dict, msgs: list[dict]) -> bool:
+        """Does this decision stop without dealing with what the operator wrote?"""
+        status = str(d.get("status") or "continue").lower()
+        if not msgs or status == "blocked" or (status != "done" and _tasks_of(d)):
+            return False
+        if msgs[-1]["id"] > int(g["meta"].get("acted_to", 0)):
+            return True  # nothing has been started for it: worth a second look, whatever the reply says
+        return status == "done" and not str(d.get("reply") or "").strip()
+
+    @staticmethod
+    def _insist(g: dict, d: dict, tasks: list[dict], msgs: list[dict]) -> dict:
+        """The planner dropped the operator's message twice: pass on the result, or give the message to an agent as it is."""
+        fresh = [m for m in msgs if m["id"] > int(g["meta"].get("acted_to", 0))]
+        if not fresh:
+            last = max((t for t in tasks if t["status"] in TERMINAL and t["summary"]), key=lambda t: t["updated_at"], default=None)
+            return {**d, "reply": last["summary"] if last else "The work for your message ended without a result to show."}
+        text = "\n\n".join(m["reply"] for m in fresh)
+        prompt = (f"The operator sent this follow-up to a goal you are continuing. Do what it asks, or answer it:\n\n{text}\n\n"
+                  f"THE GOAL SO FAR: {g['objective'][:2000]}\n\nNOTES: {g['notes'][:2000]}\n\nLAST REPORT: {g['report'][:3000]}")
+        return {**d, "status": "continue", "thought": "Passing your message straight to an agent.",
+                "tasks": [{"title": " ".join(text.split())[:80], "kind": "code", "tier": "standard", "prompt": prompt}]}
 
     async def _home_for(self, g: dict) -> str:
         """A goal about to write code gets one permanent, git-tracked project folder, so every task builds
@@ -416,22 +468,25 @@ class Director:
 
     async def _wrap_up(self, g: dict, tasks: list[dict], spent: float) -> None:
         """Out of budget: one last planner call writes the best report it can from what exists."""
-        why = f"Budget reached (${spent:.2f} of ${g['max_usd']:.2f}, {len(tasks)} of {g['max_tasks']} tasks). Resume to extend it."
+        msgs = await self.db.open_messages(g["id"], int(g["meta"].get("handled_to", 0)))
+        why = f"Budget reached (${spent:.2f} of ${g['max_usd']:.2f}, {len(tasks)} of {g['max_tasks']} tasks). " + (
+            "Your message hasn't been dealt with yet: resume to extend the budget and carry on." if msgs else "Resume to extend it.")
         try:
-            d, cost = await self._decide(g, tasks, spent, final=True)
+            d, cost = await self._decide(g, tasks, spent, msgs, final=True)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"goal {g['id']} wrap-up failed: {exc}")
             await self._pause(g, why)
             return
-        meta = {**g["meta"], "director_usd": round(float(g["meta"].get("director_usd", 0)) + cost, 5)}
         report = str(d.get("final_report") or "")[:50_000]
-        if str(d.get("status")).lower() == "done" and report:
-            await self._apply({**g, "meta": meta}, {**d, "status": "done", "tasks": []}, 0.0)
+        if str(d.get("status")).lower() == "done" and (str(d.get("reply") or "").strip() if msgs else report):
+            await self._apply(g, {**d, "status": "done", "tasks": []}, cost, msgs)
             return
-        await self.db.update_goal(g["id"], meta=meta, report=report, notes=str(d.get("notes") or g["notes"])[:3000])
+        fresh = (await self._get(g["id"]))["meta"]
+        meta = {**fresh, "director_usd": round(float(fresh.get("director_usd", 0)) + cost, 5)}
+        await self.db.update_goal(g["id"], meta=meta, report=report or g["report"], notes=str(d.get("notes") or g["notes"])[:3000])
         await self._pause(await self._get(g["id"]), why)
 
-    async def _decide(self, g: dict, tasks: list[dict], spent: float, final: bool = False, recheck: str = "") -> tuple[dict, float]:
+    async def _decide(self, g: dict, tasks: list[dict], spent: float, msgs: list[dict], final: bool = False, recheck: str = "") -> tuple[dict, float]:
         recent = sorted([t for t in tasks if t["status"] in TERMINAL], key=lambda t: t["created_at"])[-10:]
         lines = [
             f"[{t['status']}] {t['title']} ({t['kind']}/{t['tier']} via {t['provider'] or '?'}): {t['summary'][:450]}"
@@ -453,36 +508,61 @@ class Director:
         ] + ([f"PROBLEMS (last step, nothing started for these):\n" + "\n".join(f"- {p}" for p in problems)]
              if (problems := (g["meta"] or {}).get("last_problems")) else []) + (["BUDGET EXHAUSTED: you cannot delegate any more tasks. Write final_report now from the results"
               " above — what was achieved, the answer, and what is missing. Use status \"done\" if the success"
-              " criteria are met, otherwise \"blocked\"."] if final else []) + ([RECHECK.format(q=recheck)] if recheck else []))
+              " criteria are met, otherwise \"blocked\"." + (" An operator message that still needs work means \"blocked\";"
+              " one that only needs an answer gets it in \"reply\"." if msgs else "")] if final else [])
+            + (self._messages_block(g, msgs) if msgs else []) + ([recheck] if recheck else []))
         system = SYSTEM.format(max_parallel=config.MAX_PARALLEL) + "\nRespond with JSON only."
-        tier = (g["meta"] or {}).get("director_tier") or "fast"
+        # Reading what a person means takes more judgement than ticking off the next step of a plan.
+        unread = bool(msgs) and msgs[-1]["id"] > int(g["meta"].get("acted_to", 0))
+        tier = (g["meta"] or {}).get("director_tier") or ("standard" if unread else "fast")
         res = await providers.complete(prompt, system=system, tier=tier, kind="plan")
         if res.error and not res.text:
             raise RuntimeError(res.error)
         return parse_json(res.text), res.cost_usd
 
-    async def _apply(self, g: dict, d: dict, cost: float) -> None:
+    @staticmethod
+    def _messages_block(g: dict, msgs: list[dict]) -> list[str]:
+        acted = int(g["meta"].get("acted_to", 0))
+        lines = [f"- [{time.strftime('%Y-%m-%d %H:%M', time.localtime(m['at']))}; "
+                 + ("tasks were started after this one: check above whether they covered it" if m["id"] <= acted else "NOTHING DONE ABOUT IT YET")
+                 + (f"; answers your question \"{m['q'][:300]}\"" if m.get("q") else "") + f"] {m['reply']}" for m in msgs[-10:]]
+        open_ = {m["reply"][:800] for m in msgs}
+        chat = [f"{'You' if x['by'] == 'reply' else 'Operator'}: {x['a'][:800]}" for x in g["meta"].get("qa") or [] if x["a"] not in open_][-6:]
+        return (["EARLIER CONVERSATION (dealt with; for what the messages refer to):\n" + "\n".join(chat)] if chat else []) \
+            + ([f"LAST REPORT (the operator has read it):\n{g['report'][:3000]}"] if g["report"] else []) \
+            + ["OPERATOR MESSAGES (still open, oldest first; deal with every one):\n" + "\n".join(lines)]
+
+    async def _apply(self, g: dict, d: dict, cost: float, msgs: list[dict]) -> None:
         gid = g["id"]
         status = str(d.get("status") or "continue").lower()
-        meta = {**g["meta"], "errors": 0, "director_usd": round(float(g["meta"].get("director_usd", 0)) + cost, 5),
+        now = (await self._get(gid))["meta"]  # the operator may have written while the planner was thinking
+        meta = {**now, "errors": 0, "director_usd": round(float(now.get("director_usd", 0)) + cost, 5),
                 "last_thought": str(d.get("thought") or "")[:300]}
+        new_tasks = _tasks_of(d)
+        seen = msgs[-1]["id"] if msgs else int(now.get("handled_to", 0))
+        if (status == "done" or not new_tasks) and await self.db.open_messages(gid, seen):
+            await self.db.update_goal(gid, meta=meta, status="active", next_run_at=0)
+            return  # this decision was made without that message: plan again with it
+        reply = str(d.get("reply") or "").strip() if msgs else ""
+        if reply:
+            meta = add_qa(meta, "", reply, "reply")
+        if msgs and (status == "done" or reply and not new_tasks and status != "blocked"):
+            meta["handled_to"] = seen
         fields: dict[str, Any] = {"steps": g["steps"] + 1, "meta": meta}
         if d.get("notes"):
             fields["notes"] = str(d["notes"])[:3000]
         for fact in (d.get("remember") or [])[:5]:
             await self.db.remember(str(fact)[:600], kind="learning", source=f"goal:{gid}", goal_id=gid)
-        raw_tasks = d.get("tasks") if isinstance(d.get("tasks"), list) else []
-        new_tasks = [t for t in raw_tasks if isinstance(t, dict) and t.get("prompt")][: config.MAX_PARALLEL]
         await self.db.log_event(gid, "director", {"thought": meta["last_thought"], "status": status,
                                                   "tasks": [str(t.get("title") or "")[:80] for t in new_tasks]})
 
         if status == "done":
-            fields.update(status="done", report=str(d.get("final_report") or d.get("notes") or "")[:50_000], question="")
+            fields.update(status="done", report=str(d.get("final_report") or (g["report"] if msgs else "") or d.get("notes") or "")[:50_000], question="")
             await self.db.update_goal(gid, **fields)
             await self.db.remember(f"Goal achieved — {g['title']}: {str(d.get('final_report') or '')[:500]}",
                                    kind="outcome", source=f"goal:{gid}", goal_id=gid)
             await self._publish(gid)
-            await self.orch._attention(f"Goal complete: {g['title'][:100]}", {"goal_id": gid, "status": "done"})
+            await self.orch._attention(f"{g['title'][:50]}: {' '.join(reply.split())[:140]}" if reply else f"Goal complete: {g['title'][:100]}", {"goal_id": gid, "status": "done"})
             return
         if status == "blocked":
             fields.update(status="blocked", question=str(d.get("question") or "The director needs your input.")[:800])
@@ -521,7 +601,8 @@ class Director:
                 problems.append(f"{str(t.get('title') or 'task')[:80]} ({t.get('kind') or 'auto'}): {exc}"[:300])
                 await self.db.log_event(gid, "director_error", {"error": f"bad task: {exc}"})
         fails = 0 if submitted else int(meta.get("submit_failures", 0)) + 1
-        meta = {**meta, "last_problems": problems, "submit_failures": fails}
+        now = (await self._get(gid))["meta"]
+        meta = {**now, "last_problems": problems, "submit_failures": fails, **({"acted_to": seen} if submitted and msgs else {})}
         if fails >= MAX_SUBMIT_FAILURES:
             await self.db.update_goal(gid, meta=meta)
             await self._pause(await self._get(gid), f"No task could start for {fails} steps in a row: {problems[-1] if problems else 'unknown'}. "
