@@ -98,13 +98,13 @@ async def run(ctx: Any) -> dict[str, Any]:
     session = BrowserSession(ctx.task_id)
     SESSIONS[ctx.task_id] = session
     await ctx.progress("opening browser")
-    await session.start()
-    if recording_on():
-        try:
-            await session.record_start()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug(f"web task {ctx.task_id} not recorded: {exc}")
     try:
+        await session.start()
+        if recording_on():
+            try:
+                await session.record_start()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"web task {ctx.task_id} not recorded: {exc}")
         out = await _steps(ctx, session)
         if session.recorder:
             try:

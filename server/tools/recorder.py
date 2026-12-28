@@ -83,6 +83,9 @@ class PageRecorder:
         await self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 75, "maxWidth": w, "maxHeight": h})
         self.started = time.time()
 
+    def discard(self) -> None:
+        shutil.rmtree(self.dir, ignore_errors=True)
+
     def _frame(self, ev: dict) -> None:
         name = f"f{len(self.frames):06d}.jpg"
         (self.dir / name).write_bytes(base64.b64decode(ev["data"]))
@@ -115,7 +118,7 @@ class PageRecorder:
             out = await _encode(listfile, out)
             return {"path": str(out), "seconds": round(stopped - self.started, 1), "frames": len(self.frames)}
         finally:
-            shutil.rmtree(self.dir, ignore_errors=True)
+            self.discard()
 
 
 class ScreenRecorder:

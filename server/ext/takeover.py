@@ -130,12 +130,14 @@ def setup(app, ctx) -> None:
                 rc, out = await run(["tmux", "new-session", "-d", "-s", name, *(["-c", info["cwd"]] if info["cwd"] else []),
                                      shlex.join([*RESUME[info["provider"]], info["session_id"]])])
                 if rc:
+                    ctx.orch.held.discard(root_id)  # nothing opened, so nobody will hand it back
                     return {"opened": False, "reason": out or "tmux failed", "command": info["command"], "stopped": stopped}
             command = f"tmux attach -t {name}"
         else:
             command = info["command"]
         rc, out = await run(["osascript", "-e", terminal_script("iterm" if kind == "iterm" else "terminal", command)])
         if rc:
+            ctx.orch.held.discard(root_id)
             return {"opened": False, "reason": out or "osascript failed", "command": info["command"], "stopped": stopped}
         await _mark(ctx, root_id, at=time.time(), app=kind, back=None)
         return {"opened": True, "app": kind, "command": command, "stopped": stopped}
