@@ -1102,11 +1102,19 @@ async def _subscriptions() -> list[dict]:
             if p["available"] and p["enabled"] and providers.billing(p["name"]) == "subscription"]
 
 
+_refreshing: set[asyncio.Task] = set()
+
+
 @app.get("/api/usage")
 async def usage(days: int = 14, tz: int = 0) -> dict:
     """Everything the top bar and dashboard charts draw: daily spend, the 7-day model split, plan windows and caps."""
     if providers.billing("claude") == "subscription" and (binary := providers.registry()["claude"].binary()):
-        await plan_usage.refresh(binary)
+        if plan_usage.known():  # answer with the last reading; a fresh one takes seconds and shows on the next poll
+            t = asyncio.create_task(plan_usage.refresh(binary))
+            _refreshing.add(t)
+            t.add_done_callback(_refreshing.discard)
+        else:
+            await plan_usage.refresh(binary)
     return {**await db.usage(max(1, min(days, 60)), tz), "plan": plan_usage.summary(), "history": plan_usage.history(),
             "budget": settings_store.get().get("budget"), "spent": await db.spent_today(), "spent_week": await db.spent_today(7 * 86400),
             "capped": sorted(providers._capped), "subscriptions": await _subscriptions()}

@@ -81,7 +81,13 @@ def record(event: dict, now: Optional[float] = None) -> Optional[dict]:
         reading["utilization_at"] = reading["at"]
     st["windows"][kind] = reading
     if kind == WEEK and util is not None:
-        st["history"] = [h for h in st["history"] if h[0] > reading["at"] - 8 * 86400] + [[reading["at"], util, reading["resets_at"]]]
+        hist = [h for h in st["history"] if h[0] > reading["at"] - 8 * 86400]
+        # Every agent message can carry a reading. While the number stands still keep only the first and the latest
+        # of the run, or a busy week piles up tens of thousands of rows that are rewritten on each event.
+        same = lambda h: h[1] == util and round((h[2] or 0) / 3600) == round((reading["resets_at"] or 0) / 3600)  # noqa: E731
+        if len(hist) > 1 and same(hist[-1]) and same(hist[-2]):
+            hist.pop()
+        st["history"] = hist + [[reading["at"], util, reading["resets_at"]]]
     _save()
     return reading
 
@@ -196,11 +202,15 @@ async def refresh(binary: str, max_age: float = 300) -> bool:
     if now - _last_try < 60 or (ws and now - max(w.get("at", 0) for w in ws) < max_age):
         return False
     _last_try = now
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(binary, "-p", "/usage", cwd=os.path.expanduser("~"),
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), 45)
     except (OSError, asyncio.TimeoutError):
+        if proc and proc.returncode is None:
+            proc.kill()  # or a hung CLI stays behind, one per try
+            await proc.wait()
         return False
     events = parse_usage_text(out.decode(errors="replace"), now)
     for e in events:
