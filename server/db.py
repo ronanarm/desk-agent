@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id, created_at);
+-- a session's turns are found through meta.parent (see session_turns)
+CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.parent') END);
 
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,6 +130,8 @@ MIGRATIONS = {
     },
 }
 
+PARENT = "CASE WHEN json_valid(t.meta) THEN json_extract(t.meta, '$.parent') END"  # must match idx_tasks_parent to use it
+LIVE = ("queued", "running", "waiting_for_human")
 TERMINAL = ("completed", "failed", "cancelled")
 STOP_WORDS = set("a an and are as at be by for from has have how i in is it of on or that the this to was what when where which who why will with you your me my".split())
 
@@ -162,6 +166,9 @@ class Database:
         await self._conn.execute("UPDATE tasks SET billing=CASE WHEN provider='mock' THEN 'free' WHEN provider LIKE 'api:%' THEN 'api'"
                                  " ELSE 'subscription' END WHERE billing='' AND provider!=''")
         await self._conn.execute("INSERT OR IGNORE INTO seen (id, at) VALUES ('_base', ?)", (time.time(),))
+        # spend totals run on every scheduler tick and dashboard poll; this answers them without reading whole task rows
+        # (after the migrations, because old databases gain `billing` there)
+        await self._conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_spend ON tasks(created_at, billing, cost_usd)")
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -211,7 +218,7 @@ class Database:
         return await self._one("SELECT * FROM tasks WHERE id=?", (task_id,))
 
     async def list_tasks(self, limit: int = 50, goal_id: Optional[str] = None, light: bool = False) -> list[dict]:
-        cols = "*" if not light else ", ".join(c for c in TASK_COLS if c != "result") + ", (result != '') AS has_report"
+        cols = "*" if not light else LIGHT_COLS
         if goal_id is not None:
             return await self._all(f"SELECT {cols} FROM tasks WHERE goal_id=? ORDER BY created_at DESC LIMIT ?", (goal_id, limit))
         return await self._all(f"SELECT {cols} FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,))
@@ -221,7 +228,20 @@ class Database:
         return await self._all(f"SELECT * FROM tasks WHERE status IN ({q}) ORDER BY created_at", statuses)
 
     async def unfinished(self) -> list[dict]:
-        return await self._all("SELECT * FROM tasks WHERE status NOT IN (?,?,?)", TERMINAL)
+        return await self._all("SELECT * FROM tasks WHERE status IN (?,?,?)", LIVE)
+
+    async def session_turns(self, root_id: str) -> list[dict]:
+        """A session's turns, oldest first: the root task and everything that follows from it through meta.parent."""
+        rows = await self._all(
+            f"WITH RECURSIVE s(id) AS (SELECT ? UNION SELECT t.id FROM s CROSS JOIN tasks t ON {PARENT}=s.id)"
+            f" SELECT {LIGHT_COLS} FROM tasks WHERE id IN (SELECT id FROM s) AND goal_id='' ORDER BY created_at", (root_id,))
+        if any(r["id"] == root_id and r["meta"].get("parent") for r in rows):
+            return []  # a follow-up turn, not a session
+        return rows
+
+    async def results_for(self, task_ids: list[str]) -> dict[str, str]:
+        q = ",".join("?" * len(task_ids))
+        return {r["id"]: r["result"] for r in await self._all(f"SELECT id, result FROM tasks WHERE id IN ({q})", tuple(task_ids))}
 
     async def stats(self) -> dict:
         since = time.time() - 86400
@@ -390,18 +410,16 @@ class Database:
 
     async def steps_for(self, task_ids: list[str], limit: int = 400) -> dict[str, list[dict]]:
         """The live-transcript steps of these turns (the latest `limit` per turn)."""
-        if not task_ids:
-            return {}
-        q = ",".join("?" * len(task_ids))
-        rows = await self._all(f"SELECT task_id, payload FROM events WHERE kind='step' AND task_id IN ({q}) ORDER BY id", tuple(task_ids))
         out: dict[str, list[dict]] = {}
-        for r in rows:
-            out.setdefault(r["task_id"], []).append(json.loads(r["payload"]))
-        return {k: v[-limit:] for k, v in out.items()}
+        for tid in task_ids:
+            rows = await self._all("SELECT payload FROM events WHERE task_id=? AND kind='step' ORDER BY id DESC LIMIT ?", (tid, limit))
+            if rows:
+                out[tid] = [json.loads(r["payload"]) for r in reversed(rows)]
+        return out
 
     # ---- memory ---------------------------------------------------------
     async def remember(self, text: str, kind: str = "fact", source: str = "", goal_id: str = "", pinned: bool = False) -> int:
-        text = (text or "").strip()
+        text = (text or "").strip()[:4000]  # cut before the duplicate check, or a long text never matches its stored copy
         if not text:
             return 0
         dup = await self._one("SELECT id FROM memories WHERE text=?", (text,))
@@ -409,7 +427,7 @@ class Database:
             return int(dup["id"])
         cur = await self.conn.execute(
             "INSERT INTO memories (kind, text, source, goal_id, pinned, created_at) VALUES (?,?,?,?,?,?)",
-            (kind, text[:4000], source, goal_id, int(pinned), time.time()),
+            (kind, text, source, goal_id, int(pinned), time.time()),
         )
         await self.conn.commit()
         return int(cur.lastrowid or 0)
@@ -464,6 +482,7 @@ TASK_COLS = (
     "result", "question", "answer", "session_id", "cwd", "cost_usd", "billing", "tokens_in", "tokens_out", "meta",
     "created_at", "updated_at", "started_at", "finished_at",
 )
+LIGHT_COLS = ", ".join(c for c in TASK_COLS if c != "result") + ", (result != '') AS has_report"
 
 
 def _row(row: aiosqlite.Row) -> dict:

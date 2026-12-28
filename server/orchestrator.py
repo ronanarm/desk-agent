@@ -436,16 +436,7 @@ class TaskOrchestrator:
 
     # ---- sessions: a root task and its follow-up turns ------------------
     async def session_turns(self, root_id: str) -> list[dict]:
-        rows = await self.db.list_tasks(2000, light=True)
-        parent = {t["id"]: (t["meta"] or {}).get("parent") for t in rows}
-
-        def root(i: str) -> str:
-            for _ in range(500):
-                if not parent.get(i):
-                    break
-                i = parent[i]
-            return i
-        return sorted((t for t in rows if not t["goal_id"] and root(t["id"]) == root_id), key=lambda t: t["created_at"])
+        return await self.db.session_turns(root_id)
 
     async def send(self, root_id: str, text: str, now: bool = False, **opts: Any) -> dict:
         """A message to a session: answers a waiting question, queues behind a running turn (or interrupts it when
@@ -616,7 +607,7 @@ class TaskOrchestrator:
             model = meta["model"]
         full = providers.full_harness(provider.name) and kind != "web"
         # A full-harness run can write files on any kind of task: give it its own scratch folder, never desk's data dir.
-        cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" or full else "")
+        cwd = task["cwd"] or (str(await asyncio.to_thread(_workdir, task["id"])) if kind == "code" or full else "")
         await self.db.update_task(rt.id, status="running", started_at=time.time(), model=model, cwd=cwd,
                                   provider=provider.name, meta={**task["meta"], "ran_on": provider.name})
         await self.db.log_event(rt.id, "started", {"provider": provider.name, "model": model})

@@ -484,9 +484,9 @@ async def session_transcript(root_id: str) -> dict:
     turns = await orch.session_turns(root_id)
     if not turns:
         raise HTTPException(404, "no such session")
-    steps = await db.steps_for([t["id"] for t in turns])
-    full = {t["id"]: t for t in [await db.get_task(t["id"]) for t in turns] if t}
-    return {"turns": [{"id": t["id"], "result": full.get(t["id"], {}).get("result", ""), "steps": steps.get(t["id"], [])} for t in turns]}
+    ids = [t["id"] for t in turns]
+    steps, results = await db.steps_for(ids), await db.results_for(ids)
+    return {"turns": [{"id": t["id"], "result": results.get(t["id"], ""), "steps": steps.get(t["id"], [])} for t in turns]}
 
 
 @app.post("/api/tasks/{task_id}/fork")
@@ -570,13 +570,10 @@ async def pin_thread(thread_id: str, body: PinIn) -> dict:
 async def delete_thread(thread_id: str) -> dict:
     """A thread and everything in it: a chat's turns, or a goal and the tasks it ran."""
     kind, _ = await _thread(thread_id)
-    rows = await db.list_tasks(1000, light=True)
-    if kind == "goal":
-        ids = [t["id"] for t in rows if t["goal_id"] == thread_id]
-    else:
-        ids = [t["id"] for t in await orch.session_turns(thread_id)] or [thread_id]
+    rows = await (db.list_tasks(-1, thread_id, light=True) if kind == "goal" else orch.session_turns(thread_id))
+    ids = [t["id"] for t in rows] or ([] if kind == "goal" else [thread_id])
     for t in rows:
-        if t["id"] in ids and t["status"] not in TERMINAL:
+        if t["status"] not in TERMINAL:
             await orch.cancel(t["id"])
     if kind == "goal":
         await director.set_status(thread_id, "cancelled")
