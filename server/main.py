@@ -29,7 +29,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from . import __version__, agents_hub, artifact_site, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, uploads, worktrees
-from . import ext, groups
+from . import ext, groups, profiles, signin
 from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
 from .db import TERMINAL, Database
@@ -153,7 +153,16 @@ def _loopback(host: str) -> bool:
 
 
 def public_url() -> str:
-    return config.PUBLIC_URL or (settings_store.get().get("remote") or {}).get("public_url", "")
+    """Where browsers reach this desk from outside. Profiles share the main desk's address, under their own path."""
+    url = config.PUBLIC_URL
+    if not url and not config.PROFILE:
+        url = (settings_store.get().get("remote") or {}).get("public_url", "")
+    elif not url:
+        try:
+            url = (json.loads((config.PARENT_DATA / "config.json").read_text()).get("remote") or {}).get("public_url", "")
+        except (OSError, ValueError):
+            pass
+    return url.rstrip("/") + config.WEB_PREFIX if url else ""
 
 
 def refresh_auth() -> str:
@@ -166,7 +175,7 @@ def auth_token() -> str:
     """DESK_TOKEN, or a generated one persisted in data/ when exposed beyond loopback."""
     if config.TOKEN:
         return config.TOKEN
-    if _loopback(config.HOST) and not public_url() and not auth.configured():
+    if _loopback(config.HOST) and not public_url() and not auth.configured() and not config.PROFILE:
         return ""
     path = config.DATA_DIR / "token"
     if not path.exists():
@@ -194,18 +203,22 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — sorting old threads is a convenience
         logger.warning(f"task backfill failed: {exc}")
     art = None
-    if config.ARTIFACT_PORT:
+    if config.ARTIFACT_PORT and not config.PROFILE:
         import uvicorn
 
         art = uvicorn.Server(uvicorn.Config(artifact_site.app, host=config.HOST, port=config.ARTIFACT_PORT, log_level="warning"))
         art.install_signal_handlers = lambda: None
         bg_art = asyncio.create_task(art.serve())
-    bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(update.loop(db, hub)),
+    bg = [asyncio.create_task(briefing.loop(db, hub, voice)), asyncio.create_task(profiles.follow_parent() if config.PROFILE else update.loop(db, hub)),
           asyncio.create_task(schedules.loop(db, _run_schedule)), asyncio.create_task(projects_home.loop(db))]
+    if not config.PROFILE:
+        await profiles.start()
     logger.info(f"desk-agent {__version__} on http://{config.HOST}:{config.PORT}")
     if TOKEN:
         logger.info(f"API token required — {'DESK_TOKEN' if config.TOKEN else config.DATA_DIR / 'token'}")
     yield
+    signin.cancel()
+    await profiles.stop()
     if art:
         art.should_exit = True
         await bg_art
@@ -254,6 +267,8 @@ def _actions(task: dict) -> tuple[list, str]:
 app = FastAPI(title="Desk Agent", version=__version__, lifespan=lifespan)
 ext.load(app, _ctx())
 app.include_router(setup_router)
+app.include_router(profiles.router)
+app.include_router(signin.router)
 app.add_middleware(GZipMiddleware, minimum_size=1500, compresslevel=5)  # 9 costs several times the CPU for a few percent
 
 
@@ -293,6 +308,9 @@ async def auth_mw(request: Request, call_next):
         if (path.startswith("/api/") or path == "/mcp") and path not in ("/api/auth", "/api/login") and not _authorized(request.headers, request.cookies, request.query_params):
             return JSONResponse({"detail": "token required"}, status_code=401)
     return await call_next(request)
+
+
+app.add_middleware(profiles.Gateway)  # last added, so outermost: a profile's traffic skips everything above
 
 
 @app.get("/api/auth")
@@ -968,7 +986,7 @@ class McpServerIn(BaseModel):
 
 
 def _base(request: Request) -> str:
-    return public_url() or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', request.url.netloc)}"
+    return public_url() or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', request.url.netloc)}{config.WEB_PREFIX}"
 
 
 @app.get("/api/mcp/servers")
@@ -1148,11 +1166,16 @@ async def update_status(force: bool = False) -> dict:
 
 @app.post("/api/update/apply")
 async def update_apply(force: bool = False) -> dict:
-    if not force and await db.tasks_with_status("running", "queued"):
+    if not force and (await db.tasks_with_status("running", "queued") or await profiles.busy()):
         raise HTTPException(409, "tasks are running; an update restarts the app and interrupts them")
     res = await asyncio.to_thread(update.apply)
     if res["ok"]:
-        asyncio.get_running_loop().call_later(1.0, update.restart)
+        async def later() -> None:
+            await asyncio.sleep(1)  # let this answer reach the browser
+            await update.restart()
+        t = asyncio.create_task(later())
+        _refreshing.add(t)
+        t.add_done_callback(_refreshing.discard)
     return {**res, "restarting": res["ok"]}
 
 
@@ -1536,7 +1559,7 @@ async def delete_schedule(sid: str) -> dict:
 @app.get("/api/mcp")
 async def mcp_info(request: Request, reveal: bool = False) -> dict:
     """What a client needs to connect: the URL, the tool list and, on request, the bearer token."""
-    base = (public_url() or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', request.url.netloc)}").rstrip("/")
+    base = _base(request).rstrip("/")
     return {"url": f"{base}/mcp", "auth": bool(TOKEN), "token": TOKEN if reveal else "",
             "tools": [t["name"] for t in mcp.tools()], "stdio": "claude mcp add desk -- desk-agent mcp"}
 
@@ -1663,7 +1686,7 @@ PWA = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/jav
        "/icon-512.png": "image/png", "/icon-maskable-192.png": "image/png", "/icon-maskable-512.png": "image/png",
        "/apple-touch-icon.png": "image/png"}
 APP = {"/tokens.css": "text/css", "/app.css": "text/css", "/gestures.js": "text/javascript", "/shell.js": "text/javascript",
-       "/sidebar.js": "text/javascript", "/views.js": "text/javascript", "/workbench.js": "text/javascript"}  # keep in step with SHELL in ui/pwa/sw.js
+       "/sidebar.js": "text/javascript", "/profiles.js": "text/javascript", "/views.js": "text/javascript", "/workbench.js": "text/javascript"}  # keep in step with SHELL in ui/pwa/sw.js
 
 
 def _file_route(folder: str, path: str, mime: str) -> None:

@@ -11,9 +11,10 @@ import time
 
 from fastapi import FastAPI, HTTPException, Response
 
-from . import artifacts
+from . import artifacts, config
 
-_KEY = secrets.token_bytes(32)
+# the main desk serves every profile's pages, so a profile signs its links with the key it was handed
+_KEY = (config.DATA_DIR / "artifact.key").read_bytes() if config.PROFILE else secrets.token_bytes(32)
 TTL = 12 * 3600
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

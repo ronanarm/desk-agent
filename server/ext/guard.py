@@ -77,6 +77,12 @@ def _home() -> str:
     return os.path.realpath(os.path.expanduser("~"))
 
 
+def _homes() -> list[str]:
+    """In a profile "~" is the profile's own folder; the operator's real home needs the same protection."""
+    real = os.environ.get("DESK_REAL_HOME")
+    return list(dict.fromkeys([_home(), *([os.path.realpath(real)] if real else [])]))
+
+
 def _real(p: str) -> str:
     return os.path.realpath(p)
 
@@ -102,8 +108,7 @@ def _inside(p: str, roots: list[str]) -> bool:
 
 
 def _is_top(p: str) -> bool:
-    h = _home()
-    return p == "/" or p == h or h.startswith(p.rstrip("/") + "/")
+    return p == "/" or any(p == h or h.startswith(p.rstrip("/") + "/") for h in _homes())
 
 
 def _worktree(path: str) -> str | None:
@@ -127,6 +132,19 @@ SHELL_RC = (".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".prof
 ENV_FILE = re.compile(r"^\.env(\..*)?$")
 
 
+def _other_profile(p: str) -> bool:
+    """Inside the logins and data of a desk profile that isn't this one (<main data>/profiles/<id>/…)."""
+    if not _data:
+        return False
+    data = _real(str(_data))
+    if not os.environ.get("DESK_PROFILE"):
+        return _inside(p, [f"{data}/profiles"])
+    own = os.path.dirname(data)
+    main = os.path.dirname(os.path.dirname(own))
+    return _inside(p, [os.path.dirname(own)]) and not _inside(p, [own]) \
+        or os.path.dirname(p) == main and os.path.basename(p).startswith(DATA_FILES)
+
+
 def _write(path: str, cwd: str, roots: list[str]) -> tuple[str, str]:
     """May the agent write (or delete) this path?"""
     p = _resolve(path, cwd)
@@ -136,18 +154,20 @@ def _write(path: str, cwd: str, roots: list[str]) -> tuple[str, str]:
         return "allow", ""
     if _data and os.path.dirname(p) == _real(str(_data)) and os.path.basename(p).startswith(DATA_FILES):
         return "block", "desk's own settings, vault and guard log are off limits"
+    if _other_profile(p):
+        return "block", f"{path} belongs to another desk profile"
     if _is_top(p):
         return "block", f"{p} is a top-level folder"
     if _inside(p, roots):
         return "allow", ""
-    h = _home()
-    if any(_inside(p, [f"{h}/{s}"]) for s in SENSITIVE):
+    homes = _homes()
+    if any(_inside(p, [f"{h}/{s}"]) for s in SENSITIVE for h in homes):
         return "block", f"{path} holds credentials or config"
     if _inside(p, [_real(s) for s in SYSTEM]):
         return "block", f"{path} is a system path"
     if ENV_FILE.match(os.path.basename(p)) and not p.endswith((".example", ".sample", ".template")):
         return "block", f"{path} is another project's .env"
-    if os.path.dirname(p) == h and os.path.basename(p) in SHELL_RC:
+    if os.path.dirname(p) in homes and os.path.basename(p) in SHELL_RC:
         return "ask", f"{path} is a shell startup file"
     return "ask", f"{path} is outside the working folder"
 

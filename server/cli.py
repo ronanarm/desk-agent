@@ -154,6 +154,9 @@ def main() -> None:
     u = sub.add_parser("update", help="update desk-agent to the latest version")
     u.add_argument("--check", action="store_true", help="only report whether an update is available")
     sub.add_parser("open", help="open the dashboard")
+    pr = sub.add_parser("profile", help="list profiles, or run a command with a profile's logins: desk-agent profile work gh auth status")
+    pr.add_argument("name", nargs="?")
+    pr.add_argument("command", nargs=argparse.REMAINDER)
     args = ap.parse_args()
 
     if args.cmd in (None, "serve"):
@@ -191,6 +194,20 @@ def main() -> None:
             print(res["output"] + ("\nRestart desk-agent to use it." if res["ok"] else ""))
     elif args.cmd == "brief":
         print("\n".join(httpx.get(_url("/api/briefing"), headers=_headers(), timeout=30).json()["parts"]))
+    elif args.cmd == "profile":
+        from server import profiles
+
+        if not args.name:
+            print("\n".join(f"{p['id']:<20} {p['name']}" for p in profiles.items()) or "No profiles yet: add one at the bottom of the sidebar.")
+            return
+        if not (p := profiles.find(args.name)):
+            sys.exit(f"no profile called {args.name}")
+        env = profiles.env_for(p)
+        cmd = [a for i, a in enumerate(args.command) if i or a != "--"] or [os.environ.get("SHELL", "/bin/sh")]
+        try:
+            os.execvpe(cmd[0], cmd, env)
+        except OSError as exc:
+            sys.exit(f"{cmd[0]}: {exc.strerror}")
     elif args.cmd == "open":
         webbrowser.open(_url("/"))
 

@@ -216,12 +216,15 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script>
+const PROF=(()=>{try{const q=new URLSearchParams(location.search).get("profile");
+  if(q){sessionStorage.setItem("desk_profile",q);localStorage.setItem("desk_profile",q);history.replaceState(history.state,"",location.pathname+location.hash)}
+  const p=sessionStorage.getItem("desk_profile")||localStorage.getItem("desk_profile")||"main";sessionStorage.setItem("desk_profile",p);return/^[a-z0-9-]+$/.test(p)?p:"main"}catch{return"main"}})();  // as in index.html
 const $ = id => document.getElementById(id);
 $("theme").onclick=()=>{ const t=document.documentElement.dataset.theme==="light"?"dark":"light"; document.documentElement.dataset.theme=t; localStorage.setItem("desk_theme",t); };
 document.querySelectorAll("label:not([for])").forEach(l=>{ const f=l.nextElementSibling; if(f&&f.id) l.htmlFor=f.id; });
 function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"),2400); }
 const esc=s=>(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const api=async(path,opts={})=>{ const t=localStorage.getItem("desk_token"); const r=await fetch("/api/setup"+path,{headers:{"Content-Type":"application/json",...(t?{Authorization:"Bearer "+t}:{})},...opts});
+const api=async(path,opts={})=>{ const t=localStorage.getItem("desk_token"); const r=await fetch((PROF==="main"?"":"/p/"+PROF)+"/api/setup"+path,{headers:{"Content-Type":"application/json",...(t?{Authorization:"Bearer "+t}:{})},...opts});
   if(r.status===401){ location.href="/"; return {}; } return r.json(); };
 
 let remote={};

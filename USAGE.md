@@ -20,6 +20,21 @@ Status: spinner = working · amber diamond = needs you · green dot = finished s
 *Active* filters the list to sessions that are working, waiting or unread.
 Read and unread are kept by the server, so reading a session on one device clears its dot on all of them.
 
+## Profiles
+
+A profile is a separate desk: its own accounts, logins, chats, projects, memory, schedules and settings. The round button
+at the foot of the sidebar (bottom left on a phone) switches between them, adds one, and signs Claude Code, Codex and
+GitHub in. A number on it means something in *another* profile is waiting for you. Each browser tab remembers its profile,
+so two tabs can sit in two of them.
+
+- A new profile starts signed out. *Folders* in the dialog picks where its projects go (`~/Projects-<name>`) or points it
+  at a Claude Code config folder you already use.
+- Any other tool signs in from a terminal: `desk-agent profile work aws configure`. Git uses the profile's own
+  `~/.gitconfig` and SSH keys (`data/profiles/<id>/home/.ssh`), so set a name, email and key there.
+- A profile with nothing running, scheduled or waiting goes to sleep after 15 minutes and wakes when you open it.
+  Your phone notification settings are copied when you create one, and its notifications start with its name.
+- Removing one sets its folder aside in `data/profiles/.removed/`; delete that yourself when you're sure.
+
 ## Working in a session
 
 - **Live transcript.** Every tool call (command, file read/edit, search, MCP call) streams in as it happens,

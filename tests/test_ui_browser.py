@@ -656,7 +656,7 @@ class Shell(http.server.BaseHTTPRequestHandler):
         pass
 
 
-READY = "navigator.serviceWorker.ready.then(()=>caches.open('desk-shell-v4')).then(c=>c.keys()).then(k=>k.length)"
+READY = "navigator.serviceWorker.ready.then(()=>caches.open('desk-shell-v5')).then(c=>c.keys()).then(k=>k.length)"
 
 
 def test_a_slow_server_opens_the_saved_app_then_updates_it(browser):
@@ -668,7 +668,7 @@ def test_a_slow_server_opens_the_saved_app_then_updates_it(browser):
         p = ctx.new_page()
         url = f"http://localhost:{srv.server_port}/"
         p.goto(url)
-        assert p.evaluate(READY) == 17
+        assert p.evaluate(READY) == 18
         Shell.delay, Shell.css = 4, "\n:root{--marker:new}"
         marker = "getComputedStyle(document.documentElement).getPropertyValue('--marker')"
         t = time.time()
@@ -682,10 +682,58 @@ def test_a_slow_server_opens_the_saved_app_then_updates_it(browser):
         srv.shutdown()
 
 
+def test_profiles_are_separate_desks_behind_the_round_button(browser, desk):
+    url, _ = desk
+    p = Page(browser, url, **DESKTOP)
+    p.js("setDraft('new','half a thought')")
+    p.p.click("#nav [data-profiles]")
+    p.p.wait_for_selector("#pfList .pfrow.on")
+    p.p.wait_for_selector("#pfAcc .pfacc")
+    p.shot("profiles-desktop")
+    p.p.click("[data-pfnew]")
+    p.p.fill("#pfName", "Work")
+    p.shot("profiles-new")
+    p.p.click("#pfMake")
+    p.p.wait_for_function("typeof PROF!=='undefined'&&PROF==='work'&&S.booted&&S.loaded&&S.profiles.length===2", timeout=30000)
+    p.p.wait_for_selector("#pfAcc .pfacc")  # a new profile opens on its accounts
+    assert p.js("[tasks().length,Object.keys(S.drafts).length,document.title]") == [0, 0, "Work · Desk Agent"]
+    assert p.p.inner_text("#pfMine") == "Work"
+    p.shot("profiles-work")
+    p.p.click("[data-pfclose]")
+    p.js("post('/api/command',{text:'Plan the offsite',mode:'task',provider:'mock'})")
+    p.until("tasks().some(t=>t.goal==='Plan the offsite'&&t.status==='completed')")  # live updates arrive over the profile's own socket
+    other = p.ctx.new_page()  # a second tab can sit in the other profile
+    other.goto(url + "/?profile=main")
+    other.wait_for_function("typeof S!=='undefined'&&S.loaded&&S.booted")
+    assert other.evaluate("[PROF,location.search,tasks().some(t=>t.goal==='Plan the offsite'),S.drafts.new]") == ["main", "", False, "half a thought"]
+    assert p.js("api('/api/tasks').then(r=>r.tasks.length)") == 1
+    p.p.click("#nav [data-profiles]")
+    p.p.click('[data-pfgo="main"]')
+    p.p.wait_for_function("typeof PROF!=='undefined'&&PROF==='main'&&S.booted&&S.loaded")
+    assert p.js("tasks().length") > 1 and not p.errors, p.errors
+    p.ctx.close()
+
+    p = Page(browser, url, **PHONE)
+    p.p.tap("#tabbar [data-profiles]")
+    p.p.wait_for_selector("#pfAcc .pfacc")
+    time.sleep(.4)
+    p.shot("profiles-phone")
+    p.p.tap('[data-pfgo="work"]')
+    p.p.wait_for_function("typeof PROF!=='undefined'&&PROF==='work'&&S.booted&&S.loaded")
+    p.shot("profiles-phone-work")
+    p.p.tap("#tabbar [data-profiles]")
+    p.p.tap('[data-pfmore="work"]')
+    p.p.tap("#ctx .danger")
+    p.p.tap("#asOk")
+    p.p.wait_for_function("typeof PROF!=='undefined'&&PROF==='main'&&S.booted&&S.loaded&&S.profiles.length===1", timeout=30000)
+    assert not p.errors, p.errors
+    p.ctx.close()
+
+
 def test_installable_and_opens_offline(browser, desk):  # last: it stops the server
     url, proc = desk
     g = Page(browser, url, **PHONE)
-    assert g.p.evaluate(READY) == 17
+    assert g.p.evaluate(READY) == 18
     man = g.cdp.send("Page.getAppManifest")
     assert man["url"].endswith("/manifest.webmanifest") and not man["errors"]
     errs = [e["errorId"] for e in g.cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]]

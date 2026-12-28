@@ -423,7 +423,7 @@ class TaskOrchestrator:
             if new:
                 wt, cwd = new, new["path"]
                 if t["session_id"]:  # claude resumes only from the transcript store of the folder it runs in
-                    store = Path.home() / ".claude" / "projects"
+                    store = config.CLAUDE_PROJECTS_DIR
                     src = store / re.sub(r"[^A-Za-z0-9]", "-", t["cwd"]) / f"{t['session_id']}.jsonl"
                     if src.exists():
                         dst = store / re.sub(r"[^A-Za-z0-9]", "-", cwd)
