@@ -3,6 +3,7 @@ code work) once a slot is free, and follows that session: todo → running → r
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from types import SimpleNamespace
 from typing import Optional
@@ -15,7 +16,8 @@ from .. import settings_store
 from ..db import new_id
 
 INTERVAL = 3.0  # seconds between dispatcher passes (tests lower it)
-DEFAULTS = {"max_parallel": 3, "per_project": 2, "paused": False, "auto_retry": True}
+# 0 = no limit
+DEFAULTS = {"max_parallel": 0, "per_project": 0, "paused": False, "auto_retry": True}
 STATUSES = ("todo", "running", "review", "done", "failed", "paused")
 FIELDS = ("project", "title", "prompt", "priority", "depends_on", "model", "provider", "tier", "access", "autopilot", "status")
 SCHEMA = """CREATE TABLE IF NOT EXISTS backlog (
@@ -156,13 +158,13 @@ async def _dispatch() -> bool:
     per = {}
     for c in running:
         per[c["project"]] = per.get(c["project"], 0) + 1
-    free, started = cfg["max_parallel"] - len(running), False
+    free, started = (cfg["max_parallel"] or math.inf) - len(running), False
     for c in sorted((c for c in cards if c["status"] == "todo"), key=lambda c: (-c["priority"], c["created_at"])):
         if free <= 0:
             break
         if c["depends_on"] in ids and c["depends_on"] not in done:
             continue  # a deleted dependency no longer blocks
-        if c["project"] and per.get(c["project"], 0) >= cfg["per_project"]:
+        if c["project"] and per.get(c["project"], 0) >= (cfg["per_project"] or math.inf):
             continue
         free, started = free - 1, True
         per[c["project"]] = per.get(c["project"], 0) + 1

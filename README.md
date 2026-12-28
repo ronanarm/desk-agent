@@ -178,7 +178,7 @@ Most settings are in the app. `.env` holds settings for how the server itself ru
 | `DESK_TOKEN` | auto-generated in `data/token` when exposed | bearer token for the API and UI |
 | `DESK_PUBLIC_URL` | — | the URL behind your proxy; requires the token |
 | `DESK_DOMAIN` | `localhost` | domain for the Caddy `edge` profile |
-| `DESK_MAX_PARALLEL` | `3` | concurrent executor runs |
+| `DESK_MAX_PARALLEL` | `0` | concurrent executor runs (0 = no limit) |
 | `DESK_TASK_TIMEOUT_SECS` | `2700` | per-task wall clock |
 | `DESK_AGENT_MAX_TURNS` | `60` | agent turn cap per run |
 | `CLAUDE_CLI_PATH`, `CODEX_CLI_PATH`, … | auto-detected | point at a specific binary |

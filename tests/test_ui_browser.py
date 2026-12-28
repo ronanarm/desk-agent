@@ -450,6 +450,39 @@ def test_session_work_by_tapping(phone):
         phone.until("[...$$('.sgrp')].filter(e=>e.checkVisibility()&&e.textContent.trim()).length===1")
 
 
+PASTE = """([sel, types]) => {const d=new DataTransfer(),b=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),c=>c.charCodeAt(0));
+  d.items.add(new File([b],"image.png",{type:"image/png"}));types.forEach(t=>d.setData(t,"copied"));
+  document.querySelector(sel).dispatchEvent(new ClipboardEvent("paste",{clipboardData:d,bubbles:true,cancelable:true}))}"""
+
+
+def test_paste_drop_and_pick_files(wide):
+    p = wide.p
+    wide.js("newSess()")
+    p.wait_for_selector("#scmd")
+    p.evaluate(PASTE, ["#scmd", ["text/plain", "text/html"]])  # copied cells: the text wins
+    assert p.locator(".composer .att").count() == 0
+    p.evaluate(PASTE, ["#scmd", []])
+    p.evaluate("""() => {const d=new DataTransfer();d.items.add(new File(["a,b"],"data.csv",{type:"text/csv"}));
+      document.querySelector("#main").dispatchEvent(new DragEvent("drop",{dataTransfer:d,bubbles:true,cancelable:true}))}""")
+    p.set_input_files(".composer input[type=file]", [{"name": "notes.txt", "mimeType": "text/plain", "buffer": b"hi"}])
+    wide.until("pending().length===3&&pending().every(f=>f.path)")
+    p.click('[data-unatt="2"]')
+    wide.shot("attach-composer")
+    p.fill("#scmd", "What is in these?")
+    p.click("#ssend")
+    p.wait_for_selector(".u .att")
+    assert p.locator(".u .att").count() == 2 and "Attached files" not in p.locator(".u").first.inner_text()
+    wide.until("document.querySelector('.u .att img').naturalWidth===1")
+    assert p.locator(".composer .att").count() == 0
+    wide.shot("attach-sent")
+    wide.until("!sess(S.sess).busy")
+    p.evaluate(PASTE, ["#scmd", []])  # a file with no words, in a running thread
+    wide.until("pending().length===1&&pending()[0].path")
+    p.click("#ssend")
+    wide.until("document.querySelectorAll('.u').length===2")
+    assert not wide.errors
+
+
 def test_reduced_motion_keeps_gestures_without_movement(browser, desk):
     g = Page(browser, desk[0], reduced_motion="reduce", **PHONE)
     g.drag(320, 190, -250, 3, lift=False)

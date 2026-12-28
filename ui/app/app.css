@@ -338,6 +338,11 @@ pre.cmd{background:var(--panel2);border-radius:var(--r-sm);padding:10px;font:12.
 .composer:focus-within .cpill{box-shadow:0 0 0 1.5px color-mix(in srgb,var(--accent) 65%,transparent),var(--shadow)}
 .crow{display:flex;align-items:flex-end;gap:2px;min-width:0}.copts{display:flex;align-items:center;gap:2px;flex-wrap:wrap;flex:1;min-width:0}
 .crow .hint{padding:0 8px;margin:0}
+.tog[data-attach] .ico{width:16px;height:16px}
+.atts{display:flex;flex-wrap:wrap;gap:6px}.atts:empty{display:none}.composer .atts{padding:4px 4px 2px;max-height:30vh;overflow-y:auto}.u .atts{margin-top:8px;white-space:normal}.u .atts a{color:inherit;text-decoration:none;min-width:0}
+.att{display:inline-flex;align-items:center;gap:6px;max-width:220px;height:44px;padding:0 10px 0 5px;border-radius:10px;background:var(--hov);box-shadow:inset 0 0 0 1px var(--line);font-size:12.5px;transition:opacity var(--fast)}.att.busy{opacity:.5}
+.att img{width:34px;height:34px;border-radius:6px;object-fit:cover;flex:none}.att .ico{width:16px;height:16px;margin-left:5px;flex:none}.att>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.att button{border:0;background:none;color:var(--dim);cursor:pointer;min-width:28px;min-height:var(--tap);margin-right:-8px;flex:none}.composer.dropping .cpill{box-shadow:0 0 0 2px var(--accent),var(--shadow)}
 .composer textarea{display:block;width:100%;border:0;background:none;resize:none;outline:none;font-size:15px;line-height:1.5;height:auto;min-height:38px;max-height:min(260px,38vh);overflow-y:auto;overscroll-behavior:contain;padding:6px 10px 4px}.composer textarea::placeholder{color:var(--faint)}
 .ctl,.tog{appearance:none;border:0;border-radius:9px;min-height:min(var(--tap),30px);font-size:12.5px;color:var(--dim);cursor:pointer;background-color:transparent;transition:background-color var(--fast),color var(--fast),transform var(--fast)}
 .ctl{field-sizing:content;padding:3px 22px 3px 9px;max-width:220px;text-overflow:ellipsis;background-image:linear-gradient(45deg,transparent 50%,var(--faint) 50%),linear-gradient(135deg,var(--faint) 50%,transparent 50%);background-position:calc(100% - 11px) 55%,calc(100% - 7px) 55%;background-size:4px 4px;background-repeat:no-repeat}
@@ -493,7 +498,7 @@ input.f,select.f,textarea.f{background:var(--card);border-color:var(--line);bord
   .thread,#sext{padding-left:16px;padding-right:16px}.thread{padding-top:14px}
   .footbar{padding:0 10px calc(8px + var(--sab))}body.kb .footbar{padding-bottom:8px}
   .composer textarea{font-size:16px;min-height:44px;padding:10px 10px 8px}.send,.stopb{width:44px;height:44px}.cpill{border-radius:26px}
-  .composer:not(.open) .cpill{flex-direction:row;align-items:flex-end}.composer:not(.open) textarea{flex:1;min-width:0}.composer:not(.open) .crow{flex:none}.composer:not(.open) .crow>:not(.send,.stopb){display:none}
+  .composer:not(.open) .atts{display:none}.composer:not(.open) .cpill{flex-direction:row;align-items:flex-end}.composer:not(.open) textarea{flex:1;min-width:0}.composer:not(.open) .crow{flex:none}.composer:not(.open) .crow>:not(.send,.stopb){display:none}
   .copts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent)}.copts>*{flex:none}
   .composer.open .copts>*{animation:chipin var(--med) var(--ease) backwards}
   .ctl,.tog{min-height:44px}.crow .hint{display:none}.ctl{max-width:44vw}

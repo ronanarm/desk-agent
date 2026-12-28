@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -41,7 +42,7 @@ DB_PATH = DATA_DIR / "desk.db"
 REPORTS_DIR = DATA_DIR / "reports"
 
 # ---- execution ----------------------------------------------------------
-MAX_PARALLEL = int(_env("DESK_MAX_PARALLEL", "3"))
+MAX_PARALLEL = int(_env("DESK_MAX_PARALLEL", "0")) or sys.maxsize  # 0 = no limit
 TASK_TIMEOUT_SECS = int(_env("DESK_TASK_TIMEOUT_SECS", _env("CODE_TIMEOUT_SECS", "2700")))
 # A run that prints nothing for this long is wedged (longer than any single tool call); it is killed and resumed.
 TASK_STALL_SECS = int(_env("DESK_TASK_STALL_SECS", "1200"))  # 0 = off

@@ -8,20 +8,21 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any, Optional
 
 from loguru import logger
 
-from . import config, desk_context, plan_usage, projects_home, providers, settings_store, spaces
+from . import config, desk_context, plan_usage, projects_home, providers, settings_store, spaces, uploads
 from .db import TERMINAL, Database
 from .events import EventHub
 from .orchestrator import TaskOrchestrator, add_qa, recall_block
 
 def _folder_name(g: dict) -> str:
     """A short name for a goal's folder: a project it names, else its key words ("improve-performance-web-game")."""
-    text = f"{g['title']} {g['objective']}"
+    text = f"{g['title']} {uploads.plain(g['objective'])}"
     for p in desk_context.projects():
         if Path(p).name.lower() in text.lower():
             return Path(p).name
@@ -52,7 +53,7 @@ Tiers: fast (simple lookups/extraction) · standard (most work) · deep (hard re
 tricky code). Pick the cheapest tier that will succeed.
 
 Rules:
-- At most {max_parallel} independent tasks per step. Each prompt must be self-contained: executors
+- {max_parallel} independent tasks per step. Each prompt must be self-contained: executors
   cannot see your notes or other tasks, so include every fact, path and constraint they need.
 - Prefer few, broad tasks over many narrow ones (fold verification into the research task itself).
 - Never repeat work already done; build on results. Retry a failed task once at most, changed.
@@ -255,7 +256,7 @@ class Director:
             raise ValueError("empty goal")
         b = settings_store.get().get("budget", {})
         goal = await self.db.create_goal(
-            (title or objective.split("\n")[0])[:100], objective, criteria=criteria, workspace=workspace,
+            (title or uploads.plain(objective).split("\n")[0])[:100], objective, criteria=criteria, workspace=workspace,
             max_usd=float(max_usd if max_usd is not None else b.get("goal_usd", 5)),
             max_tasks=int(max_tasks if max_tasks is not None else b.get("goal_max_tasks", 40)),
             **({"meta": meta} if meta else {}),
@@ -513,7 +514,7 @@ class Director:
               " criteria are met, otherwise \"blocked\"." + (" An operator message that still needs work means \"blocked\";"
               " one that only needs an answer gets it in \"reply\"." if msgs else "")] if final else [])
             + (self._messages_block(g, msgs) if msgs else []) + ([recheck] if recheck else []))
-        system = SYSTEM.format(max_parallel=config.MAX_PARALLEL) + "\nRespond with JSON only."
+        system = SYSTEM.format(max_parallel="Any number of" if config.MAX_PARALLEL == sys.maxsize else f"At most {config.MAX_PARALLEL}") + "\nRespond with JSON only."
         # Reading what a person means takes more judgement than ticking off the next step of a plan.
         unread = bool(msgs) and msgs[-1]["id"] > int(g["meta"].get("acted_to", 0))
         tier = (g["meta"] or {}).get("director_tier") or ("standard" if unread else "fast")

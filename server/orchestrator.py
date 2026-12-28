@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import artifacts, config, desk_context, plan_usage, providers, settings_store, spaces, worktrees
+from . import artifacts, config, desk_context, plan_usage, providers, settings_store, spaces, uploads, worktrees
 from .db import TERMINAL, Database
 from .events import EventHub
 from .providers.base import RunResult, Stalled
@@ -314,13 +314,14 @@ class TaskOrchestrator:
         prompt = (prompt or "").strip()
         if not prompt:
             raise ValueError("empty objective")
+        words = uploads.plain(prompt)
         if kind in ("auto", "", None):
-            kind = classify(prompt)
+            kind = classify(words)
         if kind not in ("ask", "research", "code", "web"):
             raise ValueError(f"unknown kind {kind}")
         meta = dict(meta or {})
         if tier in ("auto", "", None):
-            tier = pick_tier(prompt, kind, cwd)
+            tier = pick_tier(words, kind, cwd)
         else:
             meta["requested_tier"] = tier
         if cwd:
@@ -339,7 +340,7 @@ class TaskOrchestrator:
         if kind == "web" and cwd:  # also follow-ups of threads filed as web before
             kind = "code"
         task = await self.db.create_task(
-            prompt, kind, tier=tier, provider=provider, title=(title or _title(prompt))[:120], goal_id=goal_id,
+            prompt, kind, tier=tier, provider=provider, title=(uploads.plain(title) or _title(words))[:120], goal_id=goal_id,
             cwd=cwd, session_id=resume, meta={**meta, "requested_provider": provider},
         )
         await self.db.log_event(task["id"], "queued", {"kind": kind, "tier": tier})
@@ -601,8 +602,12 @@ class TaskOrchestrator:
     async def _execute(self, rt: Runtime, task: dict) -> None:
         kind, tier = task["kind"], task["tier"]
         await self.refresh_caps()
+        attached = uploads.used(task["goal"])
         try:
             provider, model = providers.route(kind, tier, task["provider"])
+            if attached and (kind == "web" or not providers.full_harness(provider.name)):  # only an agent run can open files
+                kind = "code"
+                provider, model = providers.route(kind, tier, task["provider"])
         except providers.NoProvider as exc:
             held, why, until = plan_usage.blocked()
             if held:
@@ -640,7 +645,7 @@ class TaskOrchestrator:
         prompt = await self._prompt(task, contract)
         goal = await self.db.get_goal(task["goal_id"]) if task["goal_id"] else None
         earlier = [t["cwd"] for t in await self.db.list_tasks(60, goal_id=goal["id"], light=True)] if goal else []
-        dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or "", *earlier])
+        dirs = [d for d in dict.fromkeys([*desk_context.projects(), str(uploads.DIR), (goal or {}).get("workspace") or "", *earlier])
                 if d and d != cwd and Path(d).is_dir()]
         access = meta.get("access", "") if meta.get("access") in ACCESS else ""
         system = (FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")) + (AUTONOMY if goal else "") + (PLAN_NOTE if access == "plan" else "") + (INTENT if full or kind == "code" else "") + (APP + DEVICES if full else "")
@@ -691,7 +696,7 @@ class TaskOrchestrator:
                 limited += 1
                 providers.cool_down(provider.name, res.error)
                 await self.db.log_event(rt.id, "rate_limited", {"provider": provider.name, "error": res.error[:200]})
-                provider, spec.model = providers.route(kind, tier)
+                provider, spec.model = providers.route("code" if attached else kind, tier)
                 if full and not providers.full_harness(provider.name):  # the next executor has no desk tools: back to text lines
                     contract, prompt = CONTRACT, await self._prompt(task, CONTRACT)
                 spec.resume, spec.prompt = "", prompt
@@ -769,14 +774,14 @@ class TaskOrchestrator:
     async def _prompt(self, task: dict, contract: str = CONTRACT) -> str:
         """The task plus only the memory it needs: pinned profile facts + a few relevant recalls."""
         parts = [task["goal"]]
-        mem = await recall_block(self.db, task["goal"], task["goal_id"])
+        mem = await recall_block(self.db, uploads.plain(task["goal"]), task["goal_id"])
         if mem:
             parts.append(f"\nCONTEXT FROM MEMORY (may help, verify if critical):\n{mem}")
         if task["cwd"]:
             parts.append(f"\nWorking directory: {task['cwd']}")
             parts.append(worktrees.note(task["cwd"]))
             if spaces.is_personal(task["cwd"]):
-                parts.append(await spaces.context(task["goal"]))
+                parts.append(await spaces.context(uploads.plain(task["goal"])))
         missing = (task["meta"] or {}).get("missing_cwd")
         if missing:
             cands = (task["meta"] or {}).get("cwd_candidates") or []
@@ -785,7 +790,7 @@ class TaskOrchestrator:
                          " If the task needs the project, find it first (other folders, git remotes, ~/.claude/projects,"
                          " GitHub) and work there, and tell the operator where it is so they can fix the project in desk.")
         if not task["goal_id"]:  # the operator's own question: it may well be about desk's goals and tasks
-            parts.append(await desk_context.snapshot(self.db, task["goal"]))
+            parts.append(await desk_context.snapshot(self.db, uploads.plain(task["goal"])))
         return "\n".join(p for p in parts if p) + contract
 
     async def _complete(self, task_id: str, task: dict, summary: str, report: str, provider: str, model: str,

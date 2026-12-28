@@ -11,7 +11,7 @@ code work) up to a concurrency limit, and the card follows the session.
 interrupted by a restart counts as failed and gets its one retry. A card with `depends_on` waits until that card is `done`
 (review is not enough). Higher priority (0-2) starts first, then oldest.
 
-**Settings** (`backlog` in `data/config.json`): `max_parallel` 3 · `per_project` 2 (running cards per project) ·
+**Settings** (`backlog` in `data/config.json`): `max_parallel` 0 · `per_project` 0 (running cards per project; 0 = no limit) ·
 `paused` false · `auto_retry` true. Pause/resume the whole queue from the UI or the API.
 
 **API**

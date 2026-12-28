@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, artifact_site, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, worktrees
+from . import __version__, agents_hub, artifact_site, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, uploads, worktrees
 from . import ext, groups
 from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
@@ -408,31 +408,32 @@ async def _run_command(text: str, mode: str = "auto", kind: str = "auto", tier: 
     text = text.strip()
     if not text:
         raise HTTPException(400, "say something")
+    words = uploads.plain(text)
     routed = {}
     if route and not cwd:
         recent: dict[str, list[str]] = {}
         for t in await db.list_tasks(300, light=True):
             if not (t["meta"] or {}).get("parent") and (p := groups.scope(t["cwd"])):
                 recent.setdefault(p, []).append(t["title"] or t["goal"])
-        cwd, why = await spaces.pick(text, recent)
+        cwd, why = await spaces.pick(words, recent)
         routed = {"routed": {"cwd": cwd, "why": why}}
     if not (meta or {}).get("parent"):  # a new thread: file it under a task in its project
-        meta = {**(meta or {}), "group": group.strip()[:60] or groups.pick(text, await groups.existing(db, groups.scope(cwd)))}
+        meta = {**(meta or {}), "group": group.strip()[:60] or groups.pick(words, await groups.existing(db, groups.scope(cwd)))}
     if mode == "auto":
-        low = f" {text.lower()} "
+        low = f" {words.lower()} "
         mode = "goal" if any(h in low for h in GOAL_HINTS) else "task"
     meta = {**(meta or {}), **{k: v for k, v in (("access", access), ("model", model)) if v}}
     # every new thread in a git project gets its own worktree (and branch), so parallel sessions never edit the same checkout.
     # Keyword classification misses plain requests ("add a dark mode toggle"), so only web/research/explicit-ask are skipped.
-    if "parent" not in meta and cwd and worktrees.enabled() and (mode == "goal" or (mode != "ask" and kind != "ask" and (classify(text, cwd) if kind == "auto" else kind) not in ("web", "research"))):
-        if wt := await asyncio.to_thread(worktrees.ensure, groups.scope(cwd) or cwd, f"{groups.label(text)}-{uuid.uuid4().hex[:4]}"):
+    if "parent" not in meta and cwd and worktrees.enabled() and (mode == "goal" or (mode != "ask" and kind != "ask" and (classify(words, cwd) if kind == "auto" else kind) not in ("web", "research"))):
+        if wt := await asyncio.to_thread(worktrees.ensure, groups.scope(cwd) or cwd, f"{groups.label(words)}-{uuid.uuid4().hex[:4]}"):
             cwd, meta = wt["path"], {**meta, "worktree": wt}
     try:
         if mode == "goal":
             goal = await director.create(text.removeprefix("goal:").strip(), workspace=cwd, meta={k: meta[k] for k in ("group", "worktree") if k in meta} if meta else None)
             return {"type": "goal", "goal": goal, **routed}
         if mode == "ask" and kind == "auto":
-            kind = "research" if classify(text) == "research" else "ask"
+            kind = "research" if classify(words) == "research" else "ask"
         task = await orch.submit(text, kind=kind, tier=tier, provider=provider, cwd=cwd, meta=meta)
         return {"type": "task", "task": public(task), **routed}
     except ValueError as exc:
@@ -710,6 +711,26 @@ async def artifact_url(body: ArtifactLinkIn, request: Request) -> dict:
 @app.get("/api/tasks/{task_id}/events")
 async def task_events(task_id: str, limit: int = 200) -> dict:
     return {"events": await db.events_for(task_id, limit)}
+
+
+# ---- uploads ------------------------------------------------------------
+@app.post("/api/uploads")
+async def upload(name: str, request: Request) -> dict:
+    """The raw file as the body; returns the path to name in a message."""
+    try:
+        return await uploads.save(name, request.stream())
+    except uploads.TooLarge as exc:
+        raise HTTPException(413, str(exc))
+
+
+@app.get("/api/uploads/{ident}/{name}")
+async def uploaded(ident: str, name: str) -> Response:
+    f = uploads.resolve(ident, name)
+    if not f:
+        raise HTTPException(404, "no such file")
+    mime = artifacts.mime(f)
+    return FileResponse(f, media_type=mime, filename=f.name, content_disposition_type="inline" if mime.startswith("image/") else "attachment",
+                        headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"})
 
 
 # ---- goals --------------------------------------------------------------

@@ -190,7 +190,7 @@ document.addEventListener("click",a11ySoon);
 const typeable=el=>!!el?.matches?.("textarea,input:not([type=checkbox],[type=range],[type=radio],[type=button])");
 document.addEventListener("focusin",e=>{e.target.closest(".composer")?.classList.add("open");if(TOUCH&&typeable(e.target))document.body.classList.add("kb")});
 document.addEventListener("focusout",()=>setTimeout(()=>{if(!typeable(document.activeElement))document.body.classList.remove("kb")},200));
-document.addEventListener("click",e=>{const c=$("#dock .composer.open");if(c&&!e.target.closest(".composer,[data-fillp],[data-example],#ctx")&&!c.querySelector("textarea").value)c.classList.remove("open")});
+document.addEventListener("click",e=>{const c=$("#dock .composer.open");if(c&&!e.target.closest(".composer,[data-fillp],[data-example],#ctx")&&!c.querySelector("textarea").value&&!pending().length)c.classList.remove("open")});
 
 /* ---------- gestures ---------- */
 const markRead=id=>{const x=sess(id);if(!x)return;S.seen[id]=x.at;post("/api/seen",{id,at:x.at}).catch(()=>{});render()};

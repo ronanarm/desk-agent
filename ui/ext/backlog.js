@@ -48,7 +48,7 @@ function blHtml(){
   const C=BL.cards,day=new Date().setHours(0,0,0,0)/1000,paused=BL.cfg.paused;
   const todo=C.filter(c=>["todo","paused"].includes(c.status)),run=C.filter(c=>c.status==="running"),rev=C.filter(c=>["review","failed"].includes(c.status));
   const done=C.filter(c=>c.status==="done"&&c.finished_at>=day).sort((a,b)=>b.finished_at-a.finished_at);
-  const meta=[`${run.length}/${BL.cfg.max_parallel} running`,paused?"paused":""].filter(Boolean).join(" · ");
+  const meta=[`${run.length}${BL.cfg.max_parallel?`/${BL.cfg.max_parallel}`:""} running`,paused?"paused":""].filter(Boolean).join(" · ");
   return `<div class="bl" id="blBox"><div class="row" style="align-items:center"><h2 style="margin:0">Backlog</h2><span class="hint" style="margin-left:10px">${meta}</span><span class="spacer"></span>
       <button class="btn sm ghost" data-bl="${paused?"resume":"pause"}" data-id="-">${paused?"Resume queue":"Pause queue"}</button></div>
     <textarea class="f" id="blText" aria-label="New backlog tasks" rows="2" style="width:100%;margin-top:8px;resize:vertical" placeholder="One task per line. Enter to add, ⌘↵ to add and start"></textarea>
