@@ -371,13 +371,15 @@ async def ws_events(ws: WebSocket) -> None:
         await ws.close(code=4401)
         return
     await ws.accept()
-    await hub.register(ws)
+
+    async def snapshot() -> dict:
+        return {"type": "snapshot", "tasks": [public(t) for t in await orch.list(100)],
+                "goals": await db.list_goals(), "read": await db.seen_state()}
     try:
-        await ws.send_json({"type": "snapshot", "tasks": [public(t) for t in await orch.list(100)],
-                            "goals": await db.list_goals(), "read": await db.seen_state()})
+        await hub.register(ws, snapshot)
         while True:
             if (await ws.receive_text()).strip() == "ping":
-                await ws.send_json({"type": "pong"})
+                await hub.send(ws, {"type": "pong"})
     except WebSocketDisconnect:
         pass
     except Exception:  # noqa: BLE001
