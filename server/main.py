@@ -5,6 +5,8 @@ import asyncio
 import base64
 from urllib.parse import quote
 import functools
+import gzip
+import hashlib
 import hmac
 import html
 import json
@@ -252,7 +254,7 @@ def _actions(task: dict) -> tuple[list, str]:
 app = FastAPI(title="Desk Agent", version=__version__, lifespan=lifespan)
 ext.load(app, _ctx())
 app.include_router(setup_router)
-app.add_middleware(GZipMiddleware, minimum_size=1500)
+app.add_middleware(GZipMiddleware, minimum_size=1500, compresslevel=5)  # 9 costs several times the CPU for a few percent
 
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -1601,21 +1603,41 @@ async def reply_submit(kind: str, ident: str, request: Request, sig: str = "") -
 
 
 # ---- UI -------------------------------------------------------------------
+_shell: dict[tuple, tuple[tuple, str, bytes, bytes]] = {}  # files -> (their versions, etag, body, gzipped body)
+
+
+def _ui(request: Request, mime: str, *files: Path) -> Response:
+    """Part of the app shell. The browser and the service worker revalidate every file on each launch, so an unchanged
+    one is a 304, and a changed one is read and compressed once instead of per request."""
+    ver = tuple((s.st_mtime_ns, s.st_size) for s in (f.stat() for f in files))
+    hit = _shell.get(files)
+    if not hit or hit[0] != ver:
+        body = files[0].read_bytes() if len(files) == 1 else "\n".join(f"/* {f.name} */\n{f.read_text()}" for f in files).encode()
+        packed = gzip.compress(body, 9) if not mime.startswith("image/png") else b""
+        hit = _shell[files] = (ver, hashlib.sha256(body).hexdigest()[:24], body, packed)
+    _, tag, body, packed = hit
+    headers = {"Cache-Control": "no-cache", "ETag": f'"{tag}"', "Vary": "Accept-Encoding"}
+    if tag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
+    if packed and "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(packed, media_type=mime, headers={**headers, "Content-Encoding": "gzip"})
+    return Response(body, media_type=mime, headers=headers)
+
+
 @app.get("/ext.js")
-async def ext_js() -> Response:
+async def ext_js(request: Request) -> Response:
     """The browser halves of the extensions (ui/ext/*.js), as one script."""
-    parts = [f"/* {f.name} */\n{f.read_text()}" for f in sorted((UI_DIR / "ext").glob("*.js"))]
-    return Response("\n".join(parts), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    return _ui(request, "text/javascript", *sorted((UI_DIR / "ext").glob("*.js")))
 
 
 @app.get("/")
-async def index() -> FileResponse:
-    return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+async def index(request: Request) -> Response:
+    return _ui(request, "text/html", UI_DIR / "index.html")
 
 
 @app.get("/setup")
-async def setup_page() -> FileResponse:
-    return FileResponse(UI_DIR / "setup.html", headers={"Cache-Control": "no-cache"})
+async def setup_page(request: Request) -> Response:
+    return _ui(request, "text/html", UI_DIR / "setup.html")
 
 
 PWA = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/icon-192.png": "image/png",
@@ -1627,8 +1649,8 @@ APP = {"/tokens.css": "text/css", "/app.css": "text/css", "/gestures.js": "text/
 
 def _file_route(folder: str, path: str, mime: str) -> None:
     @app.get(path, include_in_schema=False)
-    async def _serve() -> FileResponse:
-        return FileResponse(UI_DIR / folder / path[1:], media_type=mime, headers={"Cache-Control": "no-cache"})
+    async def _serve(request: Request) -> Response:
+        return _ui(request, mime, UI_DIR / folder / path[1:])
 
 
 for _p, _m in PWA.items():
