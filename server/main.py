@@ -826,8 +826,7 @@ async def delete_memory(mem_id: int) -> dict:
 @app.get("/api/agents")
 async def list_agents(days: float = 14, limit: int = 40) -> dict:
     ours = await db.session_ids()  # sessions the desk itself started are already in Tasks
-    agents = await asyncio.to_thread(agents_hub.list_agents, days, limit + len(ours))
-    return {"agents": [a for a in agents if a["id"] not in ours][:limit]}
+    return {"agents": (await asyncio.to_thread(agents_hub.list_agents, days, limit, ours))[:limit]}
 
 
 class CloudIn(BaseModel):
@@ -1437,7 +1436,7 @@ async def suggest_projects() -> dict:
     have = {str(Path(p).expanduser()) for p in settings_store.get().get("projects", [])}
     home = str(Path.home())
     seen: dict[str, None] = {}
-    for sess in claude_sessions.scan(days=90, limit=200):
+    for sess in await asyncio.to_thread(claude_sessions.scan, 90, 200):  # may read hundreds of transcripts
         if sess.cwd and sess.cwd not in have and sess.cwd != home and Path(sess.cwd).is_dir():
             seen[sess.cwd] = None
     return {"folders": [f.replace(home, "~", 1) for f in list(seen)[:8]]}
