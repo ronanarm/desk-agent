@@ -123,13 +123,13 @@ async function api(path,opts={}){
 const post=(p,b={})=>api(p,{method:"POST",body:b});
 
 /* ---------- markdown (escape first, then a safe subset) ---------- */
-// The open thread is rebuilt on every streamed step, so what was rendered before is kept (the least recently used goes first).
-const mdKept=new Map();
 function md(src){
   src=String(src||"");let h=mdKept.get(src);
   if(h===undefined)h=mdRender(src);else mdKept.delete(src);
   mdKept.set(src,h);if(mdKept.size>800)mdKept.delete(mdKept.keys().next().value);
   return h}
+// The open thread is rebuilt on every streamed step, so what was rendered before is kept (the least recently used goes first).
+const mdKept=new Map();
 function mdRender(src){
   const blocks=[];
   src=src.replace(/```(\w*)\n?([\s\S]*?)```/g,(_,l,c)=>{blocks.push(`<pre><code>${esc(c.replace(/\n$/,""))}</code></pre>`);return`\u0000${blocks.length-1}\u0000`});
