@@ -39,22 +39,35 @@ def pick(text: str, groups: dict[str, list[str]]) -> str:
     return best if score >= MIN_SHARED else label(text)
 
 
-def scope(folder: str) -> str:
-    """The project a folder belongs to ('' for General/scratch)."""
+def _roots() -> list[str]:
+    return [str(Path(p).expanduser()) for p in settings_store.get().get("projects", [])] + [str(spaces.personal_dir())]
+
+
+def scope(folder: str, roots: list[str] | None = None) -> str:
+    """The project a folder belongs to ('' for General/scratch). Pass _roots() when asking for many folders."""
     if not folder:
         return ""
     f = str(Path(folder).expanduser())
-    roots = [str(Path(p).expanduser()) for p in settings_store.get().get("projects", [])] + [str(spaces.personal_dir())]
+    roots = _roots() if roots is None else roots
     hits = [r for r in roots if f == r or f.startswith(r.rstrip("/") + "/")]
     return max(hits, key=len) if hits else ""
 
 
+async def by_project(db: Any) -> dict[str, list[tuple[str, dict]]]:
+    """{project: (kind, row) for every thread in it, oldest first}."""
+    roots, out = _roots(), {}
+    for t in await db.list_tasks(1000, light=True):
+        if not t.get("goal_id") and not (t["meta"] or {}).get("parent"):
+            out.setdefault(scope(t["cwd"], roots), []).append(("task", t))
+    for g in await db.list_goals(500):
+        out.setdefault(scope(g["workspace"], roots), []).append(("goal", g))
+    for rows in out.values():
+        rows.sort(key=lambda x: x[1]["created_at"])
+    return out
+
+
 async def threads(db: Any, project: str) -> list[tuple[str, dict]]:
-    """(kind, row) for every thread in a project, oldest first."""
-    out = [("task", t) for t in await db.list_tasks(1000, light=True)
-           if not t.get("goal_id") and not (t["meta"] or {}).get("parent") and scope(t["cwd"]) == project]
-    out += [("goal", g) for g in await db.list_goals(500) if scope(g["workspace"]) == project]
-    return sorted(out, key=lambda x: x[1]["created_at"])
+    return (await by_project(db)).get(project, [])
 
 
 def _title(kind: str, row: dict) -> str:
@@ -62,8 +75,12 @@ def _title(kind: str, row: dict) -> str:
 
 
 async def existing(db: Any, project: str) -> dict[str, list[str]]:
+    return _known(await threads(db, project))
+
+
+def _known(rows: list[tuple[str, dict]]) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for kind, row in await threads(db, project):
+    for kind, row in rows:
         if g := (row["meta"] or {}).get("group"):
             out.setdefault(g, []).append(_title(kind, row))
     return out
@@ -80,14 +97,10 @@ async def assign(db: Any, kind: str, row: dict, group: str = "") -> str:
 
 async def backfill(db: Any) -> int:
     """Sort threads from before groups existed, oldest first so later ones join earlier groups."""
-    n, seen = 0, set()
-    for t in await db.list_tasks(1000, light=True):
-        seen.add(scope(t["cwd"]))
-    for g in await db.list_goals(500):
-        seen.add(scope(g["workspace"]))
-    for project in seen:
-        known = await existing(db, project)
-        for kind, row in await threads(db, project):
+    n = 0
+    for rows in (await by_project(db)).values():
+        known = _known(rows)
+        for kind, row in rows:
             if (row["meta"] or {}).get("group"):
                 continue
             name = pick(_title(kind, row), known)
