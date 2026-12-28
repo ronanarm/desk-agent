@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.testclient import TestClient
 
-from server import config, orchestrator, providers, uploads
+from server import config, orchestrator, providers, settings_store, uploads
 from server.ext import backlog
 
 BLOCK = "\n\nAttached files (open them with your file tools):\n- {}"
@@ -86,7 +86,9 @@ def test_no_limit_by_default(monkeypatch):
     assert asyncio.run(go()) is False
 
 
-def test_backlog_starts_every_card(client):
+def test_backlog_starts_every_card(client, monkeypatch):
+    # projects left by other tests would send each card through the mock's 1.5 s "which project is this?" call first
+    monkeypatch.setitem(settings_store.get(), "projects", [])
     for i in range(6):
         client.post("/api/backlog", json={"prompt": f"SLOW_ME job {i}", "project": ""}).raise_for_status()
     peak = 0
