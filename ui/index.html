@@ -332,9 +332,12 @@ function answered(type,id,res){
   render();if(S.drawer?.id===id)refreshDrawer(true);
 }
 /* Questions asked along the way and their answers, as chat turns. */
-const qaHtml=it=>((it.meta||{}).qa||[]).map(x=>x.by==="director"
+const qaHtml=it=>((it.meta||{}).qa||[]).map(x=>x.by==="reply"?`<div class="a"><div class="mh">Director · ${ago(x.at)}</div><div class="md">${md(x.a)}</div></div>`
+  :!x.q?`<div class="u">${esc(x.a)}</div>`:x.by==="director"
   ?`<div class="a"><div class="mh">Asked · the director answered for you · ${ago(x.at)}</div><div class="md">${esc(x.q)}</div><div class="hint">↳ ${esc(x.a)}</div></div>`
   :`<div class="a"><div class="mh">${it.objective!==undefined?"The director asked":"Asked you"} · ${ago(x.at)}</div><div class="md">${esc(x.q)}</div></div><div class="u">${esc(x.a)}</div>`).join("");
+/* A finished goal's answer to the operator's last message: shown as the result, in place of the old report. */
+const goalReply=g=>{const x=((g.meta||{}).qa||[]).at(-1);return g.status==="done"&&x?.by==="reply"?x:null};
 function goalAnswer(g){
   const gf=goalFiles(g.id),thought=(g.meta||{}).last_thought,running=tasks().filter(t=>t.goal_id===g.id&&ACTIVE.includes(t.status));
   const state={active:"Working",blocked:"Needs you",paused:"Paused",done:"Done",cancelled:"Cancelled",failed:"Failed"}[g.status]||g.status;
@@ -343,15 +346,15 @@ function goalAnswer(g){
   if(g.status==="active")body=`<div class="think"><b class="spk"></b><span>${esc(running[0]?(running[0].title||running[0].goal).slice(0,100):thought||"Planning the next step…")}</span></div>`;
   else if(g.status==="blocked")body=`<div class="ask">${esc(g.question)}</div>`;
   else if(g.status==="paused")body=`<div class="ask">${esc(g.question||"Paused.")}<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${(g.question||"").startsWith("Budget")?" & extend budget":""}</button></div></div>`;
-  else{const rep=g.report||(g.has_report&&S.rep[g.id]);  // the live list leaves reports out; loadGoalEv brings it
-    body=rep?`<div class="md clamp">${md(rep)}</div><button class="link" data-open-goal="${g.id}">Read full report</button>`:`<div class="md">${md(thought||"Finished.")}</div>`}
+  else{const rep=g.report||(g.has_report&&S.rep[g.id]),said=goalReply(g),more=`<button class="link" data-open-goal="${g.id}">Read full report</button>`;  // the live list leaves reports out; loadGoalEv brings it
+    body=said?`<div class="md">${md(said.a)}</div>${g.report||g.has_report?more:""}`:rep?`<div class="md clamp">${md(rep)}</div>${more}`:`<div class="md">${md(thought||"Finished.")}</div>`}
   return `<div class="a">${head}${body}${artCards(gf)}</div>`;
 }
 S.gev={};S.rep={};
 function goalThreadHtml(g){
   const ev=(S.gev[g.id]||[]).filter(e=>e.kind==="director"&&e.payload.thought),gt=tasks().filter(t=>t.goal_id===g.id);
   const steps=ev.map(e=>[e.at,`<div class="stp"><b>${esc(e.payload.thought)}</b>${e.payload.tasks?.length?`<small>→ ${e.payload.tasks.map(esc).join(" · ")}</small>`:""}<small>${ago(e.at)}</small></div>`]);
-  const qa=((g.meta||{}).qa||[]).map(x=>[x.at,qaHtml({objective:1,meta:{qa:[x]}})]);
+  const qa=((g.meta||{}).qa||[]).filter(x=>x!==goalReply(g)).map(x=>[x.at,qaHtml({objective:1,meta:{qa:[x]}})]);
   const ag=gt.slice().sort((a,b)=>a.created_at-b.created_at),run=ag.filter(t=>ACTIVE.includes(t.status));
   const agents=ag.length?`<div class="mh" style="margin-top:12px">Agents · ${run.length} running · ${ag.length} total</div><div class="agents">${ag.slice(-12).reverse().map(t=>`<button class="ag" data-open-task="${t.id}"><span class="dot ${dotFor(t.status)}"></span><span class="an2">${esc(t.title||t.goal)}</span><span class="am">${esc(t.kind)} · ${esc(t.provider||"queued")}${t.model?" · "+esc(t.model):""}${t.cost_usd?" · "+money(t.cost_usd):""}</span></button>`).join("")}</div>`:"";
   const mixed=[...steps,...qa].sort((a,b)=>a[0]-b[0]).map(i=>i[1]).join("");

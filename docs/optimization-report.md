@@ -84,8 +84,8 @@ All seven are done on `desk/desk-agent-s-done-7b12`, which also contains the 16 
 | 6 | The browser view re-downloaded events every 3 s | It asks only for events after the last one it has |
 | 7 | A cron with day-of-month and weekday needed both | Either fires, as in standard cron. The live desk had no schedules when checked |
 
-Tests: `tests/test_findings.py` and two in `tests/test_ui_browser.py`. Python 3.11 with Chromium: 294 passed.
-The CI command on Python 3.10: 260 passed, 5 skipped.
+Tests: `tests/test_findings.py` and two in `tests/test_ui_browser.py`. Python 3.11 with Chromium: 301 passed (with `origin/main` at `72e9e68` merged in).
+The CI command on Python 3.10 and 3.12 runs on pull request 25.
 
 One full run early in this work hung and was stopped. It did not recur in 14 further runs with stack dumps armed, and
 the cause is unknown.

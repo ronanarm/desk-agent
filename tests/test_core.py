@@ -179,14 +179,20 @@ def test_director_never_runs_two_steps_at_once(client):
         await asyncio.sleep(0.6)
         return await real(*a, **k)
 
-    director._decide = slow
+    publish = director._publish
+
+    async def slow_publish(gid):  # a scheduler tick lands between saving the goal and its first step
+        await asyncio.sleep(0.4)
+        await publish(gid)
+
+    director._decide, director._publish = slow, slow_publish
     try:
         g = client.post("/api/goals", json={"objective": "BAD_TASK slow planner", "max_usd": 1}).json()
         wait_for(lambda: calls)
         time.sleep(1.0)  # several scheduler ticks (0.2 s in tests) land while the planner is thinking
         assert len(calls) == 1
     finally:
-        director._decide = real
+        director._decide, director._publish = real, publish
         client.post(f"/api/goals/{g['id']}/cancel")
 
 
@@ -1797,3 +1803,102 @@ def test_desk_tools_outlast_claudes_idle_abort():
     from server import desk_context, orchestrator
     cfg = json.loads(open(desk_context.mcp_config("t1")).read())
     assert cfg["mcpServers"]["desk"]["timeout"] > orchestrator.ASK_WAIT * 1000
+
+
+# ---- follow-ups to an autopilot goal are acted on or answered, never just "done" ----
+
+def _goal(client, gid):
+    return client.get(f"/api/goals/{gid}").json()
+
+
+def _finished_goal(client, **kw):
+    g = client.post("/api/goals", json={"objective": "learn about widgets", "max_usd": 1, **kw}).json()
+    return wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "done" and x, timeout=15)
+
+
+def _script_director(monkeypatch, *decisions):
+    """The planner returns these in turn (the last one repeats); gives back the prompts it was sent."""
+    from server.providers.base import RunResult
+    prompts = []
+
+    async def complete(prompt, system="", **k):
+        prompts.append(prompt)
+        d = decisions[min(len(prompts), len(decisions)) - 1]
+        d = await d() if callable(d) else d
+        return RunResult(text=json.dumps({"thought": "t", "notes": "n", "tasks": [], **d}), model="mock")
+    monkeypatch.setattr(providers, "complete", complete)
+    return prompts
+
+
+def _replies(g):
+    return [x["a"] for x in g["meta"].get("qa", []) if x["by"] == "reply"]
+
+
+def _follow_up(client, gid, text):
+    client.post(f"/api/goals/{gid}/answer", json={"reply": text})
+    return wait_for(lambda: (x := _goal(client, gid))["status"] == "done" and _replies(x) and x, timeout=15)
+
+
+def test_a_planner_that_only_says_done_cannot_drop_a_follow_up(client):
+    g = _finished_goal(client)  # the mock planner says "done" to everything once a task has finished
+    after = _follow_up(client, g["id"], "merge all the branches")
+    assert len(after["tasks"]) == len(g["tasks"]) + 1
+    task = max(after["tasks"], key=lambda t: t["created_at"])
+    assert "merge all the branches" in task["goal"] and task["kind"] == "code" and task["status"] == "completed"
+    assert _replies(after) == [task["summary"]]
+
+
+def test_a_follow_up_question_is_answered(client, monkeypatch):
+    g = _finished_goal(client)
+    prompts = _script_director(monkeypatch, {"status": "done", "reply": "Everything but captions."})
+    after = _follow_up(client, g["id"], "is there anything you didn't deliver")
+    assert _replies(after) == ["Everything but captions."] and len(after["tasks"]) == len(g["tasks"])
+    assert after["report"] == g["report"]  # the reply doesn't wipe the report
+    assert "NOTHING DONE ABOUT IT YET] is there anything you didn't deliver" in prompts[0] and "LAST REPORT" in prompts[0]
+    assert "YOU JUST CHOSE" in prompts[1]  # finishing without work gets a second look
+    prompts.clear()
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": "why not captions?"})
+    wait_for(lambda: len(prompts) == 2 and _goal(client, g["id"])["status"] == "done")
+    earlier, now = prompts[0].split("EARLIER CONVERSATION")[1].split("LAST REPORT")
+    assert "You: Everything but captions." in earlier and "why not captions?" not in earlier and "why not captions?" in now
+    prompts.clear()
+    client.post(f"/api/goals/{g['id']}/resume")
+    wait_for(lambda: prompts and _goal(client, g["id"])["status"] == "done")
+    assert "OPERATOR MESSAGES" not in prompts[0]  # answered: it isn't brought up again
+
+
+def test_the_second_look_starts_the_work_a_follow_up_asked_for(client, monkeypatch):
+    g = _finished_goal(client)
+    prompts = _script_director(monkeypatch, {"status": "done", "reply": "Merging is your call."},
+                               {"status": "continue", "reply": "Merging now.", "tasks": [{"title": "merge", "kind": "code", "prompt": "merge them"}]},
+                               {"status": "done", "reply": "Merged."})
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": "merge all the branches"})
+    after = wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "done" and len(_replies(x)) == 2 and x, timeout=15)
+    assert _replies(after) == ["Merging now.", "Merged."] and len(prompts) == 3
+    assert "tasks were started after this one" in prompts[2]
+
+
+def test_a_message_sent_while_the_director_is_planning_is_not_lost(client, monkeypatch):
+    from server import main
+    g = _finished_goal(client)
+
+    async def written_mid_plan():
+        await main.director.answer(g["id"], "and also tidy the readme")
+        return {"status": "done", "reply": "First answered."}
+    prompts = _script_director(monkeypatch, {"status": "done", "reply": "x"}, written_mid_plan, {"status": "done", "reply": "Both answered."})
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": "is it finished?"})
+    after = wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "done" and _replies(x) and x, timeout=15)
+    assert _replies(after) == ["Both answered."]
+    assert "is it finished?" in prompts[2] and "and also tidy the readme" in prompts[2]
+    assert [x["a"] for x in after["meta"]["qa"] if x["by"] == "you"] == ["is it finished?", "and also tidy the readme"]
+
+
+def test_a_follow_up_past_the_budget_says_so(client):
+    g = _finished_goal(client)
+    client.patch(f"/api/goals/{g['id']}", json={"max_usd": 0})
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": "add a dark theme"})
+    p = wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "paused" and x)
+    assert p["question"].startswith("Budget reached") and "hasn't been dealt with" in p["question"] and p["report"] == g["report"]
+    client.post(f"/api/goals/{g['id']}/resume")  # extends the budget; the message is still waiting
+    after = wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "done" and x, timeout=15)
+    assert any("add a dark theme" in t["goal"] for t in after["tasks"])

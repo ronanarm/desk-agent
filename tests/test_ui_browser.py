@@ -345,6 +345,22 @@ def test_phone_session_menu_keeps_every_header_action(phone):
         assert label in text
 
 
+def test_a_goal_follow_up_shows_the_directors_reply(phone):
+    """A follow-up to a finished goal ends in an answer to it, not in the old report and an empty question."""
+    gid = phone.js("post('/api/goals',{objective:'Learn about sprockets',max_usd:1}).then(g=>g.id)")
+    phone.until(f"S.goals['{gid}']?.status==='done'")
+    phone.js(f"setView('session','{gid}')")
+    phone.js(f"post('/api/goals/{gid}/answer',{{reply:'compare the two sizes'}})")
+    phone.until(f"S.goals['{gid}'].status==='done'&&goalReply(S.goals['{gid}'])")
+    phone.until("[...document.querySelectorAll('.u')].some(e=>e.textContent==='compare the two sizes')")
+    phone.until("[...document.querySelectorAll('.a .md')].at(-1)?.textContent.includes('Mock answer')")
+    text = phone.js("document.body.innerText")
+    assert "The director asked" not in text and "Read full report" in text
+    phone.shot("goal-follow-up")
+    phone.js("setView('home')")  # a page still showing the goal would fetch it again once it's gone
+    phone.js(f"api('/api/goals/{gid}',{{method:'DELETE'}})")
+
+
 def test_library_work_by_tapping(phone):
     """Goals, runs, memory, backlog and schedules: every button does its job on a phone."""
     p = phone.p

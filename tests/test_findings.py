@@ -76,6 +76,13 @@ def test_changes_made_at_once_to_one_thread_are_all_kept(tmp_path):
     with_db(tmp_path, go)
 
 
+def test_a_long_follow_up_to_a_goal_is_still_read_once_compressed(tmp_path):
+    async def go(db):
+        await db.log_event("g", "operator", {"reply": "please fix this " * 300, "open": True})
+        assert (await db.open_messages("g"))[0]["reply"] == "please fix this " * 300
+    with_db(tmp_path, go)
+
+
 def test_the_goal_list_for_live_clients_leaves_out_reports_and_notes(tmp_path):
     async def go(db):
         await db.create_goal("g", "do it", report="r" * 9000, notes="n" * 3000)

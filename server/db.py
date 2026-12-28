@@ -454,6 +454,15 @@ class Database:
         )).fetchall()
         return [{"id": r["id"], "kind": r["kind"], "payload": _unpack(r["payload"]), "at": r["created_at"]} for r in reversed(rows)]
 
+    async def open_messages(self, goal_id: str, after: int = 0) -> list[dict]:
+        """What the operator wrote to a goal that hasn't been dealt with yet, oldest first. Kept as events, so
+        a planning step that is saving its own state at the same moment can't overwrite a message."""
+        rows = await (await self.conn.execute(
+            "SELECT id, payload, created_at FROM events WHERE task_id=? AND kind='operator' AND id>? ORDER BY id", (goal_id, after)
+        )).fetchall()
+        out = [{**_unpack(r["payload"]), "id": r["id"], "at": r["created_at"]} for r in rows]
+        return [m for m in out if m.get("open")]
+
     async def steps_for(self, task_ids: list[str], limit: int = 400) -> dict[str, list[dict]]:
         """The live-transcript steps of these turns (the latest `limit` per turn)."""
         out: dict[str, list[dict]] = {}
