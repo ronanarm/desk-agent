@@ -165,7 +165,8 @@ def status() -> list[dict]:
     out = []
     for p in registry().values():
         ok, why = available(p)
-        out.append({**p.info(), "available": ok, "detail": why, "enabled": p.name not in disabled, "models": models_for(p)})
+        out.append({"name": p.name, "label": p.label, "modes": list(p.modes), "resumable": p.resumable,  # not info(): it would probe again
+                    "available": ok, "detail": why, "enabled": p.name not in disabled, "models": models_for(p)})
     return out
 
 

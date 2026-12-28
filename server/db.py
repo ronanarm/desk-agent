@@ -1,10 +1,12 @@
 """SQLite persistence: goals, tasks, a compact event log and FTS5 memory. WAL, one connection."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
 import uuid
+import zlib
 from typing import Any, Optional
 
 import aiosqlite
@@ -63,6 +65,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id, created_at);
+-- a session's turns are found through meta.parent (see session_turns)
+CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.parent') END);
 
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,8 +132,19 @@ MIGRATIONS = {
     },
 }
 
+PARENT = "CASE WHEN json_valid(t.meta) THEN json_extract(t.meta, '$.parent') END"  # must match idx_tasks_parent to use it
+LIVE = ("queued", "running", "waiting_for_human")
 TERMINAL = ("completed", "failed", "cancelled")
+PACK_OVER = 1024  # event payloads longer than this are stored compressed; most of the log is tool output
 STOP_WORDS = set("a an and are as at be by for from has have how i in is it of on or that the this to was what when where which who why will with you your me my".split())
+
+
+def _pack(text: str) -> str | bytes:
+    return zlib.compress(text.encode()) if len(text) > PACK_OVER else text
+
+
+def _unpack(payload: str | bytes) -> Any:
+    return json.loads(zlib.decompress(payload) if isinstance(payload, bytes) else payload)
 
 
 def new_id() -> str:
@@ -145,9 +160,11 @@ class Database:
     def __init__(self, path: Optional[str] = None):
         self.path = path or str(config.DB_PATH)
         self._conn: Optional[aiosqlite.Connection] = None
+        self._meta_lock = asyncio.Lock()
 
     async def connect(self) -> None:
         config.ensure_dirs()
+        self._meta_lock = asyncio.Lock()  # a restart may run on a new event loop
         self._conn = await aiosqlite.connect(self.path)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA journal_mode=WAL")
@@ -162,7 +179,33 @@ class Database:
         await self._conn.execute("UPDATE tasks SET billing=CASE WHEN provider='mock' THEN 'free' WHEN provider LIKE 'api:%' THEN 'api'"
                                  " ELSE 'subscription' END WHERE billing='' AND provider!=''")
         await self._conn.execute("INSERT OR IGNORE INTO seen (id, at) VALUES ('_base', ?)", (time.time(),))
+        # spend totals run on every scheduler tick and dashboard poll; this answers them without reading whole task rows
+        # (after the migrations, because old databases gain `billing` there)
+        await self._conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_spend ON tasks(created_at, billing, cost_usd)")
         await self._conn.commit()
+        await self._pack_old_events()
+
+    async def _pack_old_events(self) -> None:
+        """Compress the step log written before payloads were packed, once, and give the space back to the disk."""
+        if (await (await self.conn.execute("PRAGMA user_version")).fetchone())[0] >= 1:
+            return
+        last, packed = 0, 0
+        while True:
+            rows = await (await self.conn.execute(
+                "SELECT id, payload FROM events WHERE id>? AND typeof(payload)='text' AND length(payload)>? ORDER BY id LIMIT 500",
+                (last, PACK_OVER))).fetchall()
+            if not rows:
+                break
+            await self.conn.executemany("UPDATE events SET payload=? WHERE id=?", [(_pack(r["payload"]), r["id"]) for r in rows])
+            await self.conn.commit()
+            last, packed = rows[-1]["id"], packed + len(rows)
+        await self.conn.execute("PRAGMA user_version=1")
+        await self.conn.commit()
+        if packed:
+            try:
+                await self.conn.execute("VACUUM")
+            except aiosqlite.OperationalError:  # another process has the file open: the free pages get reused instead
+                pass
 
     async def close(self) -> None:
         if self._conn:
@@ -182,6 +225,13 @@ class Database:
         return _row(r) if r else None
 
     async def _update(self, table: str, row_id: str, fields: dict[str, Any]) -> None:
+        """`meta` may be a function of the current meta. Use that to change it: the read and the write then happen
+        together, so two changes made at once can't overwrite each other."""
+        if callable(fields.get("meta")):
+            async with self._meta_lock:
+                row = await self._one(f"SELECT meta FROM {table} WHERE id=?", (row_id,))
+                await self._update(table, row_id, {**fields, "meta": fields["meta"](dict(row["meta"] or {}) if row else {})})
+            return
         if "meta" in fields and isinstance(fields["meta"], dict):
             fields["meta"] = json.dumps(fields["meta"])
         fields["updated_at"] = time.time()
@@ -211,7 +261,7 @@ class Database:
         return await self._one("SELECT * FROM tasks WHERE id=?", (task_id,))
 
     async def list_tasks(self, limit: int = 50, goal_id: Optional[str] = None, light: bool = False) -> list[dict]:
-        cols = "*" if not light else ", ".join(c for c in TASK_COLS if c != "result") + ", (result != '') AS has_report"
+        cols = "*" if not light else LIGHT_COLS
         if goal_id is not None:
             return await self._all(f"SELECT {cols} FROM tasks WHERE goal_id=? ORDER BY created_at DESC LIMIT ?", (goal_id, limit))
         return await self._all(f"SELECT {cols} FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,))
@@ -221,7 +271,20 @@ class Database:
         return await self._all(f"SELECT * FROM tasks WHERE status IN ({q}) ORDER BY created_at", statuses)
 
     async def unfinished(self) -> list[dict]:
-        return await self._all("SELECT * FROM tasks WHERE status NOT IN (?,?,?)", TERMINAL)
+        return await self._all("SELECT * FROM tasks WHERE status IN (?,?,?)", LIVE)
+
+    async def session_turns(self, root_id: str) -> list[dict]:
+        """A session's turns, oldest first: the root task and everything that follows from it through meta.parent."""
+        rows = await self._all(
+            f"WITH RECURSIVE s(id) AS (SELECT ? UNION SELECT t.id FROM s CROSS JOIN tasks t ON {PARENT}=s.id)"
+            f" SELECT {LIGHT_COLS} FROM tasks WHERE id IN (SELECT id FROM s) AND goal_id='' ORDER BY created_at", (root_id,))
+        if any(r["id"] == root_id and r["meta"].get("parent") for r in rows):
+            return []  # a follow-up turn, not a session
+        return rows
+
+    async def results_for(self, task_ids: list[str]) -> dict[str, str]:
+        q = ",".join("?" * len(task_ids))
+        return {r["id"]: r["result"] for r in await self._all(f"SELECT id, result FROM tasks WHERE id IN ({q})", tuple(task_ids))}
 
     async def stats(self) -> dict:
         since = time.time() - 86400
@@ -313,8 +376,10 @@ class Database:
     async def get_goal(self, goal_id: str) -> Optional[dict]:
         return await self._one("SELECT * FROM goals WHERE id=?", (goal_id,))
 
-    async def list_goals(self, limit: int = 100) -> list[dict]:
-        return await self._all("SELECT * FROM goals ORDER BY (status='active') DESC, updated_at DESC LIMIT ?", (limit,))
+    async def list_goals(self, limit: int = 100, light: bool = False) -> list[dict]:
+        """`light` leaves out the report and the director's notes (long, and only shown once a goal is opened)."""
+        cols = LIGHT_GOAL_COLS if light else "*"
+        return await self._all(f"SELECT {cols} FROM goals ORDER BY (status='active') DESC, updated_at DESC LIMIT ?", (limit,))
 
     async def due_goals(self, now: float) -> list[dict]:
         return await self._all("SELECT * FROM goals WHERE status='active' AND next_run_at<=?", (now,))
@@ -378,15 +443,16 @@ class Database:
     async def log_event(self, task_id: str, kind: str, payload: dict[str, Any] | None = None) -> None:
         await self.conn.execute(
             "INSERT INTO events (task_id, kind, payload, created_at) VALUES (?,?,?,?)",
-            (task_id, kind, json.dumps(payload or {}), time.time()),
+            (task_id, kind, _pack(json.dumps(payload or {})), time.time()),
         )
         await self.conn.commit()
 
-    async def events_for(self, task_id: str, limit: int = 100) -> list[dict]:
+    async def events_for(self, task_id: str, limit: int = 100, after: int = 0) -> list[dict]:
+        """The latest `limit` events, oldest first; `after` skips those up to an id the caller already has."""
         rows = await (await self.conn.execute(
-            "SELECT kind, payload, created_at FROM events WHERE task_id=? ORDER BY id DESC LIMIT ?", (task_id, limit)
+            "SELECT id, kind, payload, created_at FROM events WHERE task_id=? AND id>? ORDER BY id DESC LIMIT ?", (task_id, after, limit)
         )).fetchall()
-        return [{"kind": r["kind"], "payload": json.loads(r["payload"]), "at": r["created_at"]} for r in reversed(rows)]
+        return [{"id": r["id"], "kind": r["kind"], "payload": _unpack(r["payload"]), "at": r["created_at"]} for r in reversed(rows)]
 
     async def open_messages(self, goal_id: str, after: int = 0) -> list[dict]:
         """What the operator wrote to a goal that hasn't been dealt with yet, oldest first. Kept as events, so
@@ -394,23 +460,21 @@ class Database:
         rows = await (await self.conn.execute(
             "SELECT id, payload, created_at FROM events WHERE task_id=? AND kind='operator' AND id>? ORDER BY id", (goal_id, after)
         )).fetchall()
-        out = [{**json.loads(r["payload"]), "id": r["id"], "at": r["created_at"]} for r in rows]
+        out = [{**_unpack(r["payload"]), "id": r["id"], "at": r["created_at"]} for r in rows]
         return [m for m in out if m.get("open")]
 
     async def steps_for(self, task_ids: list[str], limit: int = 400) -> dict[str, list[dict]]:
         """The live-transcript steps of these turns (the latest `limit` per turn)."""
-        if not task_ids:
-            return {}
-        q = ",".join("?" * len(task_ids))
-        rows = await self._all(f"SELECT task_id, payload FROM events WHERE kind='step' AND task_id IN ({q}) ORDER BY id", tuple(task_ids))
         out: dict[str, list[dict]] = {}
-        for r in rows:
-            out.setdefault(r["task_id"], []).append(json.loads(r["payload"]))
-        return {k: v[-limit:] for k, v in out.items()}
+        for tid in task_ids:
+            rows = await self._all("SELECT payload FROM events WHERE task_id=? AND kind='step' ORDER BY id DESC LIMIT ?", (tid, limit))
+            if rows:
+                out[tid] = [_unpack(r["payload"]) for r in reversed(rows)]
+        return out
 
     # ---- memory ---------------------------------------------------------
     async def remember(self, text: str, kind: str = "fact", source: str = "", goal_id: str = "", pinned: bool = False) -> int:
-        text = (text or "").strip()
+        text = (text or "").strip()[:4000]  # cut before the duplicate check, or a long text never matches its stored copy
         if not text:
             return 0
         dup = await self._one("SELECT id FROM memories WHERE text=?", (text,))
@@ -418,7 +482,7 @@ class Database:
             return int(dup["id"])
         cur = await self.conn.execute(
             "INSERT INTO memories (kind, text, source, goal_id, pinned, created_at) VALUES (?,?,?,?,?,?)",
-            (kind, text[:4000], source, goal_id, int(pinned), time.time()),
+            (kind, text, source, goal_id, int(pinned), time.time()),
         )
         await self.conn.commit()
         return int(cur.lastrowid or 0)
@@ -473,6 +537,9 @@ TASK_COLS = (
     "result", "question", "answer", "session_id", "cwd", "cost_usd", "billing", "tokens_in", "tokens_out", "meta",
     "created_at", "updated_at", "started_at", "finished_at",
 )
+LIGHT_COLS = ", ".join(c for c in TASK_COLS if c != "result") + ", (result != '') AS has_report"
+LIGHT_GOAL_COLS = ("id, title, objective, criteria, status, workspace, question, max_usd, max_tasks, spent_usd, task_count,"
+                   " steps, next_run_at, meta, created_at, updated_at, (report != '') AS has_report")
 
 
 def _row(row: aiosqlite.Row) -> dict:

@@ -371,8 +371,13 @@ class BrowserSession:
     async def record_start(self) -> str:
         if self.recorder:
             return "already recording"
-        self.recorder = PageRecorder(self.page)
-        await self.recorder.start()
+        rec = PageRecorder(self.page)
+        try:
+            await rec.start()
+        except BaseException:
+            rec.discard()
+            raise
+        self.recorder = rec
         return "recording"
 
     async def record_stop(self, path: str = "") -> dict:

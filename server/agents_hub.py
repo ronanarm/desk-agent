@@ -7,15 +7,16 @@ from __future__ import annotations
 import sqlite3
 import time
 from pathlib import Path
+from typing import Collection
 
 from server import claude_sessions, config
 
 _cache: dict[str, tuple[float, list[dict]]] = {}
 
 
-def _claude(days: float, limit: int) -> list[dict]:
+def _claude(days: float, limit: int, skip: Collection[str] = ()) -> list[dict]:
     out = []
-    for s in claude_sessions.scan(days=days, limit=limit):
+    for s in claude_sessions.scan(days=days, limit=limit, skip=skip):
         out.append({
             "source": "claude", "id": s.session_id, "title": s.first_prompt or "(untitled)", "cwd": s.cwd,
             "project": s.project, "updated_at": s.ended, "turns": s.turns, "last": s.last_reply,
@@ -68,15 +69,18 @@ def _cloud(days: float, limit: int) -> list[dict]:
              "last": "Claude Code on the web"} for c in settings_store.get().get("cloud_sessions", [])]
 
 
-def list_agents(days: float = 14, limit: int = 40) -> list[dict]:
-    key = f"{days}:{limit}"
-    hit = _cache.get(key)
-    if hit and time.time() - hit[0] < 20:
+def list_agents(days: float = 14, limit: int = 40, skip: Collection[str] = ()) -> list[dict]:
+    """The newest `limit` sessions, without the ids in `skip` (desk's own runs)."""
+    key, now = f"{days}:{limit}:{len(skip)}", time.time()
+    for k in [k for k, v in _cache.items() if now - v[0] >= 20]:
+        _cache.pop(k, None)
+    if hit := _cache.get(key):
         return hit[1]
     out: list[dict] = []
-    for fn in (_cloud, _claude, _codex, _antigravity):
+    more = limit + len(skip)  # these sources can't filter, so ask for enough to have `limit` left
+    for fn in (_cloud, lambda d, _: _claude(d, limit, skip), _codex, _antigravity):
         try:
-            out += fn(days, limit)
+            out += [a for a in fn(days, more) if a["id"] not in skip]
         except Exception:  # noqa: BLE001 — one broken source must not hide the others
             pass
     out.sort(key=lambda a: a["updated_at"] or 0, reverse=True)

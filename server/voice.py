@@ -11,6 +11,7 @@ import asyncio
 import io
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 import httpx
@@ -26,6 +27,7 @@ from . import briefing, config, providers, settings_store
 from .director import parse_json
 
 RATE = 16000
+_LISTENER = ThreadPoolExecutor(1, "wake")  # one thread: the detectors keep state between frames
 OUT_RATE = 24000
 # Selectable in setup. Remote ones speak the OpenAI /audio/speech API, so any compatible server
 # (Qwen3-TTS, Kokoro-FastAPI, openedai-speech, the bundled cloned-voice service) fits "custom".
@@ -310,6 +312,10 @@ class Voice:
             asyncio.create_task(s.speak(text, chime="alert"))
 
 
+async def _off_loop(fn: Any, *args: Any) -> Any:
+    return await asyncio.get_running_loop().run_in_executor(_LISTENER, fn, *args)
+
+
 class Session:
     """One browser tab's microphone. States: sleeping → listening → thinking → speaking."""
 
@@ -378,7 +384,10 @@ class Session:
         if self.state != "listening":
             if not cfg.get("wake", True):
                 return
-            score = max(self.wake.predict(x).values())
+            # the models run on their own thread, so listening never holds up the server
+            score = max((await _off_loop(self.wake.predict, x)).values())
+            if self.state == "listening":  # the button was pressed meanwhile
+                return
             if score >= float(cfg.get("threshold", 0.5)) and time.time() - self.last_wake > 2:
                 self.last_wake = time.time()
                 self.wake.reset()
@@ -393,7 +402,10 @@ class Session:
                 await self.ptt_release()
             return
         dur = len(x) / RATE
-        if self.vad.predict(x, frame_size=640) > 0.5:
+        speech = await _off_loop(self.vad.predict, x, 640)
+        if self.state != "listening":
+            return
+        if speech > 0.5:
             self.heard += dur
             self.silence = 0.0
         else:

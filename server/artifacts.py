@@ -9,8 +9,10 @@ import re
 from collections import deque
 from pathlib import Path
 
-SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache", ".idea", "target", ".pytest_cache"}
-SKIP_EXT = {".pyc", ".pyo", ".log", ".lock", ".sqlite", ".db", ".DS_Store"}
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache", ".idea", "target", ".pytest_cache",
+             ".desk-worktrees"}  # other sessions' checkouts inside a project: their work isn't this run's
+SKIP_EXT = {".pyc", ".pyo", ".log", ".lock", ".sqlite", ".db"}
+SKIP_FILES = {".DS_Store"}
 MAX_FILES = 60_000
 MAX_ARTIFACTS = 40
 MAX_BYTES = 50_000_000  # bundled single-file apps (an editor with its data inlined) run well past a few MB
@@ -30,21 +32,23 @@ def csp(origin: str) -> str:
 
 
 def snapshot(root: str) -> dict[str, tuple[float, int]]:
+    """{relative path: (mtime, size)}. Runs before and after every agent run, on whole projects, so it sticks to
+    scandir and string work: no Path objects or relpath per file."""
     out: dict[str, tuple[float, int]] = {}
-    base = Path(root)
-    if not root or not base.is_dir():
+    if not root or not os.path.isdir(root):
         return out
-    queue = deque([base])  # breadth first: past the cap, deep toolchains go unscanned, not the folders the work lands in
+    queue = deque([(root, "")])  # breadth first: past the cap, deep toolchains go unscanned, not the folders the work lands in
     while queue and len(out) < MAX_FILES:
+        folder, prefix = queue.popleft()
         try:
-            with os.scandir(queue.popleft()) as it:
+            with os.scandir(folder) as it:
                 for e in it:
                     if e.is_dir(follow_symlinks=False):
                         if e.name not in SKIP_DIRS:
-                            queue.append(Path(e.path))
-                    elif e.is_file(follow_symlinks=False) and Path(e.name).suffix not in SKIP_EXT:
+                            queue.append((e.path, f"{prefix}{e.name}{os.sep}"))
+                    elif e.name not in SKIP_FILES and os.path.splitext(e.name)[1] not in SKIP_EXT and e.is_file(follow_symlinks=False):
                         st = e.stat()
-                        out[os.path.relpath(e.path, base)] = (st.st_mtime, st.st_size)
+                        out[prefix + e.name] = (st.st_mtime, st.st_size)
         except OSError:
             continue
     return out

@@ -156,7 +156,14 @@ const post=(p,b={})=>api(p,{method:"POST",body:b});
 
 /* ---------- markdown (escape first, then a safe subset) ---------- */
 function md(src){
-  src=String(src||"");const blocks=[];
+  src=String(src||"");let h=mdKept.get(src);
+  if(h===undefined)h=mdRender(src);else mdKept.delete(src);
+  mdKept.set(src,h);if(mdKept.size>800)mdKept.delete(mdKept.keys().next().value);
+  return h}
+// The open thread is rebuilt on every streamed step, so what was rendered before is kept (the least recently used goes first).
+const mdKept=new Map();
+function mdRender(src){
+  const blocks=[];
   src=src.replace(/```(\w*)\n?([\s\S]*?)```/g,(_,l,c)=>{blocks.push(`<pre><code>${esc(c.replace(/\n$/,""))}</code></pre>`);return`\u0000${blocks.length-1}\u0000`});
   let h=esc(src);
   // Links become placeholders first so generated HTML is never re-scanned by another pattern.
@@ -185,15 +192,18 @@ function md(src){
 }
 
 /* ---------- live events ---------- */
+// Keep what a request returned, unless a live update already brought something newer: a quick task can finish before
+// the reply to the request that started it arrives, and would go back to "queued" for good.
+function put(kind,x){const o=S[kind][x.id];return S[kind][x.id]=o&&o.updated_at>x.updated_at?o:{...o,...x}}
 function connect(){
   const proto=location.protocol==="https:"?"wss":"ws";
-  const ws=new WebSocket(`${proto}://${location.host}/ws/events${token()?"?token="+encodeURIComponent(token()):""}`);S.ws=ws;
+  const ws=new WebSocket(`${proto}://${location.host}/ws/events${token()?"?token="+encodeURIComponent(token()):""}`);S.ws=ws;ws._heard=Date.now();
   ws.onopen=()=>{$("#conn").textContent="live";netState(true);if(S.pageBuild)refreshExecs();ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
-  ws.onclose=e=>{clearInterval(ws._ping);$("#conn").textContent="reconnecting…";netState(e.code===4401);if(e.code===4401){showLogin(S.loginMode||"token");return}S.wsT=setTimeout(connect,1500)};
-  ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);if(m.read){S.seen=m.read.seen;S.seenBase=m.read.base}S.loaded=true;render()}
-    else if(m.type==="task"){S.tasks[m.task.id]=m.task;if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
-    else if(m.type==="goal"){S.goals[m.goal.id]=m.goal;schedule()}
+  ws.onclose=e=>{clearInterval(ws._ping);if(ws!==S.ws)return;$("#conn").textContent="reconnecting…";netState(e.code===4401);if(e.code===4401){showLogin(S.loginMode||"token");return}S.wsT=setTimeout(connect,1500)};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);ws._heard=Date.now();if(ws!==S.ws)return;
+    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);if(m.read){S.seen=m.read.seen;S.seenBase=m.read.base}S.loaded=true;S.trAt={};render()}  // steps sent while we were away are only in the transcript
+    else if(m.type==="task"){put("tasks",m.task);if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
+    else if(m.type==="goal"){put("goals",m.goal);schedule()}
     else if(m.type==="deleted"){forget(m.ids)}
     else if(m.type==="seen"){S.seen[m.id]=Math.max(S.seen[m.id]||0,m.at);schedule()}
     else if(m.type==="ext"){hooks("ws",m)}
@@ -203,6 +213,10 @@ function connect(){
     else if(m.type==="attention"){toast(m.body);notify(m.title,m.body)}
   };
 }
+// A phone that slept often holds a socket that is dead but still says "open". Ask when the page comes back, and
+// connect again if nothing answers, instead of showing stale sessions until the network stack notices.
+function checkSocket(){const ws=S.ws;if(!ws||ws.readyState!==1)return;const t=Date.now();ws.send("ping");
+  setTimeout(()=>{if(S.ws===ws&&ws.readyState===1&&ws._heard<t){clearInterval(ws._ping);ws.close();$("#conn").textContent="reconnecting…";connect()}},5000)}
 // Live updates wait while a finger is on the screen (and briefly after): replacing the element you just
 // tapped means the tap focuses nothing, which on a phone looks like "can't type here".
 S.touchUntil=0;
@@ -252,7 +266,10 @@ const navSpaces=()=>[...spaces(),...(pTasks("").length||pGoals("").length||(S.vi
 // a project's subfolders count too: new sessions run in a worktree at <project>/.desk-worktrees/<name>
 const inProj=(cwd,p)=>{if(!cwd||!p)return false;const n=p.replace(/^~\//,"").replace(/\/+$/,""),c=cwd.replace(/\/+$/,"");
   return c===n||c.endsWith("/"+n)||(n.startsWith("/")?c.startsWith(n+"/"):c.includes("/"+n+"/"))};
-const projOf=cwd=>spaces().filter(p=>inProj(cwd,p)).sort((a,b)=>b.length-a.length)[0]||"";
+// Asked for every task, in every space, on every update: remembered until the list of projects changes.
+let _projOf=new Map(),_projKey;
+function projOf(cwd){const L=spaces(),k=L.join("\n");if(k!==_projKey){_projKey=k;_projOf=new Map()}
+  let p=_projOf.get(cwd);if(p===undefined)_projOf.set(cwd,p=L.filter(p=>inProj(cwd,p)).sort((a,b)=>b.length-a.length)[0]||"");return p}
 const pTasks=p=>tasks().filter(t=>projOf(t.cwd)===p);
 const pGoals=p=>goals().filter(g=>projOf(g.workspace)===p);
 const pAttn=p=>pTasks(p).filter(t=>t.status==="waiting_for_human").length+pGoals(p).filter(g=>["blocked","paused"].includes(g.status)).length;
@@ -361,11 +378,11 @@ function goalAnswer(g){
   if(g.status==="active")body=`<div class="think"><b class="spk"></b><span>${esc(running[0]?(running[0].title||running[0].goal).slice(0,100):thought||"Planning the next step…")}</span></div>`;
   else if(g.status==="blocked")body=`<div class="ask">${esc(g.question)}</div>`;
   else if(g.status==="paused")body=`<div class="ask">${esc(g.question||"Paused.")}<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${(g.question||"").startsWith("Budget")?" & extend budget":""}</button></div></div>`;
-  else if(goalReply(g))body=`<div class="md">${md(goalReply(g).a)}</div>${g.report?`<button class="link" data-open-goal="${g.id}">Read full report</button>`:""}`;
-  else body=g.report?`<div class="md clamp">${md(g.report)}</div><button class="link" data-open-goal="${g.id}">Read full report</button>`:`<div class="md">${md(thought||"Finished.")}</div>`;
+  else{const rep=g.report||(g.has_report&&S.rep[g.id]),said=goalReply(g),more=`<button class="link" data-open-goal="${g.id}">Read full report</button>`;  // the live list leaves reports out; loadGoalEv brings it
+    body=said?`<div class="md">${md(said.a)}</div>${g.report||g.has_report?more:""}`:rep?`<div class="md clamp">${md(rep)}</div>${more}`:`<div class="md">${md(thought||"Finished.")}</div>`}
   return `<div class="a">${head}${body}${artCards(gf)}</div>`;
 }
-S.gev={};
+S.gev={};S.rep={};
 function goalThreadHtml(g){
   const ev=(S.gev[g.id]||[]).filter(e=>e.kind==="director"&&e.payload.thought),gt=tasks().filter(t=>t.goal_id===g.id);
   const steps=ev.map(e=>[e.at,`<div class="stp"><b>${esc(e.payload.thought)}</b>${e.payload.tasks?.length?`<small>→ ${e.payload.tasks.map(esc).join(" · ")}</small>`:""}<small>${ago(e.at)}</small></div>`]);
@@ -377,7 +394,7 @@ function goalThreadHtml(g){
 }
 async function loadGoalEv(id){
   const g=S.goals[id];if(!g||S.gev[id+"@"]===g.updated_at)return;S.gev[id+"@"]=g.updated_at;
-  try{const r=await api("/api/goals/"+id);S.gev[id]=r.events||[];if(S.view==="session"&&S.sess===id)sessRefresh()}catch{}}
+  try{const r=await api("/api/goals/"+id);S.gev[id]=r.events||[];S.rep[id]=r.report;if(S.view==="session"&&S.sess===id)sessRefresh()}catch{}}
 
 
 const trow=x=>{const L=x.last,sub=x.g?(x.attn&&x.r.question?x.r.question:(x.r.meta||{}).last_thought||x.r.objective):x.attn?L.question:["failed","cancelled"].includes(L.status)?L.summary||L.status:L.summary||(x.busy?S.progress[L.id]||"Working…":"");
@@ -609,7 +626,7 @@ async function sendNew(tid){
   try{const body={text:withFiles(text,F),mode:o.auto?"goal":"task",route:sp==="auto",cwd:sp==="auto"?"":sp,provider:prov||"",tier:tier||"auto",access:o.access==="full"?"":o.access};hooks("newBody",body,o);
     const r=await post("/api/command",body);
     c.value="";c.style.height="auto";setDraft(k,"");dropFiles(k,F);o.auto=false;
-    const it=r.goal||r.task;if(r.goal)S.goals[it.id]=it;else{S.tasks[it.id]=it;folderNotice(it)}
+    const it=r.goal||r.task;if(r.goal)put("goals",it);else{put("tasks",it);folderNotice(it)}
     if(r.routed?.why)toast(`→ ${pname(projOf(r.goal?it.workspace:it.cwd))} (${r.routed.why})`);setView("session",it.id)}
   catch(e){toast(e.message)}finally{if($("#ssend"))$("#ssend").disabled=false}}
 
@@ -636,7 +653,7 @@ async function runSlash(text,c){
     case"model":c.value="";$("#cAgent")?.focus();try{$("#cAgent")?.showPicker()}catch{}return true;
     case"autopilot":if(!arg){c.value="";const t=$("#cAuto");if(t){t.click();toast(curOpt().auto?"Autopilot on":"Autopilot off")}else toast("Type /autopilot <goal>");return true}
       if(uploading())return true;const F=pending(),k=draftKey();
-      try{const r=await post("/api/command",{text:withFiles(arg,F),mode:"goal",cwd:x?(x.g?x.r.workspace:x.last.cwd):(curOpt().proj==="auto"?"":curOpt().proj),route:!x&&curOpt().proj==="auto"});c.value="";dropFiles(k,F);S.goals[r.goal.id]=r.goal;setView("session",r.goal.id)}catch(e){toast(e.message)}return true;
+      try{const r=await post("/api/command",{text:withFiles(arg,F),mode:"goal",cwd:x?(x.g?x.r.workspace:x.last.cwd):(curOpt().proj==="auto"?"":curOpt().proj),route:!x&&curOpt().proj==="auto"});c.value="";dropFiles(k,F);put("goals",r.goal);setView("session",r.goal.id)}catch(e){toast(e.message)}return true;
     case"fork":if(!x||x.g)return toast("Open a session to fork it"),true;c.value="";await forkTurn(x.last.id,arg);return true;
     case"stop":c.value="";if(x)await stopSess(x.id);return true;
     case"retry":c.value="";if(x&&!x.g)await retryTurn(x.last.id);return true;
@@ -667,13 +684,17 @@ function toolLabel(input){let v=input;try{v=JSON.parse(input)}catch{}
 const toolName=n=>{const m=/^mcp__(.+?)__(.+)$/.exec(n||"");return m?`<span class="tn">${esc(m[2])}</span><span class="tsv">${esc(m[1])}</span>`:`<span class="tn">${esc(n)}</span>`};
 const prettyProg=s=>String(s||"").replace(/mcp__[\w-]+?__/g,"");
 const prettyIn=input=>{try{return JSON.stringify(JSON.parse(input),null,2)}catch{return String(input||"")}};
+// A step never changes once it arrived, so its label and formatted input are worked out once.
+const stepKept=new WeakMap();
+function stepParts(x,cwd){let p=stepKept.get(x);if(!p||p.cwd!==cwd)stepKept.set(x,p={cwd,input:esc(prettyIn(x.input)),
+  label:esc(toolLabel(x.input).replace(/\s+/g," ").split((cwd||"\0")+"/").join("").split(cwd||"\0").join(".").replace(/file:\/\//g,"").slice(0,200))});return p}
 function stepsHtml(t){
   const L=S.steps[t.id]||[];if(!L.length)return"";const live=ACTIVE.includes(t.status),res={};L.forEach(x=>{if(x.t==="result")res[x.id]=x});
   const lastTxt=live?-1:L.map(x=>x.t).lastIndexOf("text"),final=(S.res[t.id]||"").trim();
   const items=L.map((x,i)=>{
     if(x.t==="text")return i===lastTxt||x.text.trim()===final?"":`<div class="sx txt md">${md(x.text)}</div>`;
-    if(x.t!=="tool")return"";const r=res[x.id],st=r?(r.err?"bad":"ok"):live?"run":"";
-    return `<details class="sx tool ${st}" data-dk="${t.id}:${i}" ${dOpen(t.id+":"+i,false)}><summary>${toolName(x.name)}<span class="ti2">${esc(toolLabel(x.input).replace(/\s+/g," ").split((t.cwd||"\0")+"/").join("").split(t.cwd||"\0").join(".").replace(/file:\/\//g,"").slice(0,200))}</span><span class="ts2 ${st}">${st==="ok"?"✓":st==="bad"?"✗":st==="run"?"…":""}</span></summary><pre>${esc(prettyIn(x.input))}</pre>${r?`<pre class="${r.err?"err":""}">${esc(r.out||"(no output)")}</pre>`:""}</details>`}).join("");
+    if(x.t!=="tool")return"";const p=stepParts(x,t.cwd),r=res[x.id],st=r?(r.err?"bad":"ok"):live?"run":"";
+    return `<details class="sx tool ${st}" data-dk="${t.id}:${i}" ${dOpen(t.id+":"+i,false)}><summary>${toolName(x.name)}<span class="ti2">${p.label}</span><span class="ts2 ${st}">${st==="ok"?"✓":st==="bad"?"✗":st==="run"?"…":""}</span></summary><pre>${p.input}</pre>${r?`<pre class="${r.err?"err":""}">${esc(r.out||"(no output)")}</pre>`:""}</details>`}).join("");
   const n=L.filter(x=>x.t==="tool").length,d=(t.meta||{}).duration_s;
   return items?`<details class="act" data-dk="act:${t.id}" ${dOpen("act:"+t.id,live)}><summary>${t.status==="waiting_for_human"?"Waiting for you · ":live?`<span class="sg run"></span>Working · `:""}${n} step${n===1?"":"s"}${!live&&d?" · "+dur(d):""}</summary>${items}</details>`:"";
 }
@@ -750,13 +771,13 @@ async function sendSession(now){
       if(o.access!==base.access)body.access=o.access;
       if(o.agent!==base.agent&&o.agent){const[p,t]=o.agent.split("|");body.provider=p;body.tier=t}
       const r=await post(`/api/sessions/${x.id}/send`,body);
-      if(r.task)S.tasks[r.task.id]=r.task;else if(r.answered)answered("task",r.answered.id,r.answered);else if(r.queued)toast(now?"Interrupting…":"Queued: sends when this turn ends");}
+      if(r.task)put("tasks",r.task);else if(r.answered)answered("task",r.answered.id,r.answered);else if(r.queued)toast(now?"Interrupting…":"Queued: sends when this turn ends");}
     const cc=$("#scmd")||c;cc.value="";cc.style.height="auto";setDraft(k,"");dropFiles(k,F);render();scrollEnd();
   }catch(e){toast(e.message)}finally{if($("#ssend"))$("#ssend").disabled=false}
 }
 async function stopSess(id){try{const r=await post(`/api/sessions/${id}/stop`);toast(r.stopped?"Stopped":"Nothing running")}catch(e){toast(e.message)}}
-async function forkTurn(tid,text){try{const t=await post(`/api/tasks/${tid}/fork`,{text:text||"Continue from here."});S.tasks[t.id]=t;toast("Forked into a new session");setView("session",t.id)}catch(e){toast(e.message)}}
-async function retryTurn(tid){try{const t=await post(`/api/tasks/${tid}/retry`);S.tasks[t.id]=t;render(true)}catch(e){toast(e.message)}}
+async function forkTurn(tid,text){try{const t=await post(`/api/tasks/${tid}/fork`,{text:text||"Continue from here."});put("tasks",t);toast("Forked into a new session");setView("session",t.id)}catch(e){toast(e.message)}}
+async function retryTurn(tid){try{const t=await post(`/api/tasks/${tid}/retry`);put("tasks",t);render(true)}catch(e){toast(e.message)}}
 const newSess=(p)=>{S.opt.new={...newOpt(),...(p!==undefined?{proj:p}:{})};setView("session","new")};
 /* ---------- recurring tasks ---------- */
 const CRON_LABEL={"0 * * * *":"Hourly","0 9 * * *":"Daily 09:00","0 9 * * 1-5":"Weekdays 09:00","0 9 * * 1":"Mondays 09:00"};
@@ -835,8 +856,19 @@ const swapIn=patchHTML;
    transcript doesn't lay out again on every streamed step. */
 function patchList(el,html){if(el._h===html)return true;if(editing(el))return false;
   const t=document.createElement("template");t.innerHTML=html;const next=[...t.content.childNodes];
-  next.forEach((n,i)=>{const o=el.childNodes[i];if(!o)el.append(n);else if(!o.isEqualNode(n))o.replaceWith(n)});
-  while(el.childNodes.length>next.length)el.lastChild.remove();el._h=html;return true}
+  morph(el,next);el._h=html;return true}
+// Change only what differs, however deep: a running turn gains a step without its earlier ones being drawn again.
+const alike=(a,b)=>!!a&&a.nodeName===b.nodeName&&(a.nodeType!==1||a.dataset.dk===b.dataset.dk&&a.classList[0]===b.classList[0]);
+function morph(el,next){
+  next.forEach((n,i)=>{let o=el.childNodes[i];
+    if(o&&!alike(o,n)&&alike(o.nextSibling,n)){o.remove();o=el.childNodes[i]}
+    if(!alike(o,n))el.insertBefore(n,o||null);
+    else if(o.nodeType!==1){if(o.nodeValue!==n.nodeValue)o.nodeValue=n.nodeValue}
+    else if(!o.isEqualNode(n)){
+      for(const a of [...o.attributes])if(!n.hasAttribute(a.name))o.removeAttribute(a.name);
+      for(const a of n.attributes)if(o.getAttribute(a.name)!==a.value)o.setAttribute(a.name,a.value);
+      morph(o,[...n.childNodes])}});
+  while(el.childNodes.length>next.length)el.lastChild.remove()}
 function patchThread(th,h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;if(th._h!==h&&patchList(th,h)&&near)scrollEnd()}
 function softRender(){paintUsage();if(S.view==="sessions")paintSessions();if(S.view==="project")projRefresh();if(S.view==="session")sessRefresh();if($("#live")&&S.view==="home")homeRefresh();if(S.view==="tasks")swapIn($("#taskList"),taskListHtml());if(S.view==="goals")swapIn($("#goalList"),goalListHtml())}
 
@@ -922,7 +954,7 @@ function goalsView(page,full){
   <h2>All goals</h2><div class="cards" id="goalList">${goalListHtml()}</div>`;
   $("#gGo").onclick=async()=>{const objective=$("#gObj").value.trim();if(!objective)return toast("Describe the goal");
     try{const g=await post("/api/goals",{objective,criteria:$("#gCrit").value.trim(),workspace:$("#gWs").value.trim(),max_usd:+$("#gUsd").value,max_tasks:+$("#gMax").value});
-      S.goals[g.id]=g;$("#gObj").value="";openGoal(g.id);render(true)}catch(e){toast(e.message)}};
+      put("goals",g);$("#gObj").value="";openGoal(g.id);render(true)}catch(e){toast(e.message)}};
 }
 
 let taskFilter="all";
@@ -1183,16 +1215,16 @@ async function drawTask(id){
     ${fold("tact","Activity",`<div class="log" id="evlog">${ev.events.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)}${e.payload.text?": "+esc(e.payload.text):e.payload.summary?": "+esc(e.payload.summary):e.payload.provider?`: ${esc(e.payload.provider)} ${esc(e.payload.model||"")}`:e.payload.q?": "+esc(e.payload.q)+(e.payload.a?" → "+esc(e.payload.a):""):e.payload.reply?": "+esc(e.payload.reply):""}</div>`).join("")}</div>`)}`)){_drawerKey="";return}
   const log=$("#evlog");log.scrollTop=log.scrollHeight;
   $("#dx").onclick=closeDrawer;
-  $$("[data-task-act]").forEach(b=>b.onclick=async()=>{try{const r=await post(`/api/tasks/${id}/${b.dataset.taskAct}`);S.tasks[r.id]=r;if(r.id!==id)openTask(r.id);else refreshDrawer(true)}catch(e){toast(e.message)}});
+  $$("[data-task-act]").forEach(b=>b.onclick=async()=>{try{const r=await post(`/api/tasks/${id}/${b.dataset.taskAct}`);put("tasks",r);if(r.id!==id)openTask(r.id);else refreshDrawer(true)}catch(e){toast(e.message)}});
   if($("#copyRep"))$("#copyRep").onclick=()=>navigator.clipboard.writeText(t.result).then(()=>toast("Copied"));
   if($("#dAnsGo")){const go=async()=>{const v=$("#dAns").value.trim();if(!v)return;try{answered("task",id,await post(`/api/tasks/${id}/answer`,{reply:v}));toast("Sent")}catch(x){toast(x.message)}};$("#dAnsGo").onclick=go;onEnter($("#dAns"),go);autoFocus($("#dAns"))}
-  if($("#fuGo")){const go=async()=>{const v=$("#fu").value.trim();if(!v)return;const r=await post(`/api/tasks/${id}/followup`,{text:v});S.tasks[r.id]=r;openTask(r.id)};$("#fuGo").onclick=go;onEnter($("#fu"),go)}
+  if($("#fuGo")){const go=async()=>{const v=$("#fu").value.trim();if(!v)return;const r=await post(`/api/tasks/${id}/followup`,{text:v});put("tasks",r);openTask(r.id)};$("#fuGo").onclick=go;onEnter($("#fu"),go)}
   if($("#watch"))$("#watch").onclick=()=>watchBrowser(id);
 }
 function watchBrowser(id){
   const box=$("#brw");box.innerHTML=`<div class="section browser"><h3>Live browser — click to interact</h3><img id="brImg" alt="browser"><div class="answer"><input class="f" id="brTxt" placeholder="Type into the page… (Enter sends keys)"><button class="btn" id="brDone">I've logged in — continue</button></div></div>`;
   const img=$("#brImg");let on=true;
-  const tick=async()=>{if(!on||S.drawer?.id!==id)return;try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${token()?"&token="+encodeURIComponent(token()):""}`);if(r.ok)img.src=URL.createObjectURL(await r.blob());else{on=false;box.innerHTML='<div class="hint">Browser closed.</div>';return}}catch{}setTimeout(tick,1200)};tick();
+  const tick=async()=>{if(!on||S.drawer?.id!==id)return;try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${token()?"&token="+encodeURIComponent(token()):""}`);if(r.ok){const b=await r.blob();URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b)}else{on=false;box.innerHTML='<div class="hint">Browser closed.</div>';return}}catch{}setTimeout(tick,1200)};tick();
   img.onclick=e=>{const b=img.getBoundingClientRect();post(`/api/tasks/${id}/browser`,{action:"click",x:(e.clientX-b.left)*img.naturalWidth/b.width,y:(e.clientY-b.top)*img.naturalHeight/b.height})};
   $("#brTxt").onkeydown=e=>{if(e.key==="Enter"){post(`/api/tasks/${id}/browser`,{action:"type",text:e.target.value}).then(()=>post(`/api/tasks/${id}/browser`,{action:"key",key:"Enter"}));e.target.value=""}};
   $("#brDone").onclick=()=>post(`/api/tasks/${id}/browser`,{action:"done_login"}).then(()=>toast("Continuing"));
@@ -1376,7 +1408,7 @@ function threadMenu(id){
     {label:"Delete…",danger:true,run:()=>deleteThread(r)}].filter(x=>x||x===null)}
 function agentMenu(t){return[{label:"Details",run:()=>openTask(t.id)},S.goals[t.goal_id]&&{label:"Open goal",run:()=>setView("session",t.goal_id)},
   ACTIVE.includes(t.status)&&{label:"Stop",run:()=>stopTasks([t])},
-  ["failed","cancelled"].includes(t.status)&&{label:"Retry",run:async()=>{try{S.tasks[t.id]=await post(`/api/tasks/${t.id}/retry`);render(true)}catch(e){toast(e.message)}}}].filter(Boolean)}
+  ["failed","cancelled"].includes(t.status)&&{label:"Retry",run:async()=>{try{put("tasks",await post(`/api/tasks/${t.id}/retry`));render(true)}catch(e){toast(e.message)}}}].filter(Boolean)}
 
 function projMenu(p){return[{label:"New session here",run:()=>newSess(p)},{label:"Open",run:()=>setView("project",p)},p&&{label:"Copy path",run:()=>copyText(p)},
   p&&p!==PERS()&&null,p&&p!==PERS()&&{label:"Remove from desk…",danger:true,run:()=>removeProjectModal(p)}].filter(x=>x||x===null)}
@@ -1423,7 +1455,7 @@ document.addEventListener("click",async e=>{
   const rt=t.closest("[data-retry]");if(rt)return retryTurn(rt.dataset.retry);
   const ct=t.closest("[data-copyturn]");if(ct){const id=ct.dataset.copyturn;return copyText(S.res[id]||S.tasks[id]?.summary||"")}
   const uq=t.closest("[data-unq]");if(uq){try{await api(`/api/sessions/${S.sess}/queue/${uq.dataset.unq}`,{method:"DELETE"})}catch(x){toast(x.message)}return}
-  const apl=t.closest("[data-approve-plan]");if(apl){try{const r=await post(`/api/sessions/${S.sess}/send`,{text:"Approved. Go ahead and implement the plan.",access:apl.dataset.approvePlan});if(r.task)S.tasks[r.task.id]=r.task;
+  const apl=t.closest("[data-approve-plan]");if(apl){try{const r=await post(`/api/sessions/${S.sess}/send`,{text:"Approved. Go ahead and implement the plan.",access:apl.dataset.approvePlan});if(r.task)put("tasks",r.task);
     const o=S.opt[S.sess];if(o)o.access=apl.dataset.approvePlan;render(true)}catch(x){toast(x.message)}return}
   const ss=t.closest("[data-sess]");if(ss)return setView("session",ss.dataset.sess);
   const pd=t.closest("[data-pdir]");if(pd){S.fsub=pd.dataset.pdir;return loadFiles(S.proj,S.fsub)}
@@ -1442,9 +1474,9 @@ document.addEventListener("click",async e=>{
   const ex=t.closest("[data-example]");if(ex){const[m,x]=ex.dataset.example.split("|");if(m==="goal"&&$("#cAuto")&&!curOpt().auto)$("#cAuto").click();$("#cmd").value=x;$("#cmd").dispatchEvent(new Event("input"));$("#cmd").focus();return}
   const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=st.closest(".answer")?.querySelector("input")||document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){try{const r=await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()});inp.value="";answered("task",st.dataset.sendTask,r);toast("Sent")}catch(x){toast(x.message)}}return}
   const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=sg.closest(".answer")?.querySelector("input")||document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){try{const r=await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()});inp.value="";answered("goal",sg.dataset.sendGoal,r);toast("Sent to director")}catch(x){toast(x.message)}}return}
-  const ga=t.closest("[data-goal-act]");if(ga){e.stopPropagation();try{const g=await post(`/api/goals/${ga.dataset.id}/${ga.dataset.goalAct}`);S.goals[g.id]=g;toast(`Goal ${ga.dataset.goalAct}`);render(true);refreshDrawer(true)}catch(x){toast(x.message)}return}
+  const ga=t.closest("[data-goal-act]");if(ga){e.stopPropagation();try{const g=await post(`/api/goals/${ga.dataset.id}/${ga.dataset.goalAct}`);put("goals",g);toast(`Goal ${ga.dataset.goalAct}`);render(true);refreshDrawer(true)}catch(x){toast(x.message)}return}
   const as=t.closest("[data-agent-send]");if(as){const[src,id]=as.dataset.agentSend.split("|");const inp=document.querySelector(`[data-agent="${CSS.escape(as.dataset.agentSend)}"]`);const text=inp?.value.trim();if(!text)return;
-    try{const r=await post(`/api/agents/${src}/${encodeURIComponent(id)}/message`,{text});inp.value="";if(r.task){S.tasks[r.task.id]=r.task;openTask(r.task.id)}else toast("Sent")}catch(x){toast(x.message)}return}
+    try{const r=await post(`/api/agents/${src}/${encodeURIComponent(id)}/message`,{text});inp.value="";if(r.task){put("tasks",r.task);openTask(r.task.id)}else toast("Sent")}catch(x){toast(x.message)}return}
   const ob=t.closest("button[data-open-task],button[data-open-goal]");  // "Open full report", "Details", "Open goal"
   if(ob)return ob.dataset.openTask?openTask(ob.dataset.openTask):openGoal(ob.dataset.openGoal);
   if(t.closest("button,input,a,select,textarea"))return;
@@ -1508,8 +1540,8 @@ function reloadWhenIdle(){if(reloadWhenIdle.on)return;reloadWhenIdle.on=1;
   const go=()=>{if(busy())return setTimeout(go,1500);location.reload()};
   if(busy())toast("Desk was updated. The page reloads when you finish typing.");go()}
 async function refreshExecs(){
-  try{const h=await api("/api/health");S.health=h;
-    S.execs=(await api("/api/executors")).executors;
+  try{const[h,ex]=await Promise.all([api("/api/health"),api("/api/executors")]);S.health=h;
+    S.execs=ex.executors;
     $("#execs").innerHTML=S.execs.map(e=>`<span class="ex" title="${esc(e.detail)}"><span class="dot ${e.available&&e.enabled?"ok":""}"></span>${esc(e.name)}</span>`).join("");
     api("/api/update").then(u=>{S.update=u;$("#updPill").hidden=!u.available;$("#updPill").title=`${u.current} → ${u.latest}`}).catch(()=>{});
     const sp=h.spent||{},wk=h.plan?.windows?.seven_day;
@@ -1522,9 +1554,8 @@ async function refreshExecs(){
 async function boot(){
   applyTheme();S.hn=history.state?.n||0;
   try{const a=await (await fetch("/api/auth"+(token()?"?token="+encodeURIComponent(token()):""))).json();S.loginMode=a.mode;if(a.required&&!a.ok){showLogin(a.mode);return}}catch{}
-  try{S.settings=await api("/api/settings")}catch{}
-  await refreshExecs();loadUsage();setInterval(()=>{refreshExecs();loadUsage()},30000);$("#gbar").onclick=()=>setView("home");loadMissing();
-  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refreshExecs()});
+  await Promise.all([api("/api/settings").then(s=>{S.settings=s},()=>{}),refreshExecs()]);loadUsage();setInterval(()=>{if(document.visibilityState==="visible"){refreshExecs();loadUsage()}},30000);$("#gbar").onclick=()=>setView("home");loadMissing();
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){refreshExecs();loadUsage();checkSocket()}});
   const q=new URLSearchParams(location.search),shared=["title","text","url"].map(k=>q.get(k)).filter(Boolean).join("\n");
   if(shared)history.replaceState(null,"","/"+location.hash);
   const r=fromHash();S.view=PHONE.matches&&!shared?"sessions":"home";

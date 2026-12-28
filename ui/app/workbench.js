@@ -185,7 +185,7 @@ async function paintBrowser(body){
   $("#brGoForm").onsubmit=e=>{e.preventDefault();const u=$("#brUrl").value.trim();if(u)send({action:"goto",url:/^\w+:\/\//.test(u)?u:"https://"+u})};
   $("#brTypeForm").onsubmit=async e=>{e.preventDefault();const v=$("#brType").value;$("#brType").value="";if(v)await send({action:"type",text:v});send({action:"key",key:"Enter"})};
   const alive=()=>gen===WB.gen&&img.isConnected;
-  let n=0;
+  let n=0,seen=0,lines=[];
   const tick=async()=>{if(!alive())return;
     if(document.visibilityState==="visible")try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${tokenQ()}`,{headers:authHead()});
       if(r.ok){const b=await r.blob();if(!alive())return;URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b);st.textContent=""}
@@ -195,8 +195,9 @@ async function paintBrowser(body){
     try{const i=await api(`/api/tasks/${id}/browser-info`);if(alive()&&document.activeElement!==$("#brUrl"))$("#brUrl").value=i.url}catch{}
     const t=S.tasks[id];if(!t||!alive())return;
     patchHTML($("#brBanner"),t.status==="waiting_for_human"?`<div class="ask">${esc(t.question)}<div class="answer" data-stop>${(t.meta||{}).question_kind==="approval"?`<button class="btn sm primary" data-approve="${t.id}">Approve</button><button class="btn sm" data-reject="${t.id}">Reject</button>`:`<button class="btn sm primary" data-brdone="${t.id}">I've done it, carry on</button>`}</div></div>`:"");
-    try{const ev=(await api(`/api/tasks/${id}/events`)).events.slice(-40);if(!alive()||!ev.length)return;const log=$("#brLog");log.hidden=false;
-      patchHTML(log,ev.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)} ${esc(e.payload.text||e.payload.summary||e.payload.q||"")}</div>`).join(""))}catch{}};
+    try{const ev=(await api(`/api/tasks/${id}/events?limit=40&after=${seen}`)).events;if(!alive()||!ev.length||ev[ev.length-1].id<=seen)return;
+      seen=ev[ev.length-1].id;lines=[...lines,...ev].slice(-40);const log=$("#brLog");log.hidden=false;
+      patchHTML(log,lines.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)} ${esc(e.payload.text||e.payload.summary||e.payload.q||"")}</div>`).join(""))}catch{}};
   tick();
 }
 function wireOpen(){

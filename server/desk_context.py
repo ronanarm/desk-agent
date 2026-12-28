@@ -7,8 +7,11 @@ get desk's own MCP server (read-only tools) to dig further.
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
+import functools
 import json
+import operator
 import os
 import re
 import time
@@ -38,15 +41,45 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 4 and w not in FILLER}
 
 
-def _score(query: set[str], text: str) -> int:
-    """How many words of the question name this item, allowing typos ("acrasia" for "arcasia")."""
-    have = _words(text)
-    return sum(1 for q in query if q in have or difflib.get_close_matches(q, have, n=1, cutoff=0.8))
+CLOSE = 0.8  # how alike two words must be to count as a typo of each other
+
+
+def _letters(word: str) -> int:
+    return functools.reduce(operator.or_, (1 << (ord(c) - 48) for c in word), 0)  # words are [a-z0-9]
+
+
+def _spellings(query: set[str], vocab: set[str]) -> dict[str, set[str]]:
+    """For each word of the question, the words in use that it names, allowing typos ("acrasia" for "arcasia").
+
+    difflib is slow, and a pasted brief has hundreds of words, so pairs that can't reach CLOSE are ruled out by
+    length and by letters one word has and the other lacks (each is at least one character that can't match)."""
+    by_len: dict[int, list[tuple[str, int]]] = {}
+    for w in vocab:
+        by_len.setdefault(len(w), []).append((w, _letters(w)))
+    out = {}
+    for q in query:
+        hits, n, mask = {q}, len(q), _letters(q)
+        sm = difflib.SequenceMatcher()
+        sm.set_seq2(q)
+        for m, words in by_len.items():
+            need = CLOSE * (n + m) / 2 - 1e-9
+            if min(n, m) < need:
+                continue
+            for w, wm in words:
+                if n - (mask & ~wm).bit_count() < need or m - (wm & ~mask).bit_count() < need or w == q:
+                    continue
+                sm.set_seq1(w)
+                if sm.quick_ratio() >= CLOSE and sm.ratio() >= CLOSE:
+                    hits.add(w)
+        out[q] = hits
+    return out
 
 
 def _best(query: set[str], items: list[dict], text: Any, limit: int) -> list[dict]:
     """The items the question names most clearly: only those with the top score."""
-    scored = [(_score(query, text(i)), i) for i in items] if query else []
+    have = [_words(text(i)) for i in items] if query else []
+    names = _spellings(query, set().union(*have)).values()
+    scored = [(sum(1 for n in names if n & words), i) for words, i in zip(have, items)]
     top = max((sc for sc, _ in scored), default=0)
     return [i for sc, i in scored if top and sc == top][:limit]
 
@@ -69,9 +102,12 @@ async def snapshot(db: Any, question: str, budget: int = 5000) -> str:
     q = _words(question)
     goals = await db.list_goals(60)
     tasks = await db.list_tasks(80, light=True)
+    # word matching is CPU work: off the event loop, so a long prompt never stalls the app
+    named, named_t = await asyncio.to_thread(lambda: (
+        _best(q, goals, lambda g: f"{g['title']} {g['objective']} {Path(g['workspace'] or '').name}", 3),
+        _best(q, [t for t in tasks if not t["goal_id"]], lambda t: f"{t['title']} {Path(t['cwd'] or '').name}", 4)))
     lines: list[str] = []
 
-    named = _best(q, goals, lambda g: f"{g['title']} {g['objective']} {Path(g['workspace'] or '').name}", 3)
     for g in named:
         meta = g.get("meta") or {}
         lines.append(f"\nGOAL {g['id']} \"{g['title']}\": {g['status']}, step {g['steps']}, ${g['spent_usd']:.2f} of ${g['max_usd']:.2f}, updated {_ago(g['updated_at'])}")
@@ -99,7 +135,6 @@ async def snapshot(db: Any, question: str, budget: int = 5000) -> str:
         lines.append("\nOTHER GOALS:")
         lines += [f"- {g['id']} [{g['status']}] {_one(g['title'], 90)} (updated {_ago(g['updated_at'])})" for g in rest]
 
-    named_t = _best(q, [t for t in tasks if not t["goal_id"]], lambda t: f"{t['title']} {Path(t['cwd'] or '').name}", 4)
     live = [t for t in tasks if t["status"] in ACTIVE and t not in named_t][:8]
     done = [t for t in tasks if t["status"] not in ACTIVE and not t["goal_id"] and t not in named_t][:8]
     if named_t:

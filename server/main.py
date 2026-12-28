@@ -5,11 +5,14 @@ import asyncio
 import base64
 from urllib.parse import quote
 import functools
+import gzip
+import hashlib
 import hmac
 import html
 import json
 import ipaddress
 import secrets
+import stat
 import subprocess
 import time
 import uuid
@@ -251,7 +254,7 @@ def _actions(task: dict) -> tuple[list, str]:
 app = FastAPI(title="Desk Agent", version=__version__, lifespan=lifespan)
 ext.load(app, _ctx())
 app.include_router(setup_router)
-app.add_middleware(GZipMiddleware, minimum_size=1500)
+app.add_middleware(GZipMiddleware, minimum_size=1500, compresslevel=5)  # 9 costs several times the CPU for a few percent
 
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -371,13 +374,15 @@ async def ws_events(ws: WebSocket) -> None:
         await ws.close(code=4401)
         return
     await ws.accept()
-    await hub.register(ws)
+
+    async def snapshot() -> dict:
+        return {"type": "snapshot", "tasks": [public(t) for t in await orch.list(100)],
+                "goals": await db.list_goals(light=True), "read": await db.seen_state()}
     try:
-        await ws.send_json({"type": "snapshot", "tasks": [public(t) for t in await orch.list(100)],
-                            "goals": await db.list_goals(), "read": await db.seen_state()})
+        await hub.register(ws, snapshot)
         while True:
             if (await ws.receive_text()).strip() == "ping":
-                await ws.send_json({"type": "pong"})
+                await hub.send(ws, {"type": "pong"})
     except WebSocketDisconnect:
         pass
     except Exception:  # noqa: BLE001
@@ -485,9 +490,9 @@ async def session_transcript(root_id: str) -> dict:
     turns = await orch.session_turns(root_id)
     if not turns:
         raise HTTPException(404, "no such session")
-    steps = await db.steps_for([t["id"] for t in turns])
-    full = {t["id"]: t for t in [await db.get_task(t["id"]) for t in turns] if t}
-    return {"turns": [{"id": t["id"], "result": full.get(t["id"], {}).get("result", ""), "steps": steps.get(t["id"], [])} for t in turns]}
+    ids = [t["id"] for t in turns]
+    steps, results = await db.steps_for(ids), await db.results_for(ids)
+    return {"turns": [{"id": t["id"], "result": results.get(t["id"], ""), "steps": steps.get(t["id"], [])} for t in turns]}
 
 
 @app.post("/api/tasks/{task_id}/fork")
@@ -549,9 +554,8 @@ async def rename_thread(thread_id: str, body: TextIn) -> dict:
 
 @app.post("/api/threads/{thread_id}/archive")
 async def archive_thread(thread_id: str, body: ArchiveIn) -> dict:
-    kind, row = await _thread(thread_id)
-    meta = {k: v for k, v in (row["meta"] or {}).items() if k != "archived"} | ({"archived": True} if body.archived else {})
-    await _save_thread(kind, thread_id, meta=meta)
+    kind, _ = await _thread(thread_id)
+    await _save_thread(kind, thread_id, meta=lambda m: {k: v for k, v in m.items() if k != "archived"} | ({"archived": True} if body.archived else {}))
     return {"ok": True}
 
 
@@ -561,9 +565,8 @@ class PinIn(BaseModel):
 
 @app.post("/api/threads/{thread_id}/pin")
 async def pin_thread(thread_id: str, body: PinIn) -> dict:
-    kind, row = await _thread(thread_id)
-    meta = {k: v for k, v in (row["meta"] or {}).items() if k != "pinned"} | ({"pinned": True} if body.pinned else {})
-    await _save_thread(kind, thread_id, meta=meta)
+    kind, _ = await _thread(thread_id)
+    await _save_thread(kind, thread_id, meta=lambda m: {k: v for k, v in m.items() if k != "pinned"} | ({"pinned": True} if body.pinned else {}))
     return {"ok": True}
 
 
@@ -571,13 +574,10 @@ async def pin_thread(thread_id: str, body: PinIn) -> dict:
 async def delete_thread(thread_id: str) -> dict:
     """A thread and everything in it: a chat's turns, or a goal and the tasks it ran."""
     kind, _ = await _thread(thread_id)
-    rows = await db.list_tasks(1000, light=True)
-    if kind == "goal":
-        ids = [t["id"] for t in rows if t["goal_id"] == thread_id]
-    else:
-        ids = [t["id"] for t in await orch.session_turns(thread_id)] or [thread_id]
+    rows = await (db.list_tasks(-1, thread_id, light=True) if kind == "goal" else orch.session_turns(thread_id))
+    ids = [t["id"] for t in rows] or ([] if kind == "goal" else [thread_id])
     for t in rows:
-        if t["id"] in ids and t["status"] not in TERMINAL:
+        if t["status"] not in TERMINAL:
             await orch.cancel(t["id"])
     if kind == "goal":
         await director.set_status(thread_id, "cancelled")
@@ -687,7 +687,7 @@ async def task_file(task_id: str, request: Request, path: str, download: bool = 
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
     # generated pages run in an opaque origin, never as part of the dashboard origin
     headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
-    return _artifact(f, f"t:{t['id']}", download, headers)
+    return await asyncio.to_thread(_artifact, f, f"t:{t['id']}", download, headers)
 
 
 class ArtifactLinkIn(BaseModel):
@@ -709,8 +709,8 @@ async def artifact_url(body: ArtifactLinkIn, request: Request) -> dict:
 
 
 @app.get("/api/tasks/{task_id}/events")
-async def task_events(task_id: str, limit: int = 200) -> dict:
-    return {"events": await db.events_for(task_id, limit)}
+async def task_events(task_id: str, limit: int = 200, after: int = 0) -> dict:
+    return {"events": await db.events_for(task_id, limit, after)}
 
 
 # ---- uploads ------------------------------------------------------------
@@ -735,8 +735,8 @@ async def uploaded(ident: str, name: str) -> Response:
 
 # ---- goals --------------------------------------------------------------
 @app.get("/api/goals")
-async def list_goals() -> dict:
-    return {"goals": await db.list_goals()}
+async def list_goals(light: bool = False) -> dict:
+    return {"goals": await db.list_goals(light=light)}
 
 
 @app.post("/api/goals")
@@ -848,8 +848,7 @@ async def delete_memory(mem_id: int) -> dict:
 @app.get("/api/agents")
 async def list_agents(days: float = 14, limit: int = 40) -> dict:
     ours = await db.session_ids()  # sessions the desk itself started are already in Tasks
-    agents = await asyncio.to_thread(agents_hub.list_agents, days, limit + len(ours))
-    return {"agents": [a for a in agents if a["id"] not in ours][:limit]}
+    return {"agents": (await asyncio.to_thread(agents_hub.list_agents, days, limit, ours))[:limit]}
 
 
 class CloudIn(BaseModel):
@@ -1124,11 +1123,19 @@ async def _subscriptions() -> list[dict]:
             if p["available"] and p["enabled"] and providers.billing(p["name"]) == "subscription"]
 
 
+_refreshing: set[asyncio.Task] = set()
+
+
 @app.get("/api/usage")
 async def usage(days: int = 14, tz: int = 0) -> dict:
     """Everything the top bar and dashboard charts draw: daily spend, the 7-day model split, plan windows and caps."""
     if providers.billing("claude") == "subscription" and (binary := providers.registry()["claude"].binary()):
-        await plan_usage.refresh(binary)
+        if plan_usage.known():  # answer with the last reading; a fresh one takes seconds and shows on the next poll
+            t = asyncio.create_task(plan_usage.refresh(binary))
+            _refreshing.add(t)
+            t.add_done_callback(_refreshing.discard)
+        else:
+            await plan_usage.refresh(binary)
     return {**await db.usage(max(1, min(days, 60)), tz), "plan": plan_usage.summary(), "history": plan_usage.history(),
             "budget": settings_store.get().get("budget"), "spent": await db.spent_today(), "spent_week": await db.spent_today(7 * 86400),
             "capped": sorted(providers._capped), "subscriptions": await _subscriptions()}
@@ -1426,11 +1433,20 @@ async def project_files(root: str, sub: str = "") -> dict:
     folder = (base / sub).resolve()
     if folder != base and base not in folder.parents or not folder.is_dir():
         raise HTTPException(404, "no such folder")
-    entries = sorted((e for e in folder.iterdir() if not e.name.startswith(".") and e.name not in artifacts.SKIP_DIRS),
-                     key=lambda e: (not e.is_dir(), e.name.lower()))[:500]
-    return {"root": str(base), "sub": str(folder.relative_to(base)) if folder != base else "",
-            "entries": [{"name": e.name, "dir": e.is_dir(), "size": e.stat().st_size if e.is_file() else 0,
-                         "mtime": e.stat().st_mtime} for e in entries]}
+    return {"root": str(base), "sub": str(folder.relative_to(base)) if folder != base else "", "entries": await asyncio.to_thread(_entries, folder)}
+
+
+def _entries(folder: Path) -> list[dict]:
+    out = []
+    for e in folder.iterdir():
+        if e.name.startswith(".") or e.name in artifacts.SKIP_DIRS:
+            continue
+        try:
+            st = e.stat()
+        except OSError:  # a dangling link or a file that just went away must not hide the rest of the folder
+            continue
+        out.append({"name": e.name, "dir": stat.S_ISDIR(st.st_mode), "size": st.st_size if stat.S_ISREG(st.st_mode) else 0, "mtime": st.st_mtime})
+    return sorted(out, key=lambda e: (not e["dir"], e["name"].lower()))[:500]
 
 
 @app.get("/api/projects/f/{rid}/{path:path}")
@@ -1450,7 +1466,7 @@ async def project_file(root: str, request: Request, path: str, download: bool = 
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
     headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
-    return _artifact(f, f"p:{_project_root(root)}", download, headers)
+    return await asyncio.to_thread(_artifact, f, f"p:{_project_root(root)}", download, headers)
 
 
 @app.get("/api/projects/suggest")
@@ -1459,7 +1475,7 @@ async def suggest_projects() -> dict:
     have = {str(Path(p).expanduser()) for p in settings_store.get().get("projects", [])}
     home = str(Path.home())
     seen: dict[str, None] = {}
-    for sess in claude_sessions.scan(days=90, limit=200):
+    for sess in await asyncio.to_thread(claude_sessions.scan, 90, 200):  # may read hundreds of transcripts
         if sess.cwd and sess.cwd not in have and sess.cwd != home and Path(sess.cwd).is_dir():
             seen[sess.cwd] = None
     return {"folders": [f.replace(home, "~", 1) for f in list(seen)[:8]]}
@@ -1606,21 +1622,41 @@ async def reply_submit(kind: str, ident: str, request: Request, sig: str = "") -
 
 
 # ---- UI -------------------------------------------------------------------
+_shell: dict[tuple, tuple[tuple, str, bytes, bytes]] = {}  # files -> (their versions, etag, body, gzipped body)
+
+
+def _ui(request: Request, mime: str, *files: Path) -> Response:
+    """Part of the app shell. The browser and the service worker revalidate every file on each launch, so an unchanged
+    one is a 304, and a changed one is read and compressed once instead of per request."""
+    ver = tuple((s.st_mtime_ns, s.st_size) for s in (f.stat() for f in files))
+    hit = _shell.get(files)
+    if not hit or hit[0] != ver:
+        body = files[0].read_bytes() if len(files) == 1 else "\n".join(f"/* {f.name} */\n{f.read_text()}" for f in files).encode()
+        packed = gzip.compress(body, 9) if not mime.startswith("image/png") else b""
+        hit = _shell[files] = (ver, hashlib.sha256(body).hexdigest()[:24], body, packed)
+    _, tag, body, packed = hit
+    headers = {"Cache-Control": "no-cache", "ETag": f'"{tag}"', "Vary": "Accept-Encoding"}
+    if tag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
+    if packed and "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(packed, media_type=mime, headers={**headers, "Content-Encoding": "gzip"})
+    return Response(body, media_type=mime, headers=headers)
+
+
 @app.get("/ext.js")
-async def ext_js() -> Response:
+async def ext_js(request: Request) -> Response:
     """The browser halves of the extensions (ui/ext/*.js), as one script."""
-    parts = [f"/* {f.name} */\n{f.read_text()}" for f in sorted((UI_DIR / "ext").glob("*.js"))]
-    return Response("\n".join(parts), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    return _ui(request, "text/javascript", *sorted((UI_DIR / "ext").glob("*.js")))
 
 
 @app.get("/")
-async def index() -> FileResponse:
-    return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+async def index(request: Request) -> Response:
+    return _ui(request, "text/html", UI_DIR / "index.html")
 
 
 @app.get("/setup")
-async def setup_page() -> FileResponse:
-    return FileResponse(UI_DIR / "setup.html", headers={"Cache-Control": "no-cache"})
+async def setup_page(request: Request) -> Response:
+    return _ui(request, "text/html", UI_DIR / "setup.html")
 
 
 PWA = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/icon-192.png": "image/png",
@@ -1632,8 +1668,8 @@ APP = {"/tokens.css": "text/css", "/app.css": "text/css", "/gestures.js": "text/
 
 def _file_route(folder: str, path: str, mime: str) -> None:
     @app.get(path, include_in_schema=False)
-    async def _serve() -> FileResponse:
-        return FileResponse(UI_DIR / folder / path[1:], media_type=mime, headers={"Cache-Control": "no-cache"})
+    async def _serve(request: Request) -> Response:
+        return _ui(request, mime, UI_DIR / folder / path[1:])
 
 
 for _p, _m in PWA.items():

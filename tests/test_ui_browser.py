@@ -483,6 +483,69 @@ def test_paste_drop_and_pick_files(wide):
     assert not wide.errors
 
 
+def test_live_updates_stay_cheap_and_recover_after_sleep(wide):
+    """Rendered text is reused between streamed steps, and a socket that died while the device slept is replaced."""
+    page = wide.p
+    page.wait_for_function("()=>S.loaded&&S.ws.readyState===1")
+    out = page.evaluate("""()=>{
+      const id=Object.values(S.tasks).find(t=>!t.goal_id&&!parentOf(t)).id,big=("Some **bold** text with `code` and [a link](https://x.dev).\\n\\n- one\\n- two\\n\\n").repeat(12);
+      S.steps[id]=[];for(let i=0;i<300;i++)S.steps[id].push({t:"text",text:big+i},{t:"tool",id:"u"+i,name:"Bash",input:JSON.stringify({command:"ls "+i,description:"x".repeat(900)})},{t:"result",id:"u"+i,out:"ok"});
+      const run=()=>{const t=performance.now(),h=stepsHtml(S.tasks[id]);return[performance.now()-t,h]};
+      const[cold,a]=run(),warm=Math.min(...[1,2,3].map(()=>run()[0])),b=run()[1];delete S.steps[id];
+      return{cold,warm,same:a===b,md:md(big)===mdRender(big),proj:Object.values(S.tasks).every(t=>projOf(t.cwd)===(spaces().filter(p=>inProj(t.cwd,p)).sort((x,y)=>y.length-x.length)[0]||""))}}""")
+    print(out)
+    assert out["same"] and out["md"] and out["proj"] and out["warm"] < out["cold"]
+    page.evaluate("()=>{window.oldWs=S.ws;S.trAt={stale:1};oldWs.onmessage=null;checkSocket()}")
+    page.wait_for_function("()=>S.ws!==oldWs&&S.ws.readyState===1&&!S.trAt.stale", timeout=9000)
+    page.wait_for_function("()=>oldWs.readyState===3")
+    page.evaluate("()=>{window.live=S.ws;checkSocket()}")
+    page.wait_for_timeout(5300)
+    assert page.evaluate("()=>S.ws===live&&S.ws.readyState===1")  # a socket that answers is kept
+
+
+def test_a_new_step_leaves_the_earlier_ones_in_place(wide):
+    page = wide.p
+    page.wait_for_function("()=>S.loaded")
+    out = page.evaluate("""()=>{
+      const el=document.createElement("div");document.body.append(el);
+      const t={id:"m1",status:"running",meta:{},cwd:""},draw=()=>patchList(el,`<div class="a turn">${stepsHtml(t)}<div class="think"><span>Working</span></div></div>`);
+      S.steps.m1=[{t:"text",text:"Looking"},{t:"tool",id:"u1",name:"Bash",input:"{}"}];draw();
+      const turn=el.firstChild,first=$('[data-dk="m1:1"]',el),text=$(".sx.txt",el);first.open=true;S.openD["m1:1"]=true;
+      S.steps.m1.push({t:"result",id:"u1",out:"done"},{t:"tool",id:"u2",name:"Read",input:"{}"},{t:"text",text:"Now this"});draw();
+      const r={turn:el.firstChild===turn,tool:$('[data-dk="m1:1"]',el)===first,text:$(".sx.txt",el)===text,open:first.open,ok:first.classList.contains("ok"),
+        out:first.textContent.includes("done"),same:(()=>{const f=document.createElement("div");f.innerHTML=el._h;return f.innerHTML===el.innerHTML})()};
+      el.remove();delete S.steps.m1;delete S.openD["m1:1"];return r}""")
+    assert all(out.values()), out
+
+
+def test_a_finished_goals_report_shows_though_the_live_list_leaves_it_out(wide):
+    page = wide.p
+    page.wait_for_function("()=>S.loaded")
+    page.route("**/api/goals/rep1", lambda r: r.fulfill(json={"id": "rep1", "report": "The **full** report", "events": [], "tasks": []}))
+    page.evaluate("""()=>{S.goals.rep1={id:"rep1",title:"Ship it",objective:"Ship it",status:"done",has_report:1,meta:{},workspace:"",question:"",
+      steps:1,spent_usd:0,max_usd:5,created_at:1,updated_at:Date.now()/1000};setView("session","rep1")}""")
+    page.locator("#sthread .md.clamp b").wait_for()
+    page.evaluate("()=>{delete S.goals.rep1;setView('home')}")
+
+
+def test_a_late_reply_never_undoes_a_newer_live_update(wide):
+    """The turn finishes before the request that started it is answered: it must not go back to "queued"."""
+    page = wide.p
+    page.wait_for_function("()=>S.loaded")
+
+    def late(route):
+        r = route.fetch()
+        page.wait_for_timeout(1200)
+        route.fulfill(response=r)
+    page.route("**/api/command", late)
+    page.evaluate("()=>setView('session','new')")
+    page.fill("#dock .composer textarea", "/plan Late reply")
+    page.click("#ssend")
+    page.wait_for_function("()=>S.sess!=='new'&&sess(S.sess)")
+    page.wait_for_function("()=>!sess(S.sess).busy", timeout=3000)
+    page.locator('[data-approve-plan="edit"]').wait_for(timeout=3000)
+
+
 def test_reduced_motion_keeps_gestures_without_movement(browser, desk):
     g = Page(browser, desk[0], reduced_motion="reduce", **PHONE)
     g.drag(320, 190, -250, 3, lift=False)

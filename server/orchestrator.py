@@ -265,7 +265,7 @@ class TaskOrchestrator:
             elif (row["status"] == "running" and row["goal_id"] and row["session_id"]
                   and (p := providers.registry().get(row["provider"])) and p.resumable and meta.get("restarts", 0) < MAX_RESTARTS):
                 await self.db.update_task(row["id"], status="queued",
-                                          meta={**meta, "restarts": meta.get("restarts", 0) + 1, "interrupted": True})
+                                          meta=lambda m: {**m, "restarts": m.get("restarts", 0) + 1, "interrupted": True})
                 await self.db.log_event(row["id"], "queued", {"why": "resuming after a restart"})
                 self._spawn(row["id"])
             else:
@@ -362,8 +362,8 @@ class TaskOrchestrator:
         rt.reply.set()
         await self.db.log_event(task_id, "human_reply", {"reply": reply[:500]})
         # Not "waiting" any more as far as anyone looking is concerned, and the exchange stays in the chat.
-        meta = add_qa(task.get("meta") or {}, task.get("question") or "", reply, "you")
-        out = await self.db.update_task(task_id, answer=reply, question="", status="running", meta=meta)
+        out = await self.db.update_task(task_id, answer=reply, question="", status="running",
+                                        meta=lambda m: add_qa(m, task.get("question") or "", reply, "you"))
         await self._publish(task_id)
         return out  # type: ignore[return-value]
 
@@ -437,16 +437,7 @@ class TaskOrchestrator:
 
     # ---- sessions: a root task and its follow-up turns ------------------
     async def session_turns(self, root_id: str) -> list[dict]:
-        rows = await self.db.list_tasks(2000, light=True)
-        parent = {t["id"]: (t["meta"] or {}).get("parent") for t in rows}
-
-        def root(i: str) -> str:
-            for _ in range(500):
-                if not parent.get(i):
-                    break
-                i = parent[i]
-            return i
-        return sorted((t for t in rows if not t["goal_id"] and root(t["id"]) == root_id), key=lambda t: t["created_at"])
+        return await self.db.session_turns(root_id)
 
     async def send(self, root_id: str, text: str, now: bool = False, **opts: Any) -> dict:
         """A message to a session: answers a waiting question, queues behind a running turn (or interrupts it when
@@ -462,13 +453,15 @@ class TaskOrchestrator:
             return {"task": public(await self.followup(self._base(turns)["id"], text, **opts))}
         root = await self.db.get_task(root_id) or turns[0]
         item = {"text": text, **opts}
-        q = list((root["meta"] or {}).get("queue") or [])
-        q = [item, *q] if now else [*q, item]
-        await self.db.update_task(root_id, meta={**root["meta"], "queue": q[:20]})
+        def add(m: dict) -> dict:
+            q = list(m.get("queue") or [])
+            return {**m, "queue": ([item, *q] if now else [*q, item])[:20]}
+
+        root = await self.db.update_task(root["id"], meta=add) or root
         await self._publish(root_id)
         if now:
             await self.cancel(last["id"])  # the queue drains as the turn ends
-        return {"queued": len(q)}
+        return {"queued": len(root["meta"].get("queue") or [])}
 
     async def stop(self, root_id: str) -> int:
         live = [t for t in await self.session_turns(root_id) if t["status"] not in TERMINAL]
@@ -477,15 +470,17 @@ class TaskOrchestrator:
         return len(live)
 
     async def unqueue(self, root_id: str, index: int) -> list:
-        root = await self.db.get_task(root_id)
+        def drop(m: dict) -> dict:
+            q = list(m.get("queue") or [])
+            if 0 <= index < len(q):
+                q.pop(index)
+            return {**m, "queue": q}
+
+        root = await self.db.update_task(root_id, meta=drop)
         if not root:
             raise KeyError("no such session")
-        q = list((root["meta"] or {}).get("queue") or [])
-        if 0 <= index < len(q):
-            q.pop(index)
-        await self.db.update_task(root_id, meta={**root["meta"], "queue": q})
         await self._publish(root_id)
-        return q
+        return root["meta"]["queue"]
 
     @staticmethod
     def _base(turns: list[dict]) -> dict:
@@ -507,8 +502,18 @@ class TaskOrchestrator:
         turns = await self.session_turns(root_id)
         if not turns or any(t["status"] not in TERMINAL for t in turns):
             return
-        item = q.pop(0)
-        await self.db.update_task(root_id, meta={**root["meta"], "queue": q})
+        taken: list[dict] = []
+
+        def pop(m: dict) -> dict:
+            rest = list(m.get("queue") or [])
+            if rest:
+                taken.append(rest.pop(0))
+            return {**m, "queue": rest}
+
+        await self.db.update_task(root_id, meta=pop)
+        if not taken:
+            return
+        item = taken[0]
         await self._publish(root_id)
         await self.followup(self._base(turns)["id"], item.pop("text"), **{k: v for k, v in item.items() if k in
                                                                             ("access", "provider", "tier", "kind", "model")})
@@ -532,37 +537,38 @@ class TaskOrchestrator:
         task = await self.db.get_task(task_id)
         if not task:
             return []
-        if isinstance(items, list):
-            plan = [{"content": str(i.get("content", ""))[:120], "status": i.get("status") if i.get("status") in
-                     ("pending", "in_progress", "completed") else "pending"} for i in items[:12] if isinstance(i, dict)]
-        else:
-            plan = [dict(i) for i in (task["meta"] or {}).get("plan") or []]
-        if advance:
-            cur = next((i for i in plan if i["status"] == "in_progress"), None)
-            if cur:
-                cur["status"] = "completed"
-            if (nxt := next((i for i in plan if i["status"] == "pending"), None)):
-                nxt["status"] = "in_progress"
-        await WorkerContext(self, self._rt.get(task_id) or Runtime(task_id), task).step({"t": "plan", "items": plan})
-        return plan
+        def change(m: dict) -> dict:
+            if isinstance(items, list):
+                plan = [{"content": str(i.get("content", ""))[:120], "status": i.get("status") if i.get("status") in
+                         ("pending", "in_progress", "completed") else "pending"} for i in items[:12] if isinstance(i, dict)]
+            else:
+                plan = [dict(i) for i in m.get("plan") or []]
+            if advance:
+                cur = next((i for i in plan if i["status"] == "in_progress"), None)
+                if cur:
+                    cur["status"] = "completed"
+                if (nxt := next((i for i in plan if i["status"] == "pending"), None)):
+                    nxt["status"] = "in_progress"
+            return {**m, "plan": plan}
+
+        task = await self.db.update_task(task_id, meta=change)
+        await self._publish(task_id)
+        return task["meta"]["plan"]
 
     async def show_files(self, task_id: str, paths: list[str], caption: str = "") -> list[str]:
         task = await self.db.get_task(task_id)
         if not task or not task["cwd"]:
             return []
-        shown = list((task["meta"] or {}).get("shown") or [])
-        out = []
+        out: dict[str, dict] = {}
         for raw in paths[:10]:
             rel = os.path.relpath(raw, task["cwd"]) if os.path.isabs(raw) else os.path.normpath(raw)
             if (f := artifacts.resolve(task["cwd"], rel)):
-                shown = [x for x in shown if x["path"] != rel] + [{"path": rel, "status": "edited", "size": f.stat().st_size,
-                                                                   "review": caption[:120] or "Shared"}]
-                out.append(rel)
+                out[rel] = {"path": rel, "status": "edited", "size": f.stat().st_size, "review": caption[:120] or "Shared"}
         if out:
-            fresh = await self.db.get_task(task_id) or task
-            await self.db.update_task(task_id, meta={**fresh["meta"], "shown": shown})
+            await self.db.update_task(task_id, meta=lambda m: {
+                **m, "shown": [x for x in m.get("shown") or [] if x["path"] not in out] + list(out.values())})
             await self._publish(task_id)
-        return out
+        return list(out)
 
     async def get(self, task_id: str) -> Optional[dict]:
         return await self.db.get_task(task_id)
@@ -621,9 +627,10 @@ class TaskOrchestrator:
             model = meta["model"]
         full = providers.full_harness(provider.name) and kind != "web"
         # A full-harness run can write files on any kind of task: give it its own scratch folder, never desk's data dir.
-        cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" or full else "")
+        cwd = task["cwd"] or (str(await asyncio.to_thread(_workdir, task["id"])) if kind == "code" or full else "")
         await self.db.update_task(rt.id, status="running", started_at=time.time(), model=model, cwd=cwd,
-                                  provider=provider.name, meta={**task["meta"], "ran_on": provider.name})
+                                  provider=provider.name,
+                                  meta=lambda m: {**m, "ran_on": provider.name})
         await self.db.log_event(rt.id, "started", {"provider": provider.name, "model": model})
         await self._publish(rt.id)
 
@@ -802,7 +809,7 @@ class TaskOrchestrator:
             provider=provider, model=model, session_id=session_id or fresh["session_id"], cost_usd=round(cost, 5),
             billing=providers.billing(provider),
             tokens_in=tin, tokens_out=tout, finished_at=time.time(),
-            meta={**fresh["meta"], **(meta or {}), "duration_s": round(time.time() - (fresh["started_at"] or time.time()), 1)},
+            meta=lambda m: {**m, **(meta or {}), "duration_s": round(time.time() - (fresh["started_at"] or time.time()), 1)},
         )
         await self.db.log_event(task_id, "completed", {"summary": summary[:400]})
         if summary and task["kind"] in ("research", "code", "web"):
@@ -893,8 +900,7 @@ class WorkerContext:
                 await db.update_task(self.rt.id, session_id=step["id"])
             return
         if step.get("t") == "plan":  # the agent's task list, pinned under its message
-            fresh = await db.get_task(self.rt.id) or self.task
-            await db.update_task(self.rt.id, meta={**fresh["meta"], "plan": step.get("items") or []})
+            await db.update_task(self.rt.id, meta=lambda m: {**m, "plan": step.get("items") or []})
             await self._orch._publish(self.rt.id)
             return
         step = {**step, "at": time.time()}
@@ -917,15 +923,13 @@ class WorkerContext:
                 raise asyncio.CancelledError()
             if ans:
                 await db.log_event(self.rt.id, "auto_answered", {"q": question[:500], "a": ans[:800], "kind": kind})
-                fresh = await db.get_task(self.rt.id) or self.task
-                await db.update_task(self.rt.id, meta=add_qa(fresh["meta"] or {}, question, ans, "director"))
+                await db.update_task(self.rt.id, meta=lambda m: add_qa(m, question, ans, "director"))
                 await self._orch._publish(self.rt.id)
                 await self.progress(f"director answered: {ans[:150]}")
                 return ans
         reply_event = self.rt.reply = asyncio.Event()
-        task = await db.get_task(self.rt.id) or self.task
         await db.update_task(self.rt.id, status="waiting_for_human", question=question[:500],
-                             meta={**task["meta"], "question_kind": kind, "question_options": options or []})
+                             meta=lambda m: {**m, "question_kind": kind, "question_options": options or []})
         await db.log_event(self.rt.id, "waiting_for_human", {"q": question[:500], "kind": kind})
         await self._orch._publish(self.rt.id)
         await self._orch._attention(f"A task needs you: {question[:140]}", await db.get_task(self.rt.id))
