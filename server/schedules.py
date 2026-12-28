@@ -42,11 +42,14 @@ def parse(expr: str) -> list[set[int]]:
 
 def next_after(expr: str, after: float) -> float:
     minute, hour, dom, mon, dow = parse(expr)
-    t = dt.datetime.fromtimestamp(after).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
-    for _ in range(366 * 24 * 60):  # minute scan is plenty fast and handles every field combination
-        if t.minute in minute and t.hour in hour and t.day in dom and t.month in mon and (t.weekday() + 1) % 7 in dow:
-            return t.timestamp()
-        t += dt.timedelta(minutes=1)
+    first = dt.datetime.fromtimestamp(after).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+    times = [dt.time(h, m) for h in sorted(hour) for m in sorted(minute)]
+    for n in range(366 * 9):  # day by day; nine years, because 29 February can be eight years off (1896 to 1904, 2096 to 2104)
+        day = first.date() + dt.timedelta(days=n)
+        if day.day in dom and day.month in mon and (day.weekday() + 1) % 7 in dow:
+            for t in times:
+                if (at := dt.datetime.combine(day, t)) >= first:
+                    return at.timestamp()
     raise ValueError("cron never fires")
 
 
@@ -56,7 +59,12 @@ async def run_due(db: Any, submit: Callable[[dict], Awaitable[dict]], now: float
     for s in await db.list_schedules():
         if not s["enabled"] or s["next_run"] > now:
             continue
-        nxt = next_after(s["cron"], now)
+        try:
+            nxt = next_after(s["cron"], now)
+        except ValueError as exc:  # one bad row must not stop the schedules after it
+            logger.warning(f"schedule {s['id']} has a cron that never fires ({s['cron']}): {exc}")
+            await db.update_schedule(s["id"], enabled=0)
+            continue
         if now - s["next_run"] > 3600:  # asleep for over an hour: skip the missed run rather than fire late
             await db.update_schedule(s["id"], next_run=nxt)
             continue
