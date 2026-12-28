@@ -42,11 +42,14 @@ def parse(expr: str) -> list[set[int]]:
 
 def next_after(expr: str, after: float) -> float:
     minute, hour, dom, mon, dow = parse(expr)
+    spec = PRESETS.get(expr.strip().lower(), expr).split()
+    either = not (spec[2].startswith("*") or spec[4].startswith("*"))  # as cron does: both restricted means either one
     first = dt.datetime.fromtimestamp(after).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
     times = [dt.time(h, m) for h in sorted(hour) for m in sorted(minute)]
     for n in range(366 * 9):  # day by day; nine years, because 29 February can be eight years off (1896 to 1904, 2096 to 2104)
         day = first.date() + dt.timedelta(days=n)
-        if day.day in dom and day.month in mon and (day.weekday() + 1) % 7 in dow:
+        in_month, in_week = day.day in dom, (day.weekday() + 1) % 7 in dow
+        if day.month in mon and ((in_month or in_week) if either else (in_month and in_week)):
             for t in times:
                 if (at := dt.datetime.combine(day, t)) >= first:
                     return at.timestamp()
