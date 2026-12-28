@@ -2,11 +2,8 @@
 
 ## Summary
 
-The optimization work is real: 16 commits on `desk/find-every-optimization-bug-0646` (`36c1858..3df091f`), and all tests pass.
-Nothing is pushed, merged or deployed, so the live desk still runs the old code.
-
-The seven lower-priority findings are still open. They were listed only in the work session's final message, not in the
-repo, and are recorded below.
+The 16 optimization commits (`36c1858..3df091f`) and the seven findings left over from the survey are done.
+Nothing is merged or deployed, so the live desk still runs the old code.
 
 ## Implemented
 
@@ -54,7 +51,7 @@ Timings were measured by the work session on a synthetic set of about 900 tasks.
 
 Tests: `62af3cf` (new tests), `3df091f` (tests remove their temp folders).
 
-## Verification (run for this report)
+## Verification of the 16 commits
 
 | Check | Result |
 |---|---|
@@ -73,30 +70,38 @@ Tests: `62af3cf` (new tests), `3df091f` (tests remove their temp folders).
 - A first test run had 8 failures because the runner put the temp folder inside the test `HOME`. With the default
   temp folder all of them passed. No code change was needed.
 
-## Remaining items
+## Survey findings, now fixed
 
-The seven findings from the survey. Priorities are assigned by this report.
+All seven are done on `desk/desk-agent-s-done-7b12`, which also contains the 16 commits above and `origin/main`.
 
-| # | Priority | Finding | Where | Effort |
-|---|---|---|---|---|
-| 1 | Medium | Step logs are kept until their task is deleted (33 MB of a 55 MB database at survey time) | `server/db.py` | Small; needs a retention choice |
-| 2 | Medium | Two simultaneous updates to one task can overwrite each other's details | `server/orchestrator.py`, `server/db.py` | Medium |
-| 3 | Low | Every connect sends all goals with their full reports | `server/main.py`, `ui/index.html` | Medium |
-| 4 | Low | The step in progress is still redrawn whole on each update | `ui/index.html` | Medium |
-| 5 | Low | Wake-word detection runs on the main server loop | `server/voice.py` | Small to medium |
-| 6 | Low | The live browser view re-downloads a task's events every 3 s (up to 200) | `ui/app/workbench.js` | Small |
-| 7 | Low | A cron with both day-of-month and weekday needs both to match; standard cron needs either | `server/schedules.py` | Small; changes behaviour |
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Step logs made up most of the database | Long event payloads are stored compressed; existing ones are converted once at startup. Nothing is deleted. On a copy of the live database: 56.8 → 35.3 MB in 1.2 s |
+| 2 | Two updates to one task could overwrite each other | Every change to a task's or goal's details reads and writes under one lock |
+| 3 | Every connect sent all goals with their reports | Reports and director's notes are left out and fetched when a goal is opened (138 → 90 KB on the live data) |
+| 4 | The running turn was redrawn whole on each step | Only the parts that differ are changed |
+| 5 | Wake-word detection ran on the server loop | It runs on its own thread |
+| 6 | The browser view re-downloaded events every 3 s | It asks only for events after the last one it has |
+| 7 | A cron with day-of-month and weekday needed both | Either fires, as in standard cron. The live desk had no schedules when checked |
 
-Release steps still to do:
+Tests: `tests/test_findings.py` and two in `tests/test_ui_browser.py`. Python 3.11 with Chromium: 294 passed.
+The CI command on Python 3.10: 260 passed, 5 skipped.
 
-1. Push the branch and open a pull request. Local `main` is one commit behind `origin/main`.
-2. Merge, then deploy with a deferred restart (restarting desk kills running sessions).
+One full run early in this work hung and was stopped. It did not recur in 14 further runs with stack dumps armed, and
+the cause is unknown.
+
+## Release
+
+Merge, then deploy with a deferred restart (restarting desk kills running sessions).
+
+Going back to the old code after deploying would leave it unable to read the compressed log rows. Back up
+`desk.db` first if a rollback must stay possible.
 
 ## Caveats
 
-- Not tested on a real phone or with live voice.
+- Not tested on a real phone or with live voice; the wake-word change is tested with a stand-in model.
 - Some old-code test failures may come from functions that did not exist yet, so 14 failures do not prove 14 separate bugs.
-- CI installs no Playwright or `numpy`, so it skips the browser tests and three voice tests.
+- CI installs no Playwright or `numpy`, so it skips the browser tests and the tests that need `numpy`.
 - The work session reported that the new session lookup matched the old one on a copy of the live database
   (171 sessions). That was not repeated here.
 - "Claim all" belongs to the game project, not desk. The work session reported an unmerged fix there
