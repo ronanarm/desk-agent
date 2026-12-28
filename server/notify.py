@@ -6,7 +6,7 @@ import asyncio
 import httpx
 from loguru import logger
 
-from server import settings_store
+from server import profiles, settings_store
 
 
 _sending: set[asyncio.Task] = set()
@@ -20,6 +20,8 @@ async def push(hub, title: str, body: str, task: dict | None = None, actions: li
     except Exception:
         pass
     cfg = settings_store.get().get("notify", {})
+    if name := profiles.current_name():  # your phone gets every profile's notifications
+        title = f"{name}: {title}"
     url, topic = (cfg.get("ntfy_url") or "").rstrip("/"), cfg.get("ntfy_topic") or ""
     if url and topic:
         headers = {"Title": title.encode().decode("latin-1", "ignore"), "Tags": "robot"}

@@ -31,6 +31,8 @@ haiku/sonnet (ChatGPT    (Google)     (desktop app  APIs: OpenAI,      (Playwrig
 - **One input box.** Type a question, a task, or a goal. *Auto* works out which one you meant
   (or pick it yourself) and also picks the kind of work: **ask**, **research** (web search with
   cited sources), **code** (an agent working in a folder) or **web** (it drives a real browser).
+- **Profiles.** Keep work and personal apart: each has its own Claude, Codex and GitHub login, website logins, browser
+  cookies, mail, MCP servers, chats, memory, budget and settings. Switch with the round button at the foot of the sidebar.
 - **Sessions you drive like a terminal agent.** The sidebar lists every project and its sessions with live
   status (working, needs you, unread). Each session streams every tool call and result as it happens, and you
   pick the model and access (Plan / Edit / Full) per message. Queue messages while it works, interrupt with
@@ -138,6 +140,7 @@ desk-agent doctor                                               # check this mac
 desk-agent brief                                                # the morning briefing
 desk-agent ask - < notes.txt                                    # or --clip to append the clipboard
 desk-agent mcp                                                  # MCP server on stdio (for Claude Code / Desktop)
+desk-agent profile work gh auth status                          # any command with a profile's logins (no command: a shell)
 desk-agent update                                               # pull the latest version (--check to only look)
 ```
 
@@ -199,6 +202,10 @@ vault, never in `config.json` or the task database.
 - Tasks can also write to your project folders, your home folder and `/tmp`. If you turned on Claude Code's own
   sandbox, desk adds those to it (`--add-dir`, `sandbox.filesystem.allowWrite`) without removing
   anything you set. Codex code tasks get them as writable roots, with network access for installs.
+- Profiles separate accounts, not trust. Each is its own process with its own home and data folder
+  (`data/profiles/<id>/`) and gets none of the main desk's keys, and the guard stops Claude Code from writing into another
+  profile's folder. They all run as the same system user, though, so an agent that goes looking could read another
+  profile's files. Use a separate system user or machine when that matters.
 - The browser profile keeps your logins. Treat `browser_profile/` and `data/` like a password
   manager.
 
@@ -284,6 +291,8 @@ All routes are JSON under `/api`. Live updates are on `WS /ws/events`.
 | `GET /api/executors`, `POST /api/executors/{name}/test` | executor status |
 | `GET/PUT /api/settings`, `POST/DELETE /api/apis` | routing, budget, endpoints |
 | `GET /api/voice`, `WS /ws/voice` | voice status; 16 kHz PCM16 in, 24 kHz PCM16 + JSON events out |
+| `GET/POST /api/profiles`, `PATCH/DELETE /api/profiles/{id}` | profiles; any route above works on one as `/p/{id}/api/…` |
+| `GET /api/signin`, `POST /api/signin/{claude\|codex\|gh}`, `POST …/code` | who is signed in; sign a CLI in through the browser |
 | `GET /api/search?q=` · `GET /api/health` | |
 
 ## Development

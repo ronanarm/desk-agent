@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import os
 import re
 import shlex
 import shutil
@@ -57,6 +58,8 @@ def lan_ip() -> str:
 
 def build_command(provider: str, session_id: str, cwd: str) -> str:
     cmd = shlex.join([*RESUME[provider], session_id])
+    if config.PROFILE:  # your own terminal is signed in to the main profile's accounts
+        cmd = shlex.join(["env", *(f"{k}={os.environ[k]}" for k in ("HOME", "CLAUDE_CONFIG_DIR") if k in os.environ)]) + " " + cmd
     return f"cd {shlex.quote(cwd)} && {cmd}" if cwd else cmd
 
 
@@ -159,15 +162,15 @@ def setup(app, ctx) -> None:
         if not base:
             if not (ip := lan_ip()):
                 raise HTTPException(409, "Couldn't find this machine's network address; set a public URL in Settings")
-            base = f"http://{ip}:{config.PORT}"
-            if main._loopback(config.HOST):
+            base = f"http://{ip}:{config.WEB_PORT or config.PORT}{config.WEB_PREFIX}"
+            if main._loopback(config.WEB_HOST or config.HOST):
                 note = "desk only listens on this machine; start it with DESK_HOST=0.0.0.0 (or set a public URL) so your phone can reach it"
         if main.TOKEN:  # the phone has no sign-in yet: a short-lived signed link sets the cookie, like the reply links do
             exp = int(time.time()) + PHONE_TTL
             sig = f"{exp}.{links._mac('phone', root_id, 'open', exp)}"
             url = f"{base}/s/{root_id}?sig={quote(sig)}"
         else:
-            url = f"{base}/#s/{root_id}"
+            url = f"{base}/#s/{root_id}"  # never in a profile: those always have a token
         return {"url": url, "qr_svg": qr.svg(url), "note": note, "expires_in": PHONE_TTL if main.TOKEN else 0}
 
     @app.get("/s/{root_id}")

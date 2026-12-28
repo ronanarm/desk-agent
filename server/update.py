@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 from loguru import logger
 
-from . import __version__, config, settings_store
+from . import __version__, config, profiles, settings_store
 
 ROOT = config.BASE_DIR
 _cache: dict[str, Any] = {"at": 0.0, "data": None}
@@ -102,11 +102,12 @@ def apply() -> dict:
         return {"ok": False, "output": str(exc)[:300]}
 
 
-def restart() -> None:
+async def restart() -> None:
     """Replace this process (same arguments). Under systemd or a supervisor an exit would also do."""
     import os
 
     logger.info("restarting to finish the update")
+    await profiles.stop()  # exec skips the normal shutdown, and two desks must never share one profile's database
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
@@ -119,9 +120,9 @@ async def loop(db: Any, hub: Any) -> None:
             mode = (settings_store.get().get("update") or {}).get("mode", "notify")
             info = await check(force=True) if mode != "off" else {}
             if info.get("available") and not info.get("dirty"):
-                idle = not await db.tasks_with_status("running", "queued", "waiting_for_human")
+                idle = not await db.tasks_with_status("running", "queued", "waiting_for_human") and not await profiles.busy()
                 if mode == "auto" and idle and info["kind"] != "docker" and (await asyncio.to_thread(apply))["ok"]:
-                    restart()
+                    await restart()
                 elif info["latest"] != announced:
                     from .notify import push
 

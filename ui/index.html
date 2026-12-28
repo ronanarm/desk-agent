@@ -31,7 +31,7 @@
     <div class="nfilter"><div class="seg" id="sfilt"><button data-sf="all">All</button><button data-sf="active">Active</button></div></div>
     <div id="sessNav"></div>
     <div class="spaces" id="spaces" role="group" aria-label="Spaces"></div>
-    <button class="status" id="statusBtn" aria-haspopup="true" aria-expanded="false" title="Usage, tools and settings"><span id="stLabel">desk</span><span class="meter" id="stMeter" hidden><i></i></span><b id="stVal"></b></button>
+    <div class="navfoot"><button class="space" data-profiles aria-haspopup="dialog" aria-label="Profile"></button><button class="status" id="statusBtn" aria-haspopup="true" aria-expanded="false" title="Usage, tools and settings"><span id="stLabel">desk</span><span class="meter" id="stMeter" hidden><i></i></span><b id="stVal"></b></button></div>
     <div class="statusmenu" id="statusMenu" hidden>
       <div class="execs" id="execs"></div>
       <div id="spend">—</div><button class="btn sm primary" id="updPill" hidden>Update available</button>
@@ -48,7 +48,7 @@
     <div class="ptr" id="ptr" aria-hidden="true"><svg class="lamp" viewBox="0 0 24 24" aria-hidden="true"><path class="gl" d="M5.5 11h13L22 20H2z"/><path class="st" d="M12 11v9M7 20h10"/><path class="sh" d="M3.5 11.5a8.5 8 0 0 1 17 0 1 1 0 0 1-1 .9h-15a1 1 0 0 1-1-.9z"/></svg></div>
     <main id="main" tabindex="-1"><div class="page" id="page"></div></main>
     <div class="footbar" id="footbar" hidden><button class="tolatest" id="toLatest" hidden aria-label="Jump to latest">↓</button><div class="dock-in" id="dock"></div></div>
-    <div class="tabbar" id="tabbar" role="navigation" aria-label="Spaces"><div class="spaces" id="tabSpaces"></div><button class="tab new" id="tabNew" aria-label="New session"><span class="pl"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></span></button></div>
+    <div class="tabbar" id="tabbar" role="navigation" aria-label="Spaces"><button class="space" data-profiles aria-haspopup="dialog" aria-label="Profile"></button><div class="spaces" id="tabSpaces"></div><button class="tab new" id="tabNew" aria-label="New session"><span class="pl"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></span></button></div>
   </div>
   <aside class="artpane" id="artpane" aria-label="Workbench"></aside>
 </div>
@@ -74,6 +74,11 @@
 <script src="/gestures.js"></script>
 <script>
 "use strict";
+/* the profile this tab is in (ui/app/profiles.js). Every request goes through BASE, so two tabs can be in two profiles */
+const PROF=(()=>{try{const q=new URLSearchParams(location.search).get("profile");
+  if(q){sessionStorage.setItem("desk_profile",q);localStorage.setItem("desk_profile",q);history.replaceState(history.state,"",location.pathname+location.hash)}
+  const p=sessionStorage.getItem("desk_profile")||localStorage.getItem("desk_profile")||"main";sessionStorage.setItem("desk_profile",p);return/^[a-z0-9-]+$/.test(p)?p:"main"}catch{return"main"}})();
+const BASE=PROF==="main"?"":"/p/"+PROF,pkey=k=>BASE?`${k}@${PROF}`:k;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const S={board:(()=>{try{return localStorage.getItem("desk_board")||"status"}catch{return"status"}})(),view:"home",tasks:{},goals:{},progress:{},execs:[],health:null,mode:"auto",drawer:null,ws:null,settings:null};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -90,10 +95,10 @@ const TOUCH=matchMedia("(pointer:coarse)").matches;  // phones: Enter makes a ne
 const autoFocus=el=>{if(el&&!TOUCH)el.focus()};
 // Enter submits a one-line box. Never write onkeydown=e=>e.key==="Enter"&&go(): returning false cancels every other key, so nothing can be typed.
 const onEnter=(el,fn)=>el&&el.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();fn()}});       // never pop the keyboard just because a view opened
-S.drafts=(()=>{try{return JSON.parse(localStorage.getItem("desk_drafts")||"{}")}catch{return{}}})();
+S.drafts=(()=>{try{return JSON.parse(localStorage.getItem(pkey("desk_drafts"))||"{}")}catch{return{}}})();
 S.atEnd=true;
 const draftKey=()=>S.view==="home"?"home":S.view==="project"?"p|"+S.proj:"s|"+S.sess;
-function setDraft(k,v){if(v)S.drafts[k]=v;else delete S.drafts[k];try{localStorage.setItem("desk_drafts",JSON.stringify(S.drafts))}catch{}}
+function setDraft(k,v){if(v)S.drafts[k]=v;else delete S.drafts[k];try{localStorage.setItem(pkey("desk_drafts"),JSON.stringify(S.drafts))}catch{}}
 function setDock(html){const d=$("#dock");if(d._h===html)return;d.innerHTML=html;d._h=html;$("#footbar").hidden=!html;if(!html)$("#toLatest").hidden=true;footSize()}
 /* the composer floats over the page, which scrolls underneath it: leave that much room at the end */
 function footSize(){document.documentElement.style.setProperty("--foot-h",$("#footbar").offsetHeight+"px")}
@@ -121,7 +126,7 @@ const attChip=(name,url,busy,x="")=>`<span class="att${busy?" busy":""}">${url&&
 function paintAtts(){const b=$(".composer .atts");if(!b)return;
   b.innerHTML=pending().map((f,i)=>attChip(f.name,f.url,!f.path,`<button type="button" data-unatt="${i}" aria-label="Remove ${esc(f.name)}">✕</button>`)).join("");footSize()}
 function dropFiles(k,L){S.files[k]=(S.files[k]||[]).filter(f=>!L.includes(f));paintAtts()}
-const upUrl=path=>"/api/uploads/"+path.split("/").slice(-2).map(encodeURIComponent).join("/");
+const upUrl=path=>BASE+"/api/uploads/"+path.split("/").slice(-2).map(encodeURIComponent).join("/");
 function addFiles(list){const k=draftKey();
   for(const file of list){const f={name:file.name||"file"};(S.files[k]=S.files[k]||[]).push(f);
     api("/api/uploads?name="+encodeURIComponent(f.name),{method:"POST",body:file,headers:{"Content-Type":"application/octet-stream"}})
@@ -146,7 +151,7 @@ function toast(msg,act){const t=$("#toast");t.textContent=msg;if(act){const b=do
 function token(){return localStorage.getItem("desk_token")||""}
 async function api(path,opts={}){
   const headers={"Content-Type":"application/json"};if(token())headers.Authorization="Bearer "+token();
-  const r=await fetch(path,{...opts,headers:{...headers,...(opts.headers||{})},body:opts.body&&typeof opts.body!=="string"&&!(opts.body instanceof Blob)?JSON.stringify(opts.body):opts.body});
+  const r=await fetch(BASE+path,{...opts,headers:{...headers,...(opts.headers||{})},body:opts.body&&typeof opts.body!=="string"&&!(opts.body instanceof Blob)?JSON.stringify(opts.body):opts.body});
   if(r.status===401){showLogin(S.loginMode||"token");throw new Error("sign-in required")}
   const data=r.headers.get("content-type")?.includes("json")?await r.json():await r.text();
   if(!r.ok)throw new Error(data?.detail||r.statusText);
@@ -197,7 +202,7 @@ function mdRender(src){
 function put(kind,x){const o=S[kind][x.id];return S[kind][x.id]=o&&o.updated_at>x.updated_at?o:{...o,...x}}
 function connect(){
   const proto=location.protocol==="https:"?"wss":"ws";
-  const ws=new WebSocket(`${proto}://${location.host}/ws/events${token()?"?token="+encodeURIComponent(token()):""}`);S.ws=ws;ws._heard=Date.now();
+  const ws=new WebSocket(`${proto}://${location.host}${BASE}/ws/events${token()?"?token="+encodeURIComponent(token()):""}`);S.ws=ws;ws._heard=Date.now();
   ws.onopen=()=>{$("#conn").textContent="live";netState(true);if(S.pageBuild)refreshExecs();ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
   ws.onclose=e=>{clearInterval(ws._ping);if(ws!==S.ws)return;$("#conn").textContent="reconnecting…";netState(e.code===4401);if(e.code===4401){showLogin(S.loginMode||"token");return}S.wsT=setTimeout(connect,1500)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);ws._heard=Date.now();if(ws!==S.ws)return;
@@ -337,7 +342,7 @@ function removeProjectModal(p){
 }
 
 /* ---------- artifacts ---------- */
-const fileUrl=(id,path,dl)=>`/api/tasks/${id}/files/${path.split("/").map(encodeURIComponent).join("/")}${dl?"?download=1":""}`;
+const fileUrl=(id,path,dl)=>`${BASE}/api/tasks/${id}/files/${path.split("/").map(encodeURIComponent).join("/")}${dl?"?download=1":""}`;
 const taskArts=t=>(t.meta||{}).artifacts||[];
 const artChips=(t,max=6)=>{const A=taskArts(t);return A.length?`<div class="arts">${A.slice(0,max).map(a=>`<button class="chip" data-art="${t.id}|${esc(a.path)}" title="${esc(a.path)}"><span class="cs ${a.status}"></span>${esc(a.path.split("/").pop())}</button>`).join("")}${A.length>max?`<button class="chip" data-art="${t.id}|${esc(A[0].path)}">+${A.length-max} more</button>`:""}</div>`:""};
 const IMG=/\.(png|jpe?g|gif|webp|svg|avif)$/i;
@@ -566,7 +571,7 @@ async function loadFiles(p,sub){
         <span class="fic">${e.dir?"▸":""}</span><span class="fname">${esc(e.name)}</span><span class="hint">${e.dir?"":(e.size/1024).toFixed(1)+" KB"}</span><span class="hint">${ago(e.mtime)}</span></button>`}).join("")||`<div class="empty">Empty folder.</div>`}</div>`;
   }catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}
 }
-const projFileUrl=(root,path,dl)=>`/api/projects/f/${btoa(unescape(encodeURIComponent(root))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}/${path.split("/").map(encodeURIComponent).join("/")}${dl?"?download=1":""}`;
+const projFileUrl=(root,path,dl)=>`${BASE}/api/projects/f/${btoa(unescape(encodeURIComponent(root))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}/${path.split("/").map(encodeURIComponent).join("/")}${dl?"?download=1":""}`;
 
 /* ---------- chat sessions (like a Claude Code conversation) ---------- */
 const parentOf=t=>(t.meta||{}).parent;
@@ -822,7 +827,7 @@ window.addEventListener("popstate",e=>{const r=fromHash();if(!r||!S.booted)retur
 function render(full){
   const attn=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length;
   const n=(id,v)=>{const el=$(id);el.hidden=!v;el.textContent=v};n("#nAttn",attn);projNav();paintShell(attn);
-  document.title=attn?`(${attn}) Desk Agent`:"Desk Agent";
+  {const t=S.profiles?.length>1?`${profile().name} · Desk Agent`:"Desk Agent";document.title=attn?`(${attn}) ${t}`:t}
   const page=$("#page");
   document.body.classList.toggle("hero",S.view==="session"&&S.sess==="new");
   if(!full&&touchBusy())return laterTouch(schedule);
@@ -1072,7 +1077,7 @@ async function settingsView(page){
       <label class="hint">Wake sensitivity <input id="vThr" type="range" min="0.2" max="0.8" step="0.05" value="${1-(vc.threshold??0.5)}"></label></div>
     <div class="row" style="margin-top:8px">${[["wake","Wake word (off = push-to-talk only; the mic then streams only while you hold the key)"],["followup","Listen for a reply without the wake word"],["announce","Announce finished tasks and questions"],["autostart","Start with the app"]].map(([k,l])=>`<label class="hint"><input type="checkbox" data-vflag="${k}" ${vc[k]?"checked":""}> ${l}</label>`).join("")}</div></div>
   <h2>Updates</h2><div class="set"><div class="row"><span id="updInfo" class="hint" style="flex:1">checking…</span>
-    <select class="f" id="updMode">${[["notify","Tell me"],["auto","Install automatically when idle"],["off","Never check"]].map(([k,l])=>`<option value="${k}" ${(st.update?.mode||"notify")===k?"selected":""}>${l}</option>`).join("")}</select>
+    <select class="f" id="updMode" ${BASE?"hidden":""}>${[["notify","Tell me"],["auto","Install automatically when idle"],["off","Never check"]].map(([k,l])=>`<option value="${k}" ${(st.update?.mode||"notify")===k?"selected":""}>${l}</option>`).join("")}</select>
     <button class="btn" id="updCheck">Check</button><button class="btn primary" id="updGo" hidden>Update &amp; restart</button></div></div>
   <h2>Morning briefing</h2><div class="set"><div class="row">
     <label class="hint"><input type="checkbox" id="brOn" ${(st.briefing?.enabled)!==false?"checked":""}> Deliver daily at</label><input class="f" id="brTime" type="time" value="${esc(st.briefing?.time||"07:30")}" style="width:110px">
@@ -1224,7 +1229,7 @@ async function drawTask(id){
 function watchBrowser(id){
   const box=$("#brw");box.innerHTML=`<div class="section browser"><h3>Live browser — click to interact</h3><img id="brImg" alt="browser"><div class="answer"><input class="f" id="brTxt" placeholder="Type into the page… (Enter sends keys)"><button class="btn" id="brDone">I've logged in — continue</button></div></div>`;
   const img=$("#brImg");let on=true;
-  const tick=async()=>{if(!on||S.drawer?.id!==id)return;try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${token()?"&token="+encodeURIComponent(token()):""}`);if(r.ok){const b=await r.blob();URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b)}else{on=false;box.innerHTML='<div class="hint">Browser closed.</div>';return}}catch{}setTimeout(tick,1200)};tick();
+  const tick=async()=>{if(!on||S.drawer?.id!==id)return;try{const r=await fetch(`${BASE}/api/tasks/${id}/frame?t=${Date.now()}${token()?"&token="+encodeURIComponent(token()):""}`);if(r.ok){const b=await r.blob();URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b)}else{on=false;box.innerHTML='<div class="hint">Browser closed.</div>';return}}catch{}setTimeout(tick,1200)};tick();
   img.onclick=e=>{const b=img.getBoundingClientRect();post(`/api/tasks/${id}/browser`,{action:"click",x:(e.clientX-b.left)*img.naturalWidth/b.width,y:(e.clientY-b.top)*img.naturalHeight/b.height})};
   $("#brTxt").onkeydown=e=>{if(e.key==="Enter"){post(`/api/tasks/${id}/browser`,{action:"type",text:e.target.value}).then(()=>post(`/api/tasks/${id}/browser`,{action:"key",key:"Enter"}));e.target.value=""}};
   $("#brDone").onclick=()=>post(`/api/tasks/${id}/browser`,{action:"done_login"}).then(()=>toast("Continuing"));
@@ -1301,7 +1306,7 @@ async function voiceStart(){
   try{V.ctx=new AudioContext({sampleRate:16000});V.ctx.createMediaStreamSource(V.stream)}catch{V.ctx?.close();V.ctx=new AudioContext()}
   await V.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([CAPTURE],{type:"text/javascript"})));
   const src=V.ctx.createMediaStreamSource(V.stream);V.node=new AudioWorkletNode(V.ctx,"cap");src.connect(V.node);
-  const ws=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}/ws/voice${token()?"?token="+encodeURIComponent(token()):""}`);
+  const ws=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}${BASE}/ws/voice${token()?"?token="+encodeURIComponent(token()):""}`);
   ws.binaryType="arraybuffer";V.ws=ws;
   V.node.port.onmessage=e=>ws.readyState===1&&(vWake()||V.ptt)&&ws.send(e.data);
   ws.onmessage=e=>{if(typeof e.data!=="string")return vPlay(e.data);const m=JSON.parse(e.data);
@@ -1331,7 +1336,7 @@ document.addEventListener("pointerdown",()=>{V.out?.resume();V.ctx?.resume()},{c
 function palItems(q){
   const words=q.toLowerCase().split(/\s+/).filter(Boolean),hit=s=>words.every(w=>s.toLowerCase().includes(w));
   const A=[["New session","c",()=>newSess()],["Today","i",()=>setView("home")],["All tools","",()=>setView("library")],["Backlog","",()=>setView("backlog")],["Schedules","",()=>setView("schedules")],["Usage","",()=>setView("usage")],["Logins and passkeys","",()=>setView("vault")],["Recordings","",()=>setView("recordings")],["Show or hide the sidebar","⌘\\",()=>toggleNav()],["Workbench","⌘I",()=>openBench()],["Autopilot goals","",()=>setView("goals")],["All agent runs","",()=>setView("tasks")],
-    ["Agents on this machine","",()=>setView("agents")],["Memory","",()=>setView("memory")],["Settings","",()=>setView("settings")],["Add project","",()=>addProjectModal()],
+    ["Agents on this machine","",()=>setView("agents")],["Memory","",()=>setView("memory")],["Settings","",()=>setView("settings")],["Add project","",()=>addProjectModal()],["Switch profile","",()=>profileSheet()],
     ["Toggle theme","",()=>$("#theme").click()],["Use the system theme","",()=>applyTheme("system")],["Sessions","",()=>setView("sessions")],["Refresh","r",()=>refreshView()],["Back","[",()=>goBack()],["Install desk","",()=>installApp()],["Connectors","",()=>location.href="/setup"],[V.ws?"Turn off Jarvis":"Turn on Jarvis","",()=>$("#voiceBtn").click()],["Keyboard shortcuts","?",()=>showKeys()]];
   const x=S.view==="session"&&sess(S.sess);
   if(x&&!x.g)A.unshift(...[x.busy&&["Stop this session","esc",()=>stopSess(x.id)],x.last.session_id&&["Fork this session","",()=>forkTurn(x.last.id)],["Rename this session","",()=>renameThread(x.r)],
@@ -1568,6 +1573,7 @@ document.addEventListener("DOMContentLoaded",boot);  // after shell.js and ext.j
 </script>
 <script src="/shell.js"></script>
 <script src="/sidebar.js"></script>
+<script src="/profiles.js"></script>
 <script src="/views.js"></script>
 <script src="/workbench.js"></script>
 <script src="/ext.js"></script>

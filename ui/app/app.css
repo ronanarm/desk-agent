@@ -127,6 +127,16 @@ nav#nav{position:relative;display:flex;flex-direction:column;min-height:0;margin
 .space .n{position:absolute;top:-4px;right:-4px}.space .live{position:absolute;bottom:2px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--run);animation:pulse 1.4s infinite}.space .ico{width:18px;height:18px}.space.add{color:var(--faint)}
 .status{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;border:0;background:none;border-radius:8px;padding:3px 8px;font-size:12px;color:var(--faint);cursor:pointer;flex:none}.status:hover{background:var(--hov)}
 .status .meter{flex:1;height:4px;border-radius:9px;background:var(--sel);overflow:hidden}.status .meter i{display:block;height:100%;border-radius:9px;background:var(--accent)}.status .meter.hot i{background:var(--warn)}.status b{margin-left:auto;font-weight:600;color:var(--dim);font-variant-numeric:tabular-nums}
+/* profiles: the round button at the foot of the sidebar, and its sheet */
+.navfoot{display:flex;align-items:center;gap:4px;flex:none}.navfoot .status{flex:1;min-width:0;width:auto}.mono2.round{border-radius:50%!important}
+.pfrow{display:flex;align-items:center;gap:4px;border-radius:11px}.pfrow.on{background:var(--sel)}.pfrow+.pfrow{margin-top:3px}
+.pfgo{flex:1;min-width:0;display:flex;align-items:center;gap:11px;min-height:50px;padding:6px 10px;border:0;border-radius:11px;background:none;text-align:left;color:var(--fg);font-size:14.5px;cursor:pointer}.pfgo:hover{background:var(--hov)}.pfgo .ico{width:17px;height:17px;color:var(--accent)}
+.pfgo .mono2{flex:none;display:grid;place-items:center;width:32px;height:32px;font:700 13px/1 var(--sans);background:hsl(var(--h) 42% 40%);color:#fff}
+.pfrow .mt,.pfacc .mt{flex:1;min-width:0;overflow-wrap:anywhere}.pfrow .mt b,.pfacc .mt b{display:block;font-weight:600}.pfrow .mt small,.pfacc .mt small{display:block;font-size:12.5px;color:var(--faint)}
+.pfacc{display:flex;align-items:center;gap:10px;min-height:50px;padding:6px 10px;border-top:1px solid var(--line)}.pfacc:first-child{border-top:0}
+.pfhues{display:flex;gap:9px}.pfhue{width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;background:hsl(var(--h) 42% 40%)}.pfhue[aria-pressed=true]{box-shadow:0 0 0 2.5px var(--bg),0 0 0 4.5px var(--accent)}
+.pfadv{margin-top:14px;font-size:13.5px}.pfadv summary{cursor:pointer;color:var(--dim);min-height:28px}.sicode{margin:10px 0 14px;gap:12px}.sicode b{font-size:22px;letter-spacing:.06em}
+body.leaving{opacity:.35;pointer-events:none;transition:opacity 120ms}
 .statusmenu{position:absolute;left:8px;right:8px;bottom:40px;z-index:25;max-height:calc(100% - 60px);overflow:auto;background:var(--panel);border-radius:14px;box-shadow:var(--lift);padding:10px;font-size:12px;color:var(--faint);display:flex;flex-direction:column;gap:7px}
 .statusmenu>*{flex:none}.statusmenu .smenu{display:flex;flex-direction:column;gap:1px;border-block:1px solid var(--line);padding:5px 0}
 .statusmenu .nav-item{display:flex;align-items:center;gap:10px;width:100%;min-height:32px;padding:4px 7px;border:0;border-radius:8px;background:none;text-align:left;font-size:13.5px;cursor:pointer;color:var(--fg)}.statusmenu .nav-item:hover{background:var(--hov)}.statusmenu .nav-item.on{background:var(--sel)}.statusmenu .nav-item .ico{width:17px;height:17px;color:var(--faint)}

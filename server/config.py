@@ -8,7 +8,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+if not os.getenv("DESK_PROFILE"):  # .env holds the main desk's keys; a profile gets its whole environment from it (profiles.env_for)
+    load_dotenv(BASE_DIR / ".env")
 
 
 def _env(key: str, default: str) -> str:
@@ -40,6 +41,14 @@ WORKDIR_ROOT = Path(_env("DESK_WORKDIR_ROOT", str(BASE_DIR / "workdirs"))).expan
 BROWSER_PROFILE = Path(_env("DESK_BROWSER_PROFILE", str(BASE_DIR / "browser_profile"))).expanduser()
 DB_PATH = DATA_DIR / "desk.db"
 REPORTS_DIR = DATA_DIR / "reports"
+
+# ---- profiles (server/profiles.py) ----------------------------------------
+# Set by the main desk when it starts a profile's process; empty in the main desk itself.
+PROFILE = _env("DESK_PROFILE", "")
+PARENT_DATA = Path(_env("DESK_PARENT_DATA", str(DATA_DIR))) if PROFILE else DATA_DIR
+WEB_HOST = _env("DESK_PARENT_HOST", HOST) if PROFILE else ""  # where browsers reach it: the main desk's address…
+WEB_PORT = int(_env("DESK_PARENT_PORT", str(PORT))) if PROFILE else 0
+WEB_PREFIX = f"/p/{PROFILE}" if PROFILE else ""  # …under this path
 
 # ---- execution ----------------------------------------------------------
 MAX_PARALLEL = int(_env("DESK_MAX_PARALLEL", "0")) or sys.maxsize  # 0 = no limit

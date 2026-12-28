@@ -57,7 +57,7 @@ function dvDraw(){
     </section><section data-part="recordings">
     <h4>Recordings</h4>
     ${s.recordings.length?`<table>${s.recordings.map(r=>`<tr><td class="mono">${esc(r.name)}<div class="hint">${dvSize(r.bytes)} · ${new Date(r.at*1000).toLocaleString()}</div></td>
-      <td class="x"><button class="btn sm" data-dvplay="${esc(r.name)}">Play</button> <a class="btn sm" href="/api/recordings/${encodeURIComponent(r.name)}?x=1${dvTok()}" download>Download</a> <button class="btn sm danger" data-dvrm="${esc(r.name)}">Delete</button></td></tr>
+      <td class="x"><button class="btn sm" data-dvplay="${esc(r.name)}">Play</button> <a class="btn sm" href="${BASE}/api/recordings/${encodeURIComponent(r.name)}?x=1${dvTok()}" download>Download</a> <button class="btn sm danger" data-dvrm="${esc(r.name)}">Delete</button></td></tr>
       <tr hidden data-dvv="${esc(r.name)}"><td colspan="2"></td></tr>`).join("")}</table>`:`<p class="hint">No recordings yet. Web tasks record themselves; agents record with browser or computer record_start.</p>`}
     </section>
   </div>`;
@@ -72,7 +72,7 @@ function dvWatch(id){
   const info=async()=>{try{const i=await api(`/api/tasks/${id}/browser-info`);
     st.innerHTML=i.error?`<span style="color:var(--bad)">Couldn't load the page: ${esc(i.error)}</span>`:`${esc(i.title||"Loading…")} <span class="mono">${esc(i.url)}</span>`}catch{}};
   const tick=async()=>{if(!alive())return;
-    try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${dvTok()}`);
+    try{const r=await fetch(`${BASE}/api/tasks/${id}/frame?t=${Date.now()}${dvTok()}`);
       if(r.ok){const b=await r.blob();URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b);fails=0}
       else if(r.status===409||r.status===404){st.textContent="This browser session has closed.";DV.watch="";return dvLoad()}
       else if(++fails===5)st.innerHTML=`<span style="color:var(--bad)">No picture from the browser (${r.status}): ${esc(((await r.json().catch(()=>({}))).detail)||r.statusText)}. Still retrying…</span>`}
@@ -105,7 +105,7 @@ hook("click",e=>{
   if(d.dvwatch){DV.watch=DV.watch===d.dvwatch?"":d.dvwatch;dvDraw();return true}
   if(d.dvclose){api("/api/devices/browser/"+d.dvclose,{method:"DELETE"}).then(r=>{if(DV.watch===d.dvclose)DV.watch="";DV.st=r;dvDraw()});return true}
   if(d.dvplay){const row=document.querySelector(`[data-dvv="${CSS.escape(d.dvplay)}"]`);row.hidden=!row.hidden;
-    row.firstElementChild.innerHTML=row.hidden?"":`<video src="/api/recordings/${encodeURIComponent(d.dvplay)}?x=1${dvTok()}" controls autoplay playsinline></video>`;return true}
+    row.firstElementChild.innerHTML=row.hidden?"":`<video src="${BASE}/api/recordings/${encodeURIComponent(d.dvplay)}?x=1${dvTok()}" controls autoplay playsinline></video>`;return true}
   if(d.dvrm){if(confirm(`Delete ${d.dvrm}?`))api("/api/recordings/"+encodeURIComponent(d.dvrm),{method:"DELETE"}).then(r=>{DV.st=r;dvDraw()});return true}
   if(t.id==="dvSave"){const body={service:$("#dvSvc").value.trim(),url:$("#dvUrl").value.trim(),username:$("#dvUser").value.trim(),password:$("#dvPass").value,
       totp:$("#dvTotp").value.trim(),note:$("#dvNote").value,reveal:$("#dvReveal").checked};
@@ -114,7 +114,7 @@ hook("click",e=>{
     t.disabled=true;t.textContent="Opening…";const slow=setTimeout(()=>{t.textContent="Installing the browser, this takes a minute or two…"},8000);
     post("/api/devices/browser",{url:u}).then(r=>{clearTimeout(slow);DV.watch=r.id;toast(`Browser open: loading ${r.url}`);dvLoad()},x=>{clearTimeout(slow);toast(x.message);t.disabled=false;t.textContent="Open to sign in by hand"});return true}
   if(t.id==="dvAccess"){post("/api/devices/computer/access").then(c=>{DV.st.computer=c;dvDraw();toast(c.ok?"Computer use is ready":"Switch desk on in the lists macOS opened, then restart desk")},x=>toast(x.message));return true}
-  if(t.id==="dvShot"){t.disabled=true;fetch(`/api/devices/computer/screenshot?x=1${dvTok()}`,{method:"POST",headers:token()?{Authorization:"Bearer "+token()}:{}})
+  if(t.id==="dvShot"){t.disabled=true;fetch(`${BASE}/api/devices/computer/screenshot?x=1${dvTok()}`,{method:"POST",headers:token()?{Authorization:"Bearer "+token()}:{}})
     .then(async r=>{if(!r.ok)throw new Error((await r.json()).detail||r.statusText);DV.shot=URL.createObjectURL(await r.blob());dvDraw()}).catch(x=>{toast(x.message);t.disabled=false});return true}
   return false;
 });

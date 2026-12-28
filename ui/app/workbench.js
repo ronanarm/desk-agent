@@ -187,7 +187,7 @@ async function paintBrowser(body){
   const alive=()=>gen===WB.gen&&img.isConnected;
   let n=0,seen=0,lines=[];
   const tick=async()=>{if(!alive())return;
-    if(document.visibilityState==="visible")try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${tokenQ()}`,{headers:authHead()});
+    if(document.visibilityState==="visible")try{const r=await fetch(`${BASE}/api/tasks/${id}/frame?t=${Date.now()}${tokenQ()}`,{headers:authHead()});
       if(r.ok){const b=await r.blob();if(!alive())return;URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b);st.textContent=""}
       else if(r.status===404||r.status===409)st.textContent="This browser has closed."}catch{}
     if(n++%3===0)info();setTimeout(tick,1000)};
@@ -224,7 +224,7 @@ async function paintScreen(body){
   async function shot(once){
     if(!alive())return;clearTimeout(timer);
     if(!busy&&(once||!C.paused)&&document.visibilityState==="visible"){busy=true;
-      try{const r=await fetch(`/api/devices/computer/screenshot?t=${Date.now()}${tokenQ()}`,{method:"POST",headers:authHead()});
+      try{const r=await fetch(`${BASE}/api/devices/computer/screenshot?t=${Date.now()}${tokenQ()}`,{method:"POST",headers:authHead()});
         if(!r.ok)throw new Error((await r.json()).detail||r.statusText);const b=await r.blob();if(!alive())return;
         if(C.url)URL.revokeObjectURL(C.url);C.url=img.src=URL.createObjectURL(b);$("#scSave").href=C.url;note.textContent=""}
       catch(e){if(alive())note.textContent=e.message}busy=false}
