@@ -73,7 +73,7 @@ function dvWatch(id){
     st.innerHTML=i.error?`<span style="color:var(--bad)">Couldn't load the page: ${esc(i.error)}</span>`:`${esc(i.title||"Loading…")} <span class="mono">${esc(i.url)}</span>`}catch{}};
   const tick=async()=>{if(!alive())return;
     try{const r=await fetch(`/api/tasks/${id}/frame?t=${Date.now()}${dvTok()}`);
-      if(r.ok){img.src=URL.createObjectURL(await r.blob());fails=0}
+      if(r.ok){const b=await r.blob();URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b);fails=0}
       else if(r.status===409||r.status===404){st.textContent="This browser session has closed.";DV.watch="";return dvLoad()}
       else if(++fails===5)st.innerHTML=`<span style="color:var(--bad)">No picture from the browser (${r.status}): ${esc(((await r.json().catch(()=>({}))).detail)||r.statusText)}. Still retrying…</span>`}
     catch{}
