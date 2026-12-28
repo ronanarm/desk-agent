@@ -199,7 +199,7 @@ class Review:
     async def mark(self, root_id: str, landed: str) -> None:
         root = await self.ctx.db.get_task(root_id)
         if root:
-            await self.ctx.db.update_task(root_id, meta={**(root["meta"] or {}), "landed": landed})
+            await self.ctx.db.update_task(root_id, meta=lambda m: {**m, "landed": landed})
             await self.ctx.orch._publish(root_id)
         await self.ctx.hub.broadcast({"type": "ext", "ext": "review", "session": root_id})
 

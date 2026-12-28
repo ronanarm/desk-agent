@@ -103,7 +103,7 @@ def _blocked(request: Request) -> str:
 async def _mark(ctx, root_id: str, **kw) -> None:
     root = await ctx.db.get_task(root_id)
     if root:
-        await ctx.db.update_task(root_id, meta={**root["meta"], "takeover": {**(root["meta"].get("takeover") or {}), **kw}})
+        await ctx.db.update_task(root_id, meta=lambda m: {**m, "takeover": {**(m.get("takeover") or {}), **kw}})
         await ctx.orch._publish(root_id)
 
 

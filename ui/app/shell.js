@@ -112,7 +112,7 @@ $("#netRetry").onclick=retryNow;
 navigator.serviceWorker?.addEventListener("message",e=>{if(e.data==="shell-updated")reloadWhenIdle()});
 
 /* ---------- refresh (pull, R, or the button) ---------- */
-async function resync(){const [t,g]=await Promise.all([api("/api/tasks?limit=100"),api("/api/goals")]);
+async function resync(){const [t,g]=await Promise.all([api("/api/tasks?limit=100"),api("/api/goals?light=1")]);
   S.tasks=Object.fromEntries(t.tasks.map(x=>[x.id,x]));S.goals=Object.fromEntries(g.goals.map(x=>[x.id,x]));S.loaded=true;schedule()}
 const REFRESHES=["home","sessions","library","project","session","goals","tasks","agents","memory","backlog","schedules","usage","vault","recordings"];
 const refreshable=()=>REFRESHES.includes(S.view)&&S.sess!=="new";

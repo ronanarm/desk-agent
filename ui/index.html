@@ -343,10 +343,11 @@ function goalAnswer(g){
   if(g.status==="active")body=`<div class="think"><b class="spk"></b><span>${esc(running[0]?(running[0].title||running[0].goal).slice(0,100):thought||"Planning the next step…")}</span></div>`;
   else if(g.status==="blocked")body=`<div class="ask">${esc(g.question)}</div>`;
   else if(g.status==="paused")body=`<div class="ask">${esc(g.question||"Paused.")}<div class="answer" data-stop><button class="btn primary" data-goal-act="resume" data-id="${g.id}">Resume${(g.question||"").startsWith("Budget")?" & extend budget":""}</button></div></div>`;
-  else body=g.report?`<div class="md clamp">${md(g.report)}</div><button class="link" data-open-goal="${g.id}">Read full report</button>`:`<div class="md">${md(thought||"Finished.")}</div>`;
+  else{const rep=g.report||(g.has_report&&S.rep[g.id]);  // the live list leaves reports out; loadGoalEv brings it
+    body=rep?`<div class="md clamp">${md(rep)}</div><button class="link" data-open-goal="${g.id}">Read full report</button>`:`<div class="md">${md(thought||"Finished.")}</div>`}
   return `<div class="a">${head}${body}${artCards(gf)}</div>`;
 }
-S.gev={};
+S.gev={};S.rep={};
 function goalThreadHtml(g){
   const ev=(S.gev[g.id]||[]).filter(e=>e.kind==="director"&&e.payload.thought),gt=tasks().filter(t=>t.goal_id===g.id);
   const steps=ev.map(e=>[e.at,`<div class="stp"><b>${esc(e.payload.thought)}</b>${e.payload.tasks?.length?`<small>→ ${e.payload.tasks.map(esc).join(" · ")}</small>`:""}<small>${ago(e.at)}</small></div>`]);
@@ -358,7 +359,7 @@ function goalThreadHtml(g){
 }
 async function loadGoalEv(id){
   const g=S.goals[id];if(!g||S.gev[id+"@"]===g.updated_at)return;S.gev[id+"@"]=g.updated_at;
-  try{const r=await api("/api/goals/"+id);S.gev[id]=r.events||[];if(S.view==="session"&&S.sess===id)sessRefresh()}catch{}}
+  try{const r=await api("/api/goals/"+id);S.gev[id]=r.events||[];S.rep[id]=r.report;if(S.view==="session"&&S.sess===id)sessRefresh()}catch{}}
 
 
 const trow=x=>{const L=x.last,sub=x.g?(x.attn&&x.r.question?x.r.question:(x.r.meta||{}).last_thought||x.r.objective):x.attn?L.question:["failed","cancelled"].includes(L.status)?L.summary||L.status:L.summary||(x.busy?S.progress[L.id]||"Working…":"");
@@ -819,8 +820,19 @@ const swapIn=patchHTML;
    transcript doesn't lay out again on every streamed step. */
 function patchList(el,html){if(el._h===html)return true;if(editing(el))return false;
   const t=document.createElement("template");t.innerHTML=html;const next=[...t.content.childNodes];
-  next.forEach((n,i)=>{const o=el.childNodes[i];if(!o)el.append(n);else if(!o.isEqualNode(n))o.replaceWith(n)});
-  while(el.childNodes.length>next.length)el.lastChild.remove();el._h=html;return true}
+  morph(el,next);el._h=html;return true}
+// Change only what differs, however deep: a running turn gains a step without its earlier ones being drawn again.
+const alike=(a,b)=>!!a&&a.nodeName===b.nodeName&&(a.nodeType!==1||a.dataset.dk===b.dataset.dk&&a.classList[0]===b.classList[0]);
+function morph(el,next){
+  next.forEach((n,i)=>{let o=el.childNodes[i];
+    if(o&&!alike(o,n)&&alike(o.nextSibling,n)){o.remove();o=el.childNodes[i]}
+    if(!alike(o,n))el.insertBefore(n,o||null);
+    else if(o.nodeType!==1){if(o.nodeValue!==n.nodeValue)o.nodeValue=n.nodeValue}
+    else if(!o.isEqualNode(n)){
+      for(const a of [...o.attributes])if(!n.hasAttribute(a.name))o.removeAttribute(a.name);
+      for(const a of n.attributes)if(o.getAttribute(a.name)!==a.value)o.setAttribute(a.name,a.value);
+      morph(o,[...n.childNodes])}});
+  while(el.childNodes.length>next.length)el.lastChild.remove()}
 function patchThread(th,h){const m=$("#main"),near=m.scrollTop+m.clientHeight>=m.scrollHeight-180;if(th._h!==h&&patchList(th,h)&&near)scrollEnd()}
 function softRender(){paintUsage();if(S.view==="sessions")paintSessions();if(S.view==="project")projRefresh();if(S.view==="session")sessRefresh();if($("#live")&&S.view==="home")homeRefresh();if(S.view==="tasks")swapIn($("#taskList"),taskListHtml());if(S.view==="goals")swapIn($("#goalList"),goalListHtml())}
 

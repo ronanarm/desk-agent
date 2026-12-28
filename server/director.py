@@ -214,8 +214,7 @@ class Director:
         res = await providers.complete(prompt, system=DELEGATE, tier=(g["meta"] or {}).get("director_tier") or "fast", kind="plan")
         cost = res.cost_usd
         if cost:
-            fresh = await self.db.get_goal(g["id"]) or g
-            await self.db.update_goal(g["id"], meta={**fresh["meta"], "director_usd": round(float(fresh["meta"].get("director_usd", 0)) + cost, 5)})
+            await self.db.update_goal(g["id"], meta=lambda m: {**m, "director_usd": round(float(m.get("director_usd", 0)) + cost, 5)})
         if res.error and not res.text:
             return ""
         d = parse_json(res.text)
@@ -257,11 +256,14 @@ class Director:
                 if not folder:
                     raise ValueError(f"{r} isn't a folder on this machine" + (f"; did you mean {more[0]}?" if more else ""))
                 extra["workspace"] = folder
+
+        def answered(m: dict) -> dict:
             if "workspace" in extra:
-                extra["meta"] = {k: v for k, v in g["meta"].items() if k not in ("workspace_candidates", "last_problems")} | {"submit_failures": 0}
-        extra["meta"] = add_qa(extra.get("meta") or g["meta"] or {}, g["question"] or "", reply, "you")
+                m = {k: v for k, v in m.items() if k not in ("workspace_candidates", "last_problems")} | {"submit_failures": 0}
+            return add_qa(m, g["question"] or "", reply, "you")
+
         notes = f"{g['notes']}\nOperator answered \"{g['question'][:200]}\": {reply[:600]}".strip()
-        await self.db.update_goal(goal_id, notes=notes[-3000:], question="", status="active", next_run_at=0, **extra)
+        await self.db.update_goal(goal_id, notes=notes[-3000:], question="", status="active", next_run_at=0, meta=answered, **extra)
         await self.db.log_event(goal_id, "operator", {"reply": reply[:500]})
         await self.orch.reap()
         busy = [t for t in await self.db.list_tasks(50, goal_id=goal_id, light=True) if t["status"] in ACTIVE]
@@ -275,7 +277,7 @@ class Director:
     async def set_status(self, goal_id: str, status: str) -> dict:
         g = await self._get(goal_id)
         if status == "active":
-            extra = {"next_run_at": 0, "question": "", "meta": {**g["meta"], "errors": 0, "submit_failures": 0}}
+            extra = {"next_run_at": 0, "question": "", "meta": lambda m: {**m, "errors": 0, "submit_failures": 0}}
             if g["spent_usd"] >= g["max_usd"] or g["task_count"] >= g["max_tasks"]:
                 extra.update(max_usd=max(g["max_usd"] * 2, g["spent_usd"] + 1), max_tasks=g["max_tasks"] + 20)
             await self.db.update_goal(goal_id, status="active", **extra)
@@ -328,13 +330,12 @@ class Director:
         api_usd, plan_usd, count = await self.db.goal_spend(goal_id)
         director_usd = float((g["meta"] or {}).get("director_usd", 0))
         spent = round(api_usd + plan_usd + director_usd, 4)
-        g["meta"] = {**(g["meta"] or {}), "spend": {"api": round(api_usd, 4), "plan": round(plan_usd, 4), "director": round(director_usd, 4)}}
-        await self.db.update_goal(goal_id, spent_usd=spent, task_count=count, meta=g["meta"])
+        spend = {"api": round(api_usd, 4), "plan": round(plan_usd, 4), "director": round(director_usd, 4)}
+        g["meta"] = (await self.db.update_goal(goal_id, spent_usd=spent, task_count=count, meta=lambda m: {**m, "spend": spend}))["meta"]
         held, why, until = plan_usage.blocked()
         if held:  # the director plans on Claude too: wait for the limit instead of failing tasks
             if (g["meta"] or {}).get("held_until") != until:
-                g["meta"] = {**g["meta"], "held_until": until}
-                await self.db.update_goal(goal_id, meta=g["meta"])
+                await self.db.update_goal(goal_id, meta=lambda m: {**m, "held_until": until})
                 await self.db.log_event(goal_id, "waiting", {"thought": f"{why}; waiting until {time.strftime('%a %H:%M', time.localtime(until))}"})
             await self.db.update_goal(goal_id, next_run_at=until)
             await self._publish(goal_id)
@@ -367,7 +368,7 @@ class Director:
             errors = int((g["meta"] or {}).get("errors", 0)) + 1
             logger.warning(f"goal {goal_id} director error #{errors}: {why}")
             await self.db.log_event(goal_id, "director_error", {"error": why[:300]})
-            meta = {**g["meta"], "errors": errors}
+            meta = lambda m: {**m, "errors": errors}  # noqa: E731
             if errors >= 5:
                 await self.db.update_goal(goal_id, meta=meta)
                 await self._pause(await self._get(goal_id), f"Planner keeps failing: {why[:200]}")
@@ -394,8 +395,8 @@ class Director:
         folder, cands = await asyncio.to_thread(spaces.resolve_folder, g["workspace"])
         if folder:
             if "workspace_candidates" in g["meta"]:
-                g["meta"] = {k: v for k, v in g["meta"].items() if k != "workspace_candidates"}
-                await self.db.update_goal(g["id"], meta=g["meta"])
+                g["meta"] = (await self.db.update_goal(
+                    g["id"], meta=lambda m: {k: v for k, v in m.items() if k != "workspace_candidates"}))["meta"]
             if folder != g["workspace"] and str(Path(g["workspace"]).expanduser()) != folder:
                 await self.db.update_goal(g["id"], workspace=folder)
                 await self.db.log_event(g["id"], "workspace", {"thought": f"{g['workspace']} not found; using {folder}"})
@@ -407,8 +408,7 @@ class Director:
             q += "Reply with its number or path: " + "; ".join(f"{i}. {c}" for i, c in enumerate(cands[:6], 1))
         else:
             q += "Reply with the project's folder path, or \"none\" to work in a scratch folder."
-        meta = {**g["meta"], "workspace_candidates": cands[:6]}
-        await self.db.update_goal(g["id"], status="blocked", question=q[:800], meta=meta)
+        await self.db.update_goal(g["id"], status="blocked", question=q[:800], meta=lambda m: {**m, "workspace_candidates": cands[:6]})
         await self.db.log_event(g["id"], "director_error", {"error": f"workspace missing: {where}"})
         await self._publish(g["id"])
         await self.orch._attention(f"Goal needs you: {q[:140]}", {"goal_id": g["id"], "status": "blocked"})
@@ -423,12 +423,12 @@ class Director:
             logger.warning(f"goal {g['id']} wrap-up failed: {exc}")
             await self._pause(g, why)
             return
-        meta = {**g["meta"], "director_usd": round(float(g["meta"].get("director_usd", 0)) + cost, 5)}
         report = str(d.get("final_report") or "")[:50_000]
         if str(d.get("status")).lower() == "done" and report:
-            await self._apply({**g, "meta": meta}, {**d, "status": "done", "tasks": []}, 0.0)
+            await self._apply(g, {**d, "status": "done", "tasks": []}, cost)
             return
-        await self.db.update_goal(g["id"], meta=meta, report=report, notes=str(d.get("notes") or g["notes"])[:3000])
+        await self.db.update_goal(g["id"], meta=lambda m: {**m, "director_usd": round(float(m.get("director_usd", 0)) + cost, 5)},
+                                  report=report, notes=str(d.get("notes") or g["notes"])[:3000])
         await self._pause(await self._get(g["id"]), why)
 
     async def _decide(self, g: dict, tasks: list[dict], spent: float, final: bool = False, recheck: str = "") -> tuple[dict, float]:
@@ -464,8 +464,11 @@ class Director:
     async def _apply(self, g: dict, d: dict, cost: float) -> None:
         gid = g["id"]
         status = str(d.get("status") or "continue").lower()
-        meta = {**g["meta"], "errors": 0, "director_usd": round(float(g["meta"].get("director_usd", 0)) + cost, 5),
-                "last_thought": str(d.get("thought") or "")[:300]}
+        thought = str(d.get("thought") or "")[:300]
+
+        def meta(m: dict) -> dict:
+            return {**m, "errors": 0, "director_usd": round(float(m.get("director_usd", 0)) + cost, 5), "last_thought": thought}
+
         fields: dict[str, Any] = {"steps": g["steps"] + 1, "meta": meta}
         if d.get("notes"):
             fields["notes"] = str(d["notes"])[:3000]
@@ -473,7 +476,7 @@ class Director:
             await self.db.remember(str(fact)[:600], kind="learning", source=f"goal:{gid}", goal_id=gid)
         raw_tasks = d.get("tasks") if isinstance(d.get("tasks"), list) else []
         new_tasks = [t for t in raw_tasks if isinstance(t, dict) and t.get("prompt")][: config.MAX_PARALLEL]
-        await self.db.log_event(gid, "director", {"thought": meta["last_thought"], "status": status,
+        await self.db.log_event(gid, "director", {"thought": thought, "status": status,
                                                   "tasks": [str(t.get("title") or "")[:80] for t in new_tasks]})
 
         if status == "done":
@@ -505,7 +508,7 @@ class Director:
             return
 
         fields["next_run_at"] = time.time() + 3600  # safety net; completions kick the next step
-        await self.db.update_goal(gid, **fields)
+        now_meta = (await self.db.update_goal(gid, **fields))["meta"]
         submitted, problems = 0, []
         if not g["workspace"] and any(t.get("kind") == "code" for t in new_tasks):
             g["workspace"] = await self._home_for(g)
@@ -520,8 +523,8 @@ class Director:
             except ValueError as exc:
                 problems.append(f"{str(t.get('title') or 'task')[:80]} ({t.get('kind') or 'auto'}): {exc}"[:300])
                 await self.db.log_event(gid, "director_error", {"error": f"bad task: {exc}"})
-        fails = 0 if submitted else int(meta.get("submit_failures", 0)) + 1
-        meta = {**meta, "last_problems": problems, "submit_failures": fails}
+        fails = 0 if submitted else int(now_meta.get("submit_failures", 0)) + 1
+        meta = lambda m: {**m, "last_problems": problems, "submit_failures": fails}  # noqa: E731
         if fails >= MAX_SUBMIT_FAILURES:
             await self.db.update_goal(gid, meta=meta)
             await self._pause(await self._get(gid), f"No task could start for {fails} steps in a row: {problems[-1] if problems else 'unknown'}. "

@@ -377,7 +377,7 @@ async def ws_events(ws: WebSocket) -> None:
 
     async def snapshot() -> dict:
         return {"type": "snapshot", "tasks": [public(t) for t in await orch.list(100)],
-                "goals": await db.list_goals(), "read": await db.seen_state()}
+                "goals": await db.list_goals(light=True), "read": await db.seen_state()}
     try:
         await hub.register(ws, snapshot)
         while True:
@@ -553,9 +553,8 @@ async def rename_thread(thread_id: str, body: TextIn) -> dict:
 
 @app.post("/api/threads/{thread_id}/archive")
 async def archive_thread(thread_id: str, body: ArchiveIn) -> dict:
-    kind, row = await _thread(thread_id)
-    meta = {k: v for k, v in (row["meta"] or {}).items() if k != "archived"} | ({"archived": True} if body.archived else {})
-    await _save_thread(kind, thread_id, meta=meta)
+    kind, _ = await _thread(thread_id)
+    await _save_thread(kind, thread_id, meta=lambda m: {k: v for k, v in m.items() if k != "archived"} | ({"archived": True} if body.archived else {}))
     return {"ok": True}
 
 
@@ -565,9 +564,8 @@ class PinIn(BaseModel):
 
 @app.post("/api/threads/{thread_id}/pin")
 async def pin_thread(thread_id: str, body: PinIn) -> dict:
-    kind, row = await _thread(thread_id)
-    meta = {k: v for k, v in (row["meta"] or {}).items() if k != "pinned"} | ({"pinned": True} if body.pinned else {})
-    await _save_thread(kind, thread_id, meta=meta)
+    kind, _ = await _thread(thread_id)
+    await _save_thread(kind, thread_id, meta=lambda m: {k: v for k, v in m.items() if k != "pinned"} | ({"pinned": True} if body.pinned else {}))
     return {"ok": True}
 
 
@@ -710,14 +708,14 @@ async def artifact_url(body: ArtifactLinkIn, request: Request) -> dict:
 
 
 @app.get("/api/tasks/{task_id}/events")
-async def task_events(task_id: str, limit: int = 200) -> dict:
-    return {"events": await db.events_for(task_id, limit)}
+async def task_events(task_id: str, limit: int = 200, after: int = 0) -> dict:
+    return {"events": await db.events_for(task_id, limit, after)}
 
 
 # ---- goals --------------------------------------------------------------
 @app.get("/api/goals")
-async def list_goals() -> dict:
-    return {"goals": await db.list_goals()}
+async def list_goals(light: bool = False) -> dict:
+    return {"goals": await db.list_goals(light=light)}
 
 
 @app.post("/api/goals")

@@ -454,6 +454,31 @@ def test_live_updates_stay_cheap_and_recover_after_sleep(wide):
     assert page.evaluate("()=>S.ws===live&&S.ws.readyState===1")  # a socket that answers is kept
 
 
+def test_a_new_step_leaves_the_earlier_ones_in_place(wide):
+    page = wide.p
+    page.wait_for_function("()=>S.loaded")
+    out = page.evaluate("""()=>{
+      const el=document.createElement("div");document.body.append(el);
+      const t={id:"m1",status:"running",meta:{},cwd:""},draw=()=>patchList(el,`<div class="a turn">${stepsHtml(t)}<div class="think"><span>Working</span></div></div>`);
+      S.steps.m1=[{t:"text",text:"Looking"},{t:"tool",id:"u1",name:"Bash",input:"{}"}];draw();
+      const turn=el.firstChild,first=$('[data-dk="m1:1"]',el),text=$(".sx.txt",el);first.open=true;S.openD["m1:1"]=true;
+      S.steps.m1.push({t:"result",id:"u1",out:"done"},{t:"tool",id:"u2",name:"Read",input:"{}"},{t:"text",text:"Now this"});draw();
+      const r={turn:el.firstChild===turn,tool:$('[data-dk="m1:1"]',el)===first,text:$(".sx.txt",el)===text,open:first.open,ok:first.classList.contains("ok"),
+        out:first.textContent.includes("done"),same:(()=>{const f=document.createElement("div");f.innerHTML=el._h;return f.innerHTML===el.innerHTML})()};
+      el.remove();delete S.steps.m1;delete S.openD["m1:1"];return r}""")
+    assert all(out.values()), out
+
+
+def test_a_finished_goals_report_shows_though_the_live_list_leaves_it_out(wide):
+    page = wide.p
+    page.wait_for_function("()=>S.loaded")
+    page.route("**/api/goals/rep1", lambda r: r.fulfill(json={"id": "rep1", "report": "The **full** report", "events": [], "tasks": []}))
+    page.evaluate("""()=>{S.goals.rep1={id:"rep1",title:"Ship it",objective:"Ship it",status:"done",has_report:1,meta:{},workspace:"",question:"",
+      steps:1,spent_usd:0,max_usd:5,created_at:1,updated_at:Date.now()/1000};setView("session","rep1")}""")
+    page.locator("#sthread .md.clamp b").wait_for()
+    page.evaluate("()=>{delete S.goals.rep1;setView('home')}")
+
+
 def test_a_late_reply_never_undoes_a_newer_live_update(wide):
     """The turn finishes before the request that started it is answered: it must not go back to "queued"."""
     page = wide.p

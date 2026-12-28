@@ -90,8 +90,7 @@ async def assign(db: Any, kind: str, row: dict, group: str = "") -> str:
     """Put a new thread into a group: the one asked for, else the best match in its project."""
     folder = row["workspace"] if kind == "goal" else row["cwd"]
     group = group.strip() or pick(_title(kind, row), await existing(db, scope(folder)))
-    meta = {**(row["meta"] or {}), "group": group}
-    await (db.update_goal if kind == "goal" else db.update_task)(row["id"], meta=meta)
+    await (db.update_goal if kind == "goal" else db.update_task)(row["id"], meta=lambda m: {**m, "group": group})
     return group
 
 
@@ -105,7 +104,7 @@ async def backfill(db: Any) -> int:
                 continue
             name = pick(_title(kind, row), known)
             known.setdefault(name, []).append(_title(kind, row))
-            await (db.update_goal if kind == "goal" else db.update_task)(row["id"], meta={**(row["meta"] or {}), "group": name})
+            await (db.update_goal if kind == "goal" else db.update_task)(row["id"], meta=lambda m: {**m, "group": name})
             n += 1
     return n
 
@@ -116,6 +115,6 @@ async def rename(db: Any, project: str, old: str, new: str) -> int:
         raise ValueError("name the task")
     for kind, row in await threads(db, project):
         if (row["meta"] or {}).get("group") == old:
-            await (db.update_goal if kind == "goal" else db.update_task)(row["id"], meta={**row["meta"], "group": new})
+            await (db.update_goal if kind == "goal" else db.update_task)(row["id"], meta=lambda m: {**m, "group": new})
             n += 1
     return n
