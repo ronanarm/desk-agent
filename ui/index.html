@@ -160,6 +160,9 @@ function mdRender(src){
 }
 
 /* ---------- live events ---------- */
+// Keep what a request returned, unless a live update already brought something newer: a quick task can finish before
+// the reply to the request that started it arrives, and would go back to "queued" for good.
+function put(kind,x){const o=S[kind][x.id];return S[kind][x.id]=o&&o.updated_at>x.updated_at?o:{...o,...x}}
 function connect(){
   const proto=location.protocol==="https:"?"wss":"ws";
   const ws=new WebSocket(`${proto}://${location.host}/ws/events${token()?"?token="+encodeURIComponent(token()):""}`);S.ws=ws;ws._heard=Date.now();
@@ -167,8 +170,8 @@ function connect(){
   ws.onclose=e=>{clearInterval(ws._ping);if(ws!==S.ws)return;$("#conn").textContent="reconnecting…";netState(e.code===4401);if(e.code===4401){showLogin(S.loginMode||"token");return}S.wsT=setTimeout(connect,1500)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);ws._heard=Date.now();if(ws!==S.ws)return;
     if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);if(m.read){S.seen=m.read.seen;S.seenBase=m.read.base}S.loaded=true;S.trAt={};render()}  // steps sent while we were away are only in the transcript
-    else if(m.type==="task"){S.tasks[m.task.id]=m.task;if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
-    else if(m.type==="goal"){S.goals[m.goal.id]=m.goal;schedule()}
+    else if(m.type==="task"){put("tasks",m.task);if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
+    else if(m.type==="goal"){put("goals",m.goal);schedule()}
     else if(m.type==="deleted"){forget(m.ids)}
     else if(m.type==="seen"){S.seen[m.id]=Math.max(S.seen[m.id]||0,m.at);schedule()}
     else if(m.type==="ext"){hooks("ws",m)}
@@ -587,7 +590,7 @@ async function sendNew(tid){
   try{const body={text,mode:o.auto?"goal":"task",route:sp==="auto",cwd:sp==="auto"?"":sp,provider:prov||"",tier:tier||"auto",access:o.access==="full"?"":o.access};hooks("newBody",body,o);
     const r=await post("/api/command",body);
     c.value="";c.style.height="auto";setDraft(draftKey(),"");o.auto=false;
-    const it=r.goal||r.task;if(r.goal)S.goals[it.id]=it;else{S.tasks[it.id]=it;folderNotice(it)}
+    const it=r.goal||r.task;if(r.goal)put("goals",it);else{put("tasks",it);folderNotice(it)}
     if(r.routed?.why)toast(`→ ${pname(projOf(r.goal?it.workspace:it.cwd))} (${r.routed.why})`);setView("session",it.id)}
   catch(e){toast(e.message)}finally{if($("#ssend"))$("#ssend").disabled=false}}
 
@@ -613,7 +616,7 @@ async function runSlash(text,c){
     case"plan":case"edit":case"full":setAccess(cmd);if(!arg){c.value="";return true}c.value=arg;return false;
     case"model":c.value="";$("#cAgent")?.focus();try{$("#cAgent")?.showPicker()}catch{}return true;
     case"autopilot":if(!arg){c.value="";const t=$("#cAuto");if(t){t.click();toast(curOpt().auto?"Autopilot on":"Autopilot off")}else toast("Type /autopilot <goal>");return true}
-      try{const r=await post("/api/command",{text:arg,mode:"goal",cwd:x?(x.g?x.r.workspace:x.last.cwd):(curOpt().proj==="auto"?"":curOpt().proj),route:!x&&curOpt().proj==="auto"});c.value="";S.goals[r.goal.id]=r.goal;setView("session",r.goal.id)}catch(e){toast(e.message)}return true;
+      try{const r=await post("/api/command",{text:arg,mode:"goal",cwd:x?(x.g?x.r.workspace:x.last.cwd):(curOpt().proj==="auto"?"":curOpt().proj),route:!x&&curOpt().proj==="auto"});c.value="";put("goals",r.goal);setView("session",r.goal.id)}catch(e){toast(e.message)}return true;
     case"fork":if(!x||x.g)return toast("Open a session to fork it"),true;c.value="";await forkTurn(x.last.id,arg);return true;
     case"stop":c.value="";if(x)await stopSess(x.id);return true;
     case"retry":c.value="";if(x&&!x.g)await retryTurn(x.last.id);return true;
@@ -731,13 +734,13 @@ async function sendSession(now){
       if(o.access!==base.access)body.access=o.access;
       if(o.agent!==base.agent&&o.agent){const[p,t]=o.agent.split("|");body.provider=p;body.tier=t}
       const r=await post(`/api/sessions/${x.id}/send`,body);
-      if(r.task)S.tasks[r.task.id]=r.task;else if(r.answered)answered("task",r.answered.id,r.answered);else if(r.queued)toast(now?"Interrupting…":"Queued: sends when this turn ends");}
+      if(r.task)put("tasks",r.task);else if(r.answered)answered("task",r.answered.id,r.answered);else if(r.queued)toast(now?"Interrupting…":"Queued: sends when this turn ends");}
     const cc=$("#scmd")||c;cc.value="";cc.style.height="auto";setDraft(draftKey(),"");render();scrollEnd();
   }catch(e){toast(e.message)}finally{if($("#ssend"))$("#ssend").disabled=false}
 }
 async function stopSess(id){try{const r=await post(`/api/sessions/${id}/stop`);toast(r.stopped?"Stopped":"Nothing running")}catch(e){toast(e.message)}}
-async function forkTurn(tid,text){try{const t=await post(`/api/tasks/${tid}/fork`,{text:text||"Continue from here."});S.tasks[t.id]=t;toast("Forked into a new session");setView("session",t.id)}catch(e){toast(e.message)}}
-async function retryTurn(tid){try{const t=await post(`/api/tasks/${tid}/retry`);S.tasks[t.id]=t;render(true)}catch(e){toast(e.message)}}
+async function forkTurn(tid,text){try{const t=await post(`/api/tasks/${tid}/fork`,{text:text||"Continue from here."});put("tasks",t);toast("Forked into a new session");setView("session",t.id)}catch(e){toast(e.message)}}
+async function retryTurn(tid){try{const t=await post(`/api/tasks/${tid}/retry`);put("tasks",t);render(true)}catch(e){toast(e.message)}}
 const newSess=(p)=>{S.opt.new={...newOpt(),...(p!==undefined?{proj:p}:{})};setView("session","new")};
 /* ---------- recurring tasks ---------- */
 const CRON_LABEL={"0 * * * *":"Hourly","0 9 * * *":"Daily 09:00","0 9 * * 1-5":"Weekdays 09:00","0 9 * * 1":"Mondays 09:00"};
@@ -903,7 +906,7 @@ function goalsView(page,full){
   <h2>All goals</h2><div class="cards" id="goalList">${goalListHtml()}</div>`;
   $("#gGo").onclick=async()=>{const objective=$("#gObj").value.trim();if(!objective)return toast("Describe the goal");
     try{const g=await post("/api/goals",{objective,criteria:$("#gCrit").value.trim(),workspace:$("#gWs").value.trim(),max_usd:+$("#gUsd").value,max_tasks:+$("#gMax").value});
-      S.goals[g.id]=g;$("#gObj").value="";openGoal(g.id);render(true)}catch(e){toast(e.message)}};
+      put("goals",g);$("#gObj").value="";openGoal(g.id);render(true)}catch(e){toast(e.message)}};
 }
 
 let taskFilter="all";
@@ -1164,10 +1167,10 @@ async function drawTask(id){
     ${fold("tact","Activity",`<div class="log" id="evlog">${ev.events.map(e=>`<div><b>${new Date(e.at*1000).toLocaleTimeString()}</b> ${esc(e.kind)}${e.payload.text?": "+esc(e.payload.text):e.payload.summary?": "+esc(e.payload.summary):e.payload.provider?`: ${esc(e.payload.provider)} ${esc(e.payload.model||"")}`:e.payload.q?": "+esc(e.payload.q)+(e.payload.a?" → "+esc(e.payload.a):""):e.payload.reply?": "+esc(e.payload.reply):""}</div>`).join("")}</div>`)}`)){_drawerKey="";return}
   const log=$("#evlog");log.scrollTop=log.scrollHeight;
   $("#dx").onclick=closeDrawer;
-  $$("[data-task-act]").forEach(b=>b.onclick=async()=>{try{const r=await post(`/api/tasks/${id}/${b.dataset.taskAct}`);S.tasks[r.id]=r;if(r.id!==id)openTask(r.id);else refreshDrawer(true)}catch(e){toast(e.message)}});
+  $$("[data-task-act]").forEach(b=>b.onclick=async()=>{try{const r=await post(`/api/tasks/${id}/${b.dataset.taskAct}`);put("tasks",r);if(r.id!==id)openTask(r.id);else refreshDrawer(true)}catch(e){toast(e.message)}});
   if($("#copyRep"))$("#copyRep").onclick=()=>navigator.clipboard.writeText(t.result).then(()=>toast("Copied"));
   if($("#dAnsGo")){const go=async()=>{const v=$("#dAns").value.trim();if(!v)return;try{answered("task",id,await post(`/api/tasks/${id}/answer`,{reply:v}));toast("Sent")}catch(x){toast(x.message)}};$("#dAnsGo").onclick=go;onEnter($("#dAns"),go);autoFocus($("#dAns"))}
-  if($("#fuGo")){const go=async()=>{const v=$("#fu").value.trim();if(!v)return;const r=await post(`/api/tasks/${id}/followup`,{text:v});S.tasks[r.id]=r;openTask(r.id)};$("#fuGo").onclick=go;onEnter($("#fu"),go)}
+  if($("#fuGo")){const go=async()=>{const v=$("#fu").value.trim();if(!v)return;const r=await post(`/api/tasks/${id}/followup`,{text:v});put("tasks",r);openTask(r.id)};$("#fuGo").onclick=go;onEnter($("#fu"),go)}
   if($("#watch"))$("#watch").onclick=()=>watchBrowser(id);
 }
 function watchBrowser(id){
@@ -1357,7 +1360,7 @@ function threadMenu(id){
     {label:"Delete…",danger:true,run:()=>deleteThread(r)}].filter(x=>x||x===null)}
 function agentMenu(t){return[{label:"Details",run:()=>openTask(t.id)},S.goals[t.goal_id]&&{label:"Open goal",run:()=>setView("session",t.goal_id)},
   ACTIVE.includes(t.status)&&{label:"Stop",run:()=>stopTasks([t])},
-  ["failed","cancelled"].includes(t.status)&&{label:"Retry",run:async()=>{try{S.tasks[t.id]=await post(`/api/tasks/${t.id}/retry`);render(true)}catch(e){toast(e.message)}}}].filter(Boolean)}
+  ["failed","cancelled"].includes(t.status)&&{label:"Retry",run:async()=>{try{put("tasks",await post(`/api/tasks/${t.id}/retry`));render(true)}catch(e){toast(e.message)}}}].filter(Boolean)}
 
 function projMenu(p){return[{label:"New session here",run:()=>newSess(p)},{label:"Open",run:()=>setView("project",p)},p&&{label:"Copy path",run:()=>copyText(p)},
   p&&p!==PERS()&&null,p&&p!==PERS()&&{label:"Remove from desk…",danger:true,run:()=>removeProjectModal(p)}].filter(x=>x||x===null)}
@@ -1404,7 +1407,7 @@ document.addEventListener("click",async e=>{
   const rt=t.closest("[data-retry]");if(rt)return retryTurn(rt.dataset.retry);
   const ct=t.closest("[data-copyturn]");if(ct){const id=ct.dataset.copyturn;return copyText(S.res[id]||S.tasks[id]?.summary||"")}
   const uq=t.closest("[data-unq]");if(uq){try{await api(`/api/sessions/${S.sess}/queue/${uq.dataset.unq}`,{method:"DELETE"})}catch(x){toast(x.message)}return}
-  const apl=t.closest("[data-approve-plan]");if(apl){try{const r=await post(`/api/sessions/${S.sess}/send`,{text:"Approved. Go ahead and implement the plan.",access:apl.dataset.approvePlan});if(r.task)S.tasks[r.task.id]=r.task;
+  const apl=t.closest("[data-approve-plan]");if(apl){try{const r=await post(`/api/sessions/${S.sess}/send`,{text:"Approved. Go ahead and implement the plan.",access:apl.dataset.approvePlan});if(r.task)put("tasks",r.task);
     const o=S.opt[S.sess];if(o)o.access=apl.dataset.approvePlan;render(true)}catch(x){toast(x.message)}return}
   const ss=t.closest("[data-sess]");if(ss)return setView("session",ss.dataset.sess);
   const pd=t.closest("[data-pdir]");if(pd){S.fsub=pd.dataset.pdir;return loadFiles(S.proj,S.fsub)}
@@ -1423,9 +1426,9 @@ document.addEventListener("click",async e=>{
   const ex=t.closest("[data-example]");if(ex){const[m,x]=ex.dataset.example.split("|");if(m==="goal"&&$("#cAuto")&&!curOpt().auto)$("#cAuto").click();$("#cmd").value=x;$("#cmd").dispatchEvent(new Event("input"));$("#cmd").focus();return}
   const st=t.closest("[data-send-task]");if(st){e.stopPropagation();const inp=st.closest(".answer")?.querySelector("input")||document.querySelector(`[data-answer-task="${st.dataset.sendTask}"]`);if(inp?.value.trim()){try{const r=await post(`/api/tasks/${st.dataset.sendTask}/answer`,{reply:inp.value.trim()});inp.value="";answered("task",st.dataset.sendTask,r);toast("Sent")}catch(x){toast(x.message)}}return}
   const sg=t.closest("[data-send-goal]");if(sg){e.stopPropagation();const inp=sg.closest(".answer")?.querySelector("input")||document.querySelector(`[data-answer-goal="${sg.dataset.sendGoal}"]`);if(inp?.value.trim()){try{const r=await post(`/api/goals/${sg.dataset.sendGoal}/answer`,{reply:inp.value.trim()});inp.value="";answered("goal",sg.dataset.sendGoal,r);toast("Sent to director")}catch(x){toast(x.message)}}return}
-  const ga=t.closest("[data-goal-act]");if(ga){e.stopPropagation();try{const g=await post(`/api/goals/${ga.dataset.id}/${ga.dataset.goalAct}`);S.goals[g.id]=g;toast(`Goal ${ga.dataset.goalAct}`);render(true);refreshDrawer(true)}catch(x){toast(x.message)}return}
+  const ga=t.closest("[data-goal-act]");if(ga){e.stopPropagation();try{const g=await post(`/api/goals/${ga.dataset.id}/${ga.dataset.goalAct}`);put("goals",g);toast(`Goal ${ga.dataset.goalAct}`);render(true);refreshDrawer(true)}catch(x){toast(x.message)}return}
   const as=t.closest("[data-agent-send]");if(as){const[src,id]=as.dataset.agentSend.split("|");const inp=document.querySelector(`[data-agent="${CSS.escape(as.dataset.agentSend)}"]`);const text=inp?.value.trim();if(!text)return;
-    try{const r=await post(`/api/agents/${src}/${encodeURIComponent(id)}/message`,{text});inp.value="";if(r.task){S.tasks[r.task.id]=r.task;openTask(r.task.id)}else toast("Sent")}catch(x){toast(x.message)}return}
+    try{const r=await post(`/api/agents/${src}/${encodeURIComponent(id)}/message`,{text});inp.value="";if(r.task){put("tasks",r.task);openTask(r.task.id)}else toast("Sent")}catch(x){toast(x.message)}return}
   const ob=t.closest("button[data-open-task],button[data-open-goal]");  // "Open full report", "Details", "Open goal"
   if(ob)return ob.dataset.openTask?openTask(ob.dataset.openTask):openGoal(ob.dataset.openGoal);
   if(t.closest("button,input,a,select,textarea"))return;
