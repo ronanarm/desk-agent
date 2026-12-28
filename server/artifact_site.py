@@ -1,6 +1,7 @@
 """Second origin for generated pages: real cookies/localStorage, none of the dashboard's. Access is a signed link."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -46,4 +47,4 @@ async def serve(token: str, path: str) -> Response:
     f = artifacts.resolve(_root(token), path)
     if not f:
         raise HTTPException(404, "file not found or too large")
-    return Response(f.read_bytes(), media_type=artifacts.mime(f), headers={"Content-Security-Policy": CSP})
+    return Response(await asyncio.to_thread(f.read_bytes), media_type=artifacts.mime(f), headers={"Content-Security-Policy": CSP})

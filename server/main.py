@@ -10,6 +10,7 @@ import html
 import json
 import ipaddress
 import secrets
+import stat
 import subprocess
 import time
 import uuid
@@ -685,7 +686,7 @@ async def task_file(task_id: str, request: Request, path: str, download: bool = 
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
     # generated pages run in an opaque origin, never as part of the dashboard origin
     headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
-    return _artifact(f, f"t:{t['id']}", download, headers)
+    return await asyncio.to_thread(_artifact, f, f"t:{t['id']}", download, headers)
 
 
 class ArtifactLinkIn(BaseModel):
@@ -1403,11 +1404,20 @@ async def project_files(root: str, sub: str = "") -> dict:
     folder = (base / sub).resolve()
     if folder != base and base not in folder.parents or not folder.is_dir():
         raise HTTPException(404, "no such folder")
-    entries = sorted((e for e in folder.iterdir() if not e.name.startswith(".") and e.name not in artifacts.SKIP_DIRS),
-                     key=lambda e: (not e.is_dir(), e.name.lower()))[:500]
-    return {"root": str(base), "sub": str(folder.relative_to(base)) if folder != base else "",
-            "entries": [{"name": e.name, "dir": e.is_dir(), "size": e.stat().st_size if e.is_file() else 0,
-                         "mtime": e.stat().st_mtime} for e in entries]}
+    return {"root": str(base), "sub": str(folder.relative_to(base)) if folder != base else "", "entries": await asyncio.to_thread(_entries, folder)}
+
+
+def _entries(folder: Path) -> list[dict]:
+    out = []
+    for e in folder.iterdir():
+        if e.name.startswith(".") or e.name in artifacts.SKIP_DIRS:
+            continue
+        try:
+            st = e.stat()
+        except OSError:  # a dangling link or a file that just went away must not hide the rest of the folder
+            continue
+        out.append({"name": e.name, "dir": stat.S_ISDIR(st.st_mode), "size": st.st_size if stat.S_ISREG(st.st_mode) else 0, "mtime": st.st_mtime})
+    return sorted(out, key=lambda e: (not e["dir"], e["name"].lower()))[:500]
 
 
 @app.get("/api/projects/f/{rid}/{path:path}")
@@ -1427,7 +1437,7 @@ async def project_file(root: str, request: Request, path: str, download: bool = 
         raise HTTPException(404, "file not found or too large")
     headers = {"Content-Disposition": f'attachment; filename="{f.name}"'} if download else {}
     headers["Content-Security-Policy"] = artifacts.csp(f"{request.url.scheme}://{request.url.netloc}")
-    return _artifact(f, f"p:{_project_root(root)}", download, headers)
+    return await asyncio.to_thread(_artifact, f, f"p:{_project_root(root)}", download, headers)
 
 
 @app.get("/api/projects/suggest")
