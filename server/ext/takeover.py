@@ -16,12 +16,18 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
-from server import config, links
+from server import accounts, config, links
 from . import qr
 
 # provider -> argv that resumes a session id; the id is appended. Providers without a session id (gemini) can't resume.
 RESUME = {"claude": ["claude", "--resume"], "codex": ["codex", "resume"]}
 PHONE_TTL = 900
+
+
+def resume_argv(provider: str) -> list[str]:
+    """The CLI call that resumes a session, on the account it ran on."""
+    env = [f"{k}={v}" for k, v in accounts.env(provider).items() if v]
+    return [*(["env", *env] if env else []), *RESUME[accounts.family(provider)]]
 
 
 async def run(argv: list[str]) -> tuple[int, str]:
@@ -56,7 +62,7 @@ def lan_ip() -> str:
 
 
 def build_command(provider: str, session_id: str, cwd: str) -> str:
-    cmd = shlex.join([*RESUME[provider], session_id])
+    cmd = shlex.join([*resume_argv(provider), session_id])
     return f"cd {shlex.quote(cwd)} && {cmd}" if cwd else cmd
 
 
@@ -86,7 +92,7 @@ async def _info(ctx, root_id: str) -> dict:
     base = next((t for t in reversed(turns) if t["session_id"]), turns[-1])
     prov, sid = base["provider"], base["session_id"]
     cwd = ((root["meta"] or {}).get("worktree") or {}).get("path") or base["cwd"] or ""
-    reason = (f"{prov} sessions can't be resumed in a terminal" if prov and prov not in RESUME
+    reason = (f"{prov} sessions can't be resumed in a terminal" if prov and accounts.family(prov) not in RESUME
               else "" if sid and prov else "This session hasn't started an executor session yet")
     return {"cwd": cwd, "provider": prov, "session_id": sid, "resumable": not reason, "reason": reason,
             "command": build_command(prov, sid, cwd) if not reason else "", "taken": (root["meta"] or {}).get("takeover")}
@@ -128,7 +134,7 @@ def setup(app, ctx) -> None:
             name = "desk-" + re.sub(r"[^\w-]", "", root_id)
             if (await run(["tmux", "has-session", "-t", name]))[0]:
                 rc, out = await run(["tmux", "new-session", "-d", "-s", name, *(["-c", info["cwd"]] if info["cwd"] else []),
-                                     shlex.join([*RESUME[info["provider"]], info["session_id"]])])
+                                     shlex.join([*resume_argv(info["provider"]), info["session_id"]])])
                 if rc:
                     ctx.orch.held.discard(root_id)  # nothing opened, so nobody will hand it back
                     return {"opened": False, "reason": out or "tmux failed", "command": info["command"], "stopped": stopped}

@@ -5,6 +5,7 @@ No built-in agent loop: `research` is done by fetching search results up front (
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 import httpx
@@ -25,6 +26,9 @@ PRESETS = {
     "ollama": {"label": "Ollama (local)", "base_url": "http://127.0.0.1:11434/v1",
                "models": {"fast": "qwen2.5:7b-instruct", "standard": "qwen2.5:14b-instruct", "deep": "qwen2.5:32b-instruct"}},
 }
+
+# not chat models: an API lists these next to them
+NOT_CHAT = re.compile(r"embed|whisper|tts|dall-e|image|imagen|veo|sora|moderation|realtime|audio|transcri|rerank|\baqa\b", re.I)
 
 _http: httpx.AsyncClient | None = None
 
@@ -59,13 +63,26 @@ class OpenAIAPI(Provider):
             return False, "no API key"
         return True, self.entry["base_url"]
 
+    lists_models = True
+
+    def headers(self) -> dict:
+        h = {"Authorization": f"Bearer {self.key() or 'local'}"}
+        if "anthropic.com" in self.entry["base_url"]:
+            h |= {"x-api-key": self.key(), "anthropic-version": "2023-06-01"}
+        return h
+
+    async def list_models(self) -> dict:
+        url = self.entry["base_url"].rstrip("/") + "/models"
+        r = await http().get(url, headers=self.headers(), params={"limit": 1000} if "anthropic.com" in url else None, timeout=20)
+        if r.status_code >= 400:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        rows = [(str(m["id"]).removeprefix("models/"), m) for m in r.json().get("data") or [] if m.get("id")]
+        return {"models": sorted(({"id": i, "label": m.get("display_name") or m.get("name") or i, "desc": ""} for i, m in rows if not NOT_CHAT.search(i)),
+                                 key=lambda m: m["label"].lower())}
+
     async def chat(self, messages: list[dict], model: str, max_tokens: int = 4000) -> RunResult:
         url = self.entry["base_url"].rstrip("/") + "/chat/completions"
-        headers = {"Authorization": f"Bearer {self.key() or 'local'}"}
-        if "anthropic.com" in url:
-            headers["x-api-key"] = self.key()
-            headers["anthropic-version"] = "2023-06-01"
-        r = await http().post(url, headers=headers, json={"model": model, "messages": messages, "max_tokens": max_tokens})
+        r = await http().post(url, headers=self.headers(), json={"model": model, "messages": messages, "max_tokens": max_tokens})
         if r.status_code >= 400:
             raise RuntimeError(f"{self.label} HTTP {r.status_code}: {r.text[:300]}")
         data = r.json()

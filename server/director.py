@@ -494,7 +494,7 @@ class Director:
             f"[{t['status']}] {t['title']} ({t['kind']}/{t['tier']} via {t['provider'] or '?'}): {t['summary'][:450]}"
             for t in recent
         ]
-        execs = ", ".join(f"{p['name']}({'/'.join(p['modes'])})" for p in providers.status() if p["available"] and p["enabled"])
+        execs = ", ".join(f"{p['name']}({'/'.join(p['modes'])})" for p in providers.status() if p["available"] and p["enabled"] and not p["extra"])
         mem = await recall_block(self.db, f"{g['title']} {g['objective']}", g["id"], limit=6)
         prompt = "\n".join([
             f"GOAL: {g['title']}\n{g['objective']}",

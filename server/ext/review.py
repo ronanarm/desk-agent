@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
-from .. import groups, providers, worktrees
+from .. import accounts, groups, providers, worktrees
 from ..db import TERMINAL
 
 _git = worktrees._git
@@ -312,7 +312,7 @@ def setup(app: FastAPI, ctx: SimpleNamespace) -> None:
         if variants:
             return [variants[i % len(variants)] for i in range(n)]
         reg = providers.registry()
-        names = [k for k, p in reg.items() if providers.available(p)[0] and k != "antigravity"]
+        names = [k for k, p in reg.items() if providers.available(p)[0] and k != "antigravity" and not accounts.is_extra(k)]
         names = [k for k in names if k != "mock"] or names
         return [{"provider": names[i % len(names)]} if len(names) > 1 else {} for i in range(n)]
 

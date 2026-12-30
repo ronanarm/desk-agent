@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from fastapi import WebSocket
 
@@ -17,6 +17,7 @@ class EventHub:
     def __init__(self) -> None:
         self._clients: dict[WebSocket, tuple[asyncio.Queue, Optional[asyncio.Task]]] = {}
         self._closing: set[asyncio.Task] = set()
+        self.taps: list[Callable[[dict], None]] = []  # in-process listeners, called with every payload
 
     async def register(self, ws: WebSocket, first: Any = None) -> None:
         """Start delivering events to ws. `first` (an async function) makes the opening message; events that
@@ -64,6 +65,8 @@ class EventHub:
         self._put(ws, json.dumps(payload, default=str))
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
+        for tap in list(self.taps):
+            tap(payload)
         if not self._clients:
             return
         data = json.dumps(payload, default=str)

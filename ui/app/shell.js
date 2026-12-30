@@ -60,7 +60,7 @@ VIEWS.library=(page,full)=>{
   page.innerHTML=`<h1 class="vt">All tools</h1><h2>Work</h2><div class="menu">${to("home","sun","Today","What needs you and what finished")}${to("goals","goal","Goals","Long-running objectives")}${to("backlog","board","Backlog","Cards agents pull from")}${to("schedules","clock","Schedules","Work that starts on its own")}${to("tasks","runs","Agent runs","Every delegated piece of work")}</div>
     <h2>This machine</h2><div class="menu">${to("agents","agent","Agents","Claude Code, Codex and other sessions")}${to("memory","memory","Memory","What agents remember about you")}${to("vault","vault","Logins","Passwords and passkeys for agents")}${to("recordings","rec","Recordings","Videos of agent work")}${mi("link","Connectors","Mail, calendar, SSH, remote access",'href="/setup"',"a")}</div>
     <h2>Desk</h2><div class="menu">${to("usage","chart","Usage","Plan and API spend")}${to("settings","settings","Settings","Executors, budget, devices")}${mi("mic","Jarvis",'<span id="libVoice"></span>','data-shell="voice"')}${mi("key","Shortcuts and gestures","Everything you can press or swipe",'data-shell="keys"')}${mi("phone","Install desk","Open it from your home screen",'data-shell="install"')}</div>
-    <h2>This desk</h2><div class="set" id="libStat"></div>${themeSeg()}`;
+    <h2>This desk</h2><div class="set" id="libStat"></div>${themeSeg()}${previewSeg()}`;
   paintLibrary();
 };
 function paintLibrary(){const v=$("#libVoice"),s=$("#libStat");if(!v||!s)return;
@@ -68,10 +68,10 @@ function paintLibrary(){const v=$("#libVoice"),s=$("#libStat");if(!v||!s)return;
   patchHTML(s,`<div class="row"><b>${esc($("#conn").textContent)}</b><span class="hint">${esc($("#conn").title)}</span><span class="spacer"></span><button class="btn sm" data-shell="refresh">Refresh</button></div><p class="hint" style="margin:4px 0 10px">${esc($("#spend").textContent)}</p><div class="execs">${$("#execs").innerHTML}</div>${S.update?.available?`<button class="btn primary" data-view="settings" data-arg="updates" style="margin-top:12px">Update available</button>`:""}`)}
 
 /* ---------- settings in groups: one form (Save still saves all of it), one group on screen ---------- */
-const SET_HINT={"executors":"What runs your work, and its models","routing-preference":"Which executor goes first","web-search":"Where research looks","budget":"Caps on spend and plan use","about-you":"Your name, context and folders","projects":"Where new projects live","voice":"Wake word, voice and push-to-talk","updates":"Check for and install new versions","morning-briefing":"When and how it reaches you","notifications":"Desktop alerts and phone pushes","account":"Sign-in and password","approvals":"What agents must ask about","devices":"Browser, computer use and logins","mcp-servers-for-desk-s-tasks":"Tools your agents can use","connect-your-tools":"Use desk from other apps","connectors":"Mail, calendar and SSH","appearance":"Light, dark or like your system"};
+const SET_HINT={"ai-accounts":"Claude and ChatGPT logins, and their models","executors":"What runs your work, and its models","routing-preference":"Which executor goes first","web-search":"Where research looks","budget":"Caps on spend and plan use","about-you":"Your name, context and folders","projects":"Where new projects live","voice":"Wake word, voice and push-to-talk","updates":"Check for and install new versions","morning-briefing":"When and how it reaches you","notifications":"Desktop alerts and phone pushes","account":"Sign-in and password","approvals":"What agents must ask about","devices":"Browser, computer use and logins","mcp-servers-for-desk-s-tasks":"Tools your agents can use","connect-your-tools":"Use desk from other apps","connectors":"Mail, calendar and SSH","appearance":"Theme and chat list"};
 const slugOf=t=>t.toLowerCase().replace(/\(.*\)|:.*/g,"").trim().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
 function groupSettings(body){
-  body.insertAdjacentHTML("beforeend",`<h2>Appearance</h2>${themeSeg()}`);
+  body.insertAdjacentHTML("beforeend",`<h2>Appearance</h2>${themeSeg()}${previewSeg()}`);
   const groups=[];let cur=null;
   [...body.children].forEach(el=>{const h=el.matches("h2")?el:el.firstElementChild?.matches?.("h2")?el.firstElementChild:null;
     if(h||!cur){cur=document.createElement("section");cur.className="sgrp";cur.dataset.g=slugOf(h?.textContent||"general");cur.title2=h?.textContent||"General";groups.push(cur);body.append(cur)}
@@ -90,6 +90,7 @@ const groupTitle=()=>$(`.sgrp[data-g="${CSS.escape(S.setg||"")}"]`)?.title2;
 /* ---------- theme: follows the system until you choose ---------- */
 const themePref=()=>localStorage.getItem("desk_theme")||"system";
 const themeSeg=()=>`<div class="set"><div class="row"><h4>Theme</h4><span class="spacer"></span><div class="seg">${["system","light","dark"].map(t=>`<button data-theme-set="${t}" class="${themePref()===t?"on":""}">${t}</button>`).join("")}</div></div></div>`;
+const previewSeg=()=>`<div class="set"><div class="row"><h4>Chat list</h4><span class="spacer"></span><div class="seg">${[["0","Title only"],["1","Title and summary"]].map(([v,l])=>`<button data-subtext="${v}" class="${(v==="1")===S.subtext?"on":""}">${l}</button>`).join("")}</div></div><p class="hint">Titles come from each chat's first message. The summary adds a line on what it's working on. Rename a chat to use your own title.</p></div>`;
 const DARK=matchMedia("(prefers-color-scheme:dark)");
 function applyTheme(p){if(p==="system")localStorage.removeItem("desk_theme");else if(p)localStorage.setItem("desk_theme",p);
   const t=themePref();document.documentElement.dataset.theme=t==="system"?(DARK.matches?"dark":"light"):t;

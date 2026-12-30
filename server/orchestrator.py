@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import artifacts, config, desk_context, plan_usage, providers, settings_store, spaces, uploads, worktrees
+from . import accounts, artifacts, config, desk_context, plan_usage, providers, settings_store, spaces, uploads, worktrees
 from .db import TERMINAL, Database
 from .events import EventHub
 from .providers.base import RunResult, Stalled
@@ -388,7 +388,8 @@ class TaskOrchestrator:
         if not t:
             raise KeyError("no such task")
         return await self.submit(t["goal"], t["kind"], t["tier"], (t["meta"] or {}).get("requested_provider", ""),
-                                 t["title"], t["goal_id"], t["cwd"])
+                                 t["title"], t["goal_id"], t["cwd"],
+                                 meta={k: v for k in ("model", "access") if (v := (t["meta"] or {}).get(k))})
 
     async def followup(self, task_id: str, message: str, access: Optional[str] = None, provider: Optional[str] = None,
                        tier: Optional[str] = None, kind: Optional[str] = None, model: Optional[str] = None) -> dict:
@@ -398,7 +399,8 @@ class TaskOrchestrator:
             raise KeyError("no such task")
         m = t["meta"] or {}
         prov = provider if provider is not None else t["provider"] or m.get("ran_on", "")
-        same = prov == (t["provider"] or m.get("ran_on", ""))
+        before = t["provider"] or m.get("ran_on", "")
+        same = prov == before
         keep = {k: v for k, v in (("access", access if access is not None else m.get("access", "")),
                                   ("model", model if model is not None else m.get("model", "") if same else "")) if v}
         wt, cwd = m.get("worktree"), t["cwd"]
@@ -406,7 +408,7 @@ class TaskOrchestrator:
         if wt and (root or {}).get("meta", {}).get("landed"):  # merged or discarded: the worktree is gone, continue in the main checkout
             wt, cwd = None, wt["repo"]
         return await self.submit(message, kind or t["kind"], tier or m.get("requested_tier", ""), prov, f"↳ {message}", t["goal_id"], cwd,
-                                 resume=t["session_id"] if same else "",
+                                 resume=t["session_id"] if accounts.share_sessions(before, prov) else "",
                                  meta={"parent": task_id, "root": m.get("root") or task_id, **keep, **({"worktree": wt} if wt else {})})
 
     async def fork(self, task_id: str, message: str, **opts: Any) -> dict:
@@ -416,6 +418,7 @@ class TaskOrchestrator:
             raise KeyError("no such task")
         m = t["meta"] or {}
         access = opts.get("access") if opts.get("access") is not None else m.get("access", "")
+        model = opts.get("model") or ("" if opts.get("provider") or opts.get("tier") else m.get("model", ""))
         wt, cwd = m.get("worktree"), t["cwd"]
         if wt:  # the fork gets its own branch, cut from the source's tip, so the two conversations don't share a checkout
             base = wt["branch"] if Path(wt["path"]).exists() else "HEAD"
@@ -432,7 +435,7 @@ class TaskOrchestrator:
         return await self.submit(message, opts.get("kind") or t["kind"], opts.get("tier") or m.get("requested_tier", ""),
                                  opts.get("provider") or t["provider"], message, t["goal_id"], cwd, resume=t["session_id"],
                                  meta={"fork": bool(t["session_id"]), "forked_from": task_id, "group": m.get("group", ""),
-                                       **({"access": access} if access else {}),
+                                       **({"access": access} if access else {}), **({"model": model} if model else {}),
                                        **({"worktree": wt} if wt else {})})
 
     # ---- sessions: a root task and its follow-up turns ------------------
@@ -662,7 +665,7 @@ class TaskOrchestrator:
                                  max_turns=config.AGENT_MAX_TURNS, cloud=(task["meta"] or {}).get("cloud_session", ""),
                                  dirs=dirs if (full or kind == "code") else [], mcp_config=desk_context.mcp_config(rt.id) if full else "",
                                  access=access, fork=bool(meta.get("fork")) and bool(task["session_id"]))
-        if spec.resume and task["provider"] and provider.name != task["provider"]:
+        if spec.resume and task["provider"] and not accounts.share_sessions(task["provider"], provider.name):
             spec.resume = ""  # session belongs to another executor that is unavailable now; start fresh
         if spec.resume or spec.cloud:
             spec.resume = "" if spec.cloud else spec.resume
@@ -778,9 +781,22 @@ class TaskOrchestrator:
                     logger.exception("on_unblocked callback failed")
         self._limited = limited
 
+    async def _earlier(self, parent: str, turns: int = 8, chars: int = 12000) -> str:
+        """The chat so far, for an executor that can't resume its session (another account, app or model maker).
+        Resumed runs don't get this: they already have it."""
+        said: list[str] = []
+        while parent and turns and chars > 0 and (t := await self.db.get_task(parent)):
+            reply = t["result"] or t["summary"] or ""
+            block = f"OPERATOR: {t['goal'][:2000]}\nAGENT: {reply[:4000]}"[:chars]
+            said.insert(0, block)
+            chars, turns, parent = chars - len(block), turns - 1, (t["meta"] or {}).get("parent", "")
+        return "\nEARLIER IN THIS CHAT (another agent wrote the replies; continue from here):\n" + "\n\n".join(said) if said else ""
+
     async def _prompt(self, task: dict, contract: str = CONTRACT) -> str:
         """The task plus only the memory it needs: pinned profile facts + a few relevant recalls."""
         parts = [task["goal"]]
+        if (parent := (task["meta"] or {}).get("parent")) and (said := await self._earlier(parent)):
+            parts.append(said)
         mem = await recall_block(self.db, uploads.plain(task["goal"]), task["goal_id"])
         if mem:
             parts.append(f"\nCONTEXT FROM MEMORY (may help, verify if critical):\n{mem}")

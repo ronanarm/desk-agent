@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, artifact_site, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, uploads, worktrees
+from . import __version__, accounts, agents_hub, artifact_site, artifacts, auth, briefing, catalog, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, uploads, worktrees
 from . import ext, groups
 from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
@@ -500,7 +500,7 @@ async def fork_task(task_id: str, body: SendIn) -> dict:
     await _task(task_id)
     try:
         return public(await orch.fork(task_id, body.text.strip() or "Continue from here.", access=body.access,
-                                      provider=body.provider, tier=body.tier, kind=body.kind))
+                                      provider=body.provider, tier=body.tier, kind=body.kind, model=body.model))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -915,6 +915,8 @@ async def claude_sessions_digest(days: float = 7, limit: int = 20) -> dict:
 async def executors() -> dict:
     providers.invalidate()
     st = await asyncio.to_thread(providers.status)
+    ready = {p["name"] for p in st if p["available"]}
+    catalog.refresh_soon([p for n, p in providers.registry().items() if n in ready])
     return {"executors": st, "routing": settings_store.get().get("routing"), "presets": PRESETS}
 
 
@@ -1110,35 +1112,30 @@ async def health() -> dict:
 
 @app.get("/api/plan-usage")
 async def plan_usage_status() -> dict:
-    """Claude's plan limits as Claude Code last reported them, and whether desk is holding Claude back."""
-    return plan_usage.summary()
+    """Every account's plan limits as last reported, and whether desk is holding the main Claude login back."""
+    return {**plan_usage.summary(), "accounts": await _subscriptions()}
 
 
-async def _subscriptions() -> list[dict]:
-    """Each attached flat-rate executor with what desk ran on it in the last 24 h and 7 days (list-price value)."""
+async def _subscriptions(fresh: bool = False) -> list[dict]:
+    """Each attached flat-rate account: its plan windows, and what desk ran on it in the last 24 h and 7 days (list-price value)."""
+    ps = [p for p in await asyncio.to_thread(providers.status) if p["available"] and providers.billing(p["name"]) == "subscription"]
+    if fresh:
+        reg = providers.registry()
+        await plan_usage.refresh_all({p["name"]: reg[p["name"]].binary() for p in ps if p["family"] in accounts.TYPES})
     day, week = await db.provider_spend(86400), await db.provider_spend(7 * 86400)
     zero = {"usd": 0.0, "tasks": 0}
-    return [{"name": p["name"], "label": p["label"], "day": day.get(p["name"], zero), "week": week.get(p["name"], zero)}
-            for p in await asyncio.to_thread(providers.status)
-            if p["available"] and p["enabled"] and providers.billing(p["name"]) == "subscription"]
-
-
-_refreshing: set[asyncio.Task] = set()
+    return [{"name": p["name"], "label": p["title"], "family": p["family"], "nick": p["nick"], "color": accounts.color(p["name"]), "email": p["catalog"]["email"],
+             "plan": p["catalog"]["plan"], "enabled": p["enabled"], "reports": p["family"] in accounts.TYPES,
+             "day": day.get(p["name"], zero), "week": week.get(p["name"], zero), **plan_usage.accounts_view(p["name"])} for p in ps]
 
 
 @app.get("/api/usage")
 async def usage(days: int = 14, tz: int = 0) -> dict:
-    """Everything the top bar and dashboard charts draw: daily spend, the 7-day model split, plan windows and caps."""
-    if providers.billing("claude") == "subscription" and (binary := providers.registry()["claude"].binary()):
-        if plan_usage.known():  # answer with the last reading; a fresh one takes seconds and shows on the next poll
-            t = asyncio.create_task(plan_usage.refresh(binary))
-            _refreshing.add(t)
-            t.add_done_callback(_refreshing.discard)
-        else:
-            await plan_usage.refresh(binary)
-    return {**await db.usage(max(1, min(days, 60)), tz), "plan": plan_usage.summary(), "history": plan_usage.history(),
-            "budget": settings_store.get().get("budget"), "spent": await db.spent_today(), "spent_week": await db.spent_today(7 * 86400),
-            "capped": sorted(providers._capped), "subscriptions": await _subscriptions()}
+    """Everything the usage bar and charts draw: daily spend, the 7-day model split, each account's plan windows, and caps."""
+    subs = await _subscriptions(fresh=True)
+    return {**await db.usage(max(1, min(days, 60)), tz), "plan": plan_usage.summary(), "budget": settings_store.get().get("budget"),
+            "spent": await db.spent_today(), "spent_week": await db.spent_today(7 * 86400),
+            "capped": sorted(providers._capped), "subscriptions": subs}
 
 
 @app.get("/api/update")

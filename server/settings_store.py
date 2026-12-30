@@ -37,12 +37,17 @@ DEFAULTS: dict[str, Any] = {
     },
     # OpenAI-compatible endpoints (OpenAI, Anthropic, Gemini, OpenRouter, Ollama...).
     "apis": [],
+    # Claude and ChatGPT logins beyond the CLIs' own (server/accounts.py): {id: "claude:ab12", type, label}
+    "ai_accounts": [],
+    "ai_labels": {},  # your names for the main logins
+    "ai_colors": {},  # executor -> its colour in the usage bar: "1".."8" (theme colours) or "#rrggbb"
     # daily_usd caps real metered API spend; sub_daily_usd caps the list-price value of flat-rate
     # subscription usage (Claude plan, Codex…) per rolling 24 h, 0 = no cap. goal_usd is real money only.
     # weekly_usd / sub_weekly_usd: the same two caps over a rolling 7 days (0 = no cap).
     # weekly_stop_pct: stop Claude once its weekly limit is this % used (0 = never); with readings, Claude ignores the $ plan caps
     # weekly_day_pct: the most of Claude's weekly plan limit runs may use in any 24 hours (0 = no limit)
     "budget": {"daily_usd": 25.0, "sub_daily_usd": 0.0, "weekly_usd": 0.0, "sub_weekly_usd": 0.0, "goal_usd": 5.0, "goal_max_tasks": 40, "weekly_day_pct": 20.0, "weekly_stop_pct": 90.0},
+    "previews": {"subtext": False},  # chat lists: a line under each title saying what it is working on
     "projects": [],
     "projects_root": "",  # empty: DESK_PROJECTS_ROOT, ~/Projects by default
     "worktrees": True,  # code work in a git project runs in a worktree per project task (.desk-worktrees/<task>)
@@ -124,7 +129,7 @@ def public() -> dict:
 def update(patch: dict[str, Any]) -> dict:
     data = _read()
     for key, value in (patch or {}).items():
-        if key in ("mail", "calendar", "ssh", "apis"):
+        if key in ("mail", "calendar", "ssh", "apis", "ai_accounts"):
             continue  # collections go through the add/update helpers
         if isinstance(value, dict) and isinstance(data.get(key), dict):
             data[key] = _merge(data[key], value)

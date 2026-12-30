@@ -17,7 +17,7 @@ const statusLine=x=>x.attn?lineOf(x.g?x.r.question:x.last.question)||"Needs you"
 
 function row(x){
   const pinned=isPinned(x);
-  return `<button class="srow ${S.view==="session"&&S.sess===x.id?"on":""} ${x.unread?"unread":""}" data-sess="${x.id}" title="${esc(x.title.slice(0,200))} · ${sstate(x)}"><span class="${sglyph(x)}"></span><span class="smain"><span class="sn">${esc(x.title)}</span><span class="ss"><i class="pdot" style="--h:${hueOf(x.proj)}"></i>${S.space===null?`<span class="sp">${esc(pname(x.proj))}</span> · `:""}<span class="sl">${esc(statusLine(x).slice(0,120))}</span></span></span>${x.q?`<span class="sq">+${x.q}</span>`:""}<span class="sa">${x.attn?"you":agoS(x.at)}</span><span class="ract" aria-hidden="true"><span data-pin="${x.id}" data-on="${pinned?0:1}" title="${pinned?"Unpin":"Pin"}">${icon("pin")}</span><span data-arch="${x.id}" title="Archive">${icon("archive")}</span></span></button>`;
+  return `<button class="srow ${S.view==="session"&&S.sess===x.id?"on":""} ${x.unread?"unread":""}" data-sess="${x.id}" title="${esc((x.full||x.title).slice(0,200))} · ${sstate(x)}"><span class="${sglyph(x)}"></span><span class="smain"><span class="sn">${esc(x.title)}</span>${S.subtext?`<span class="ss"><i class="pdot" style="--h:${hueOf(x.proj)}"></i>${S.space===null?`<span class="sp">${esc(pname(x.proj))}</span> · `:""}<span class="sl">${esc(subLine(x,statusLine(x)).slice(0,140))}</span></span>`:""}</span>${x.q?`<span class="sq">+${x.q}</span>`:""}${!S.subtext&&S.space===null?`<i class="pdot solo" style="--h:${hueOf(x.proj)}" title="${esc(pname(x.proj))}"></i>`:""}<span class="sa">${x.attn?"you":agoS(x.at)}</span><span class="ract" aria-hidden="true"><span data-pin="${x.id}" data-on="${pinned?0:1}" title="${pinned?"Unpin":"Pin"}">${icon("pin")}</span><span data-arch="${x.id}" title="Archive">${icon("archive")}</span></span></button>`;
 }
 
 /* a card for something waiting on you, answerable without opening it */
@@ -37,7 +37,7 @@ const sec=(title,extra="")=>`<div class="lsec"><span>${title}</span>${extra}</di
 /* max: how many of the older sessions show before "more" */
 function listHtml(max=12){
   const q=S.navQ.toLowerCase(),f=S.sfilt;
-  let all=sessionList().filter(x=>!x.arch&&inSpace(x)&&(!q||`${x.title} ${pname(x.proj)}`.toLowerCase().includes(q))).sort((a,b)=>b.at-a.at);
+  let all=sessionList().filter(x=>!x.arch&&inSpace(x)&&(!q||`${x.title} ${x.full} ${pname(x.proj)}`.toLowerCase().includes(q))).sort((a,b)=>b.at-a.at);
   const need=all.filter(x=>x.attn),rest=all.filter(x=>!x.attn);
   let h="";
   if(need.length){
@@ -75,16 +75,16 @@ function spaceMenu(el){
   const r=el.getBoundingClientRect(),p=S.space;
   ctxMenu(r.left,r.bottom+4,[{label:(p===null?"✓ ":"")+"All spaces",run:()=>setSpace(null)},...navSpaces().map(q=>({label:(p===q?"✓ ":"")+pname(q)+(S.missing?.[q]?" (folder not found)":""),run:()=>setSpace(q)})),null,
     p!==null&&{label:"Open project page",run:()=>setView("project",p)},p!==null&&{label:"New session here",run:()=>newSess(p)},p&&{label:"Copy path",run:()=>copyText(p)},p&&p!==PERS()&&{label:"Remove from desk…",danger:true,run:()=>removeProjectModal(p)},
-    {label:"Add project…",run:()=>addProjectModal()}].filter(x=>x||x===null));
+    {label:"Add project…",run:()=>addProjectModal()},null,{label:(S.subtext?"✓ ":"")+"Show summary under chats",run:()=>setSubtext(!S.subtext)}].filter(x=>x||x===null));
 }
 
-/* the one line at the bottom: how much of the week's Claude plan is left */
+/* the bar at the bottom: a slice per Claude and ChatGPT account, filled by its limit closest to full */
 function paintStatus(){
-  const wk=S.health?.plan?.windows?.seven_day?.utilization,b=$("#statusBtn");if(!b)return;
-  const pct=wk==null?null:Math.min(100,Math.round(wk*100));
-  $("#stLabel").textContent=pct==null?(S.netDown?"Offline":"desk"):"Claude week";
-  $("#stMeter").hidden=pct==null;$("#stMeter i").style.width=(pct||0)+"%";$("#stMeter").classList.toggle("hot",pct>=80);
-  $("#stVal").textContent=pct==null?$("#conn").textContent:pct+"%";
+  const b=$("#statusBtn");if(!b)return;
+  const A=accts(S.usage?.subscriptions),on=!!A.length,html=on?useBar(A):"";
+  for(const [sel,h] of [["#stBar",html],["#tabUse",html],["#useMenu",on?useList(A):""]]){const el=$(sel);el.hidden=!on;if(el._h!==h){el._h=h;el.innerHTML=h}}
+  $("#stLabel").hidden=$("#stVal").hidden=on;
+  $("#stLabel").textContent=S.netDown?"Offline":"desk";$("#stVal").textContent=$("#conn").textContent;
 }
 
 function paintList(box,max){

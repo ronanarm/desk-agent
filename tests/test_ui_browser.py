@@ -323,13 +323,35 @@ def test_project_segments_swipe_and_file_viewer(phone):
     assert phone.js("S.ptab") == "files"
 
 
+def test_chat_list_titles_and_the_line_under_them(phone):
+    phone.js("setView('sessions')")
+    assert not phone.p.locator("#sessPage .srow .ss").count()  # titles only, unless you turn the line on
+    phone.js("""(()=>{const x=sessionList().find(x=>/retries/.test(x.title));window.X=x.id;S.previews[x.id]={title:'Payment webhook retries',auto:x.r.title,now:'Added retries with backoff',key:x.last.id+':end'};render()})()""")
+    row = "#sessPage [data-sess='" + phone.js("X") + "']"
+    assert phone.p.inner_text(row + " .sn") == "Payment webhook retries"
+    phone.p.tap(".phead2 [data-spacemenu]")
+    phone.shot("space-menu")
+    phone.p.tap("#ctx button:has-text('Show summary under chats')")
+    phone.until("S.subtext&&$('#sessPage .srow .ss')")
+    phone.js("(S.previews[X]={title:'Payment webhook retries',auto:S.tasks[X].title,now:'Added retries with backoff',key:sess(X).last.id+':end'},render())")
+    assert "Added retries with backoff" in phone.p.inner_text(row + " .ss")
+    phone.shot("chat-lines")
+    phone.js("S.tasks[X].title='My own name',render()")
+    assert phone.p.inner_text(row + " .sn") == "My own name"
+    phone.js("S.tasks[X].title='Add retries to the payment webhook',setSubtext(false)")
+    phone.until("!S.subtext&&!$('#sessPage .srow .ss')")
+
+
 def test_composer_unfolds_and_starts_a_session(phone):
     phone.js("setView('home')")
-    assert not phone.p.is_visible("#cAgent")
+    assert not phone.p.is_visible("#cAcct")
     phone.p.tap("#cmd")
-    phone.until("$('#cAgent').checkVisibility()&&document.body.classList.contains('kb')")
+    phone.until("$('#cAcct').checkVisibility()&&document.body.classList.contains('kb')")
     phone.shot("composer-open")
     phone.p.fill("#cmd", "Name three prime numbers")
+    assert not phone.p.is_visible("#cAgent")  # Auto has no model to pick
+    phone.p.select_option("#cAcct", "mock")
+    assert phone.js("[$('#cAgent').value,...[...$('#cAgent').options].map(o=>o.textContent)]") == ["mock|standard", "fast", "standard", "deep"]
     phone.p.select_option("#cAgent", "mock|fast")
     phone.p.tap("#ssend")
     phone.until("S.view==='session'&&S.sess!=='new'&&/Mock answer/.test($('#sthread').textContent)")
@@ -444,7 +466,7 @@ def test_session_work_by_tapping(phone):
     phone.js("setView('settings')")
     phone.until("$$('[data-setg]').length>0")
     groups = phone.js("[...$$('[data-setg]')].map(b=>b.dataset.setg)")
-    assert len(groups) == 17
+    assert len(groups) == 18
     for g in groups:
         phone.js(f"setView('settings','{g}')")
         phone.until("[...$$('.sgrp')].filter(e=>e.checkVisibility()&&e.textContent.trim()).length===1")
@@ -555,6 +577,29 @@ def test_reduced_motion_keeps_gestures_without_movement(browser, desk):
     g.ctx.close()
 
 
+def test_usage_bar_has_a_slice_per_account(wide, phone):
+    acct = """(n,f,e,wk,five)=>({name:n,family:f,email:e,label:n,nick:'',plan:'pro',reports:true,day:{usd:0,tasks:0},week:{usd:1,tasks:2},history:[[1,.1,9],[2,wk,9]],
+      windows:{seven_day:{label:'weekly',utilization:wk,resets_at:Date.now()/1000+9e4},five_hour:{label:'5-hour',utilization:five,status:five>=1?'rejected':'allowed',resets_at:Date.now()/1000+900}}})"""
+    for g, bar in ((wide, "#stBar"), (phone, "#tabUse")):
+        if g is phone:
+            g.js("setView('sessions')")
+        g.js(f"(()=>{{const a={acct};loadUsage=async()=>{{}};S.usage.subscriptions=[a('claude','claude','ann@x.io',.6,1),a('claude:1','claude','work@x.io',.2,.1),a('codex','codex','g@x.io',0,0)];paintUsage()}})()")
+        assert g.p.locator(f"{bar} .uslice").count() == 3 and g.p.is_visible(bar)
+        text = g.p.locator(bar).inner_text()
+        assert text.split() == ["100%", "20%", "0%"]  # each account's limit closest to full
+        assert len(set(g.js(f"$$('{bar} .utrack i').map(e=>getComputedStyle(e).backgroundColor)"))) == 3
+        g.shot(f"usage-bar-{bar[1:]}")
+    wide.p.click("#statusBtn")
+    menu = wide.p.locator("#useMenu").inner_text()
+    assert all(x in menu for x in ("ann", "work", "ChatGPT", "60%", "100%"))
+    wide.shot("usage-menu")
+    phone.p.click("#tabUse")
+    phone.until("S.view==='usage'")
+    assert phone.p.locator("#usage .ugrid .urow").count() == 3
+    phone.until("$('#main').scrollWidth<=$('#main').clientWidth")  # once the screen has slid in
+    phone.shot("usage-page-phone")
+
+
 def test_desktop_navigation_keys_and_settings_groups(wide):
     p = wide.p
     assert p.is_visible("#nav") and not p.is_visible("#tabbar") and not p.is_visible(".topbar")
@@ -564,7 +609,7 @@ def test_desktop_navigation_keys_and_settings_groups(wide):
             p.click("#statusBtn")
         p.click(f'.nav-item[data-view="{v}"]')
         wide.until(f"S.view==='{v}'")
-    wide.until("$$('.sgrp').length===17")
+    wide.until("$$('.sgrp').length===18")
     p.click('[data-setg="budget"]')
     p.fill("#bGoal", "7")
     p.click('[data-setg="about-you"]')

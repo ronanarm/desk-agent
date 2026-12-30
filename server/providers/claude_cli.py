@@ -16,10 +16,10 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from server import config, mcp_oauth, plan_usage, settings_store
+from server import accounts, config, mcp_oauth, plan_usage, settings_store
 from server.ext import guard
 
-from .base import Provider, ProgressCb, RunResult, RunSpec, clip, find_binary, parse_json_line, short_tool, stream_lines
+from .base import Provider, ProgressCb, RunResult, RunSpec, clip, converse, find_binary, parse_json_line, short_tool, stream_lines
 
 DENY: list[str] = []  # static `Bash(...)` deny patterns; the dangerous-command policy lives in the guard hook (settings → guard)
 RESEARCH_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
@@ -97,6 +97,43 @@ class ClaudeCLI(Provider):
     label = "Claude Code"
     modes = ("none", "research", "agent")
     resumable = True
+    lists_models = True
+
+    def __init__(self, name: str = "claude"):
+        self.name = name  # `claude:<id>` is another account with its own config folder
+
+    def key(self) -> str:
+        """The API key the main executor bills to, if it uses one. Added accounts always use their own login."""
+        if self.name != "claude":
+            return ""
+        if not config.ANTHROPIC_API_KEY and (settings_store.get().get("claude") or {}).get("mode") == "api":
+            return settings_store.get_secret("claude", "primary", "api_key") or ""
+        return config.ANTHROPIC_API_KEY
+
+    def env(self) -> dict:
+        key = self.key()
+        return {**accounts.env(self.name), **({"ANTHROPIC_API_KEY": key} if key else {})}
+
+    async def list_models(self) -> dict:
+        """Claude Code's own model menu, from its start-up handshake: no prompt is sent, so it costs nothing."""
+        got: dict = {}
+
+        def answer(ev: dict) -> bool:
+            if ev.get("type") != "control_response":
+                return False
+            r = ev.get("response") or {}
+            if r.get("subtype") == "error":
+                raise RuntimeError(r.get("error") or "Claude Code refused to list models")
+            got.update(r.get("response") or {})
+            return True
+
+        await converse([self.binary(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                        "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"],
+                       [{"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}}], answer, self.env())
+        acc = got.get("account") or {}
+        return {"models": [{"id": m["value"], "label": m.get("displayName") or m["value"], "desc": m.get("description") or ""}
+                           for m in got.get("models") or [] if m.get("value") and m["value"] != "default"],
+                "email": acc.get("email") or "", "plan": acc.get("subscriptionType") or "", "org": acc.get("organization") or ""}
 
     def binary(self) -> str:
         return find_binary(config.CLAUDE_CLI, ["claude"], ["~/.local/bin/claude", "~/.claude/local/claude"])
@@ -181,10 +218,8 @@ class ClaudeCLI(Provider):
         return cmd + resume_args(spec) + ["--", spec.prompt]
 
     async def run(self, spec: RunSpec, progress: Optional[ProgressCb] = None) -> RunResult:
-        key = config.ANTHROPIC_API_KEY
-        if not key and (settings_store.get().get("claude") or {}).get("mode") == "api":
-            key = settings_store.get_secret("claude", "primary", "api_key") or ""
-        env = {"ANTHROPIC_API_KEY": key} if key else {}
+        accounts.prepare(self.name)
+        env = self.env()
         env["MCP_TOOL_TIMEOUT"] = os.environ.get("MCP_TOOL_TIMEOUT", "900000")  # ask_user waits up to 10 min for the operator
         res = RunResult(model=spec.model)
         texts: list[str] = []
@@ -200,7 +235,7 @@ class ClaudeCLI(Provider):
                     continue
                 t = ev.get("type")
                 if t == "rate_limit_event":
-                    plan_usage.record(ev)
+                    plan_usage.record(ev, name=self.name)  # the plan guard follows the main account only
                     continue
                 if t == "system" and ev.get("session_id"):
                     if progress and ev["session_id"] != res.session_id:

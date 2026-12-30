@@ -1,4 +1,4 @@
-"""Claude plan limits (the 5-hour and weekly windows), as Claude Code reports them.
+"""Plan limits (the 5-hour and weekly windows) of every Claude and ChatGPT account, as their CLIs report them.
 
 Headless Claude Code emits `rate_limit_event` messages carrying the window type, its reset time and,
 when known, how much of it is used (0 to 1). Desk keeps the latest reading per window and a short history
@@ -9,6 +9,9 @@ of the weekly one, so it can:
 - park Claude until the reset when a window is exhausted ("rejected").
 Docs don't promise utilization on every event, so readings say how old they are and the guard only acts
 on real numbers.
+
+That guard follows the main Claude login. Added Claude accounts and ChatGPT accounts have readings of their own
+(`accounts` in the state) that are only shown: `accounts_view` feeds the usage bar and page.
 """
 from __future__ import annotations
 
@@ -21,8 +24,9 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from . import config, settings_store
+from . import accounts, config, settings_store
 
+MAIN = "claude"
 WEEK = "seven_day"
 _path = lambda: config.DATA_DIR / "plan_usage.json"  # noqa: E731
 _state: Optional[dict] = None
@@ -37,6 +41,7 @@ def _load() -> dict:
             _state = {}
         _state.setdefault("windows", {})
         _state.setdefault("history", [])
+        _state.setdefault("accounts", {})
     return _state
 
 
@@ -47,6 +52,18 @@ def _save() -> None:
         pass
 
 
+def _of(name: str) -> dict:
+    """The readings of one account: {"windows", "history"}."""
+    st = _load()
+    return st if name == MAIN else st["accounts"].setdefault(name, {"windows": {}, "history": []})
+
+
+def forget(name: str) -> None:
+    _last_try.pop(name, None)
+    if _load()["accounts"].pop(name, None) is not None:
+        _save()
+
+
 def _num(v: Any) -> Optional[float]:
     try:
         return float(v)
@@ -54,7 +71,7 @@ def _num(v: Any) -> Optional[float]:
         return None
 
 
-def record(event: dict, now: Optional[float] = None) -> Optional[dict]:
+def record(event: dict, now: Optional[float] = None, name: str = MAIN) -> Optional[dict]:
     """Take one stream-json `rate_limit_event` (either key style). Returns the reading kept, if any."""
     info = event.get("rate_limit_info") or event.get("rateLimitInfo") or {}
     if not isinstance(info, dict):
@@ -64,7 +81,7 @@ def record(event: dict, now: Optional[float] = None) -> Optional[dict]:
         out = None
         for k, w in wins.items():
             if isinstance(w, dict):
-                out = record({"rate_limit_info": {**w, "rateLimitType": k}}, now) or out
+                out = record({"rate_limit_info": {**w, "rateLimitType": k}}, now, name) or out
         return out
     kind = info.get("rate_limit_type") or info.get("rateLimitType") or "unknown"
     util = _num(info.get("utilization"))
@@ -72,7 +89,7 @@ def record(event: dict, now: Optional[float] = None) -> Optional[dict]:
         util /= 100.0
     reading = {"status": info.get("status") or "", "resets_at": _num(info.get("resets_at") or info.get("resetsAt")),
                "utilization": util, "at": now or time.time()}
-    st = _load()
+    st = _of(name)
     prev = st["windows"].get(kind) or {}
     if util is None and prev.get("utilization") is not None and prev.get("resets_at") == reading["resets_at"]:
         reading["utilization"] = prev["utilization"]  # keep the last real number for this window
@@ -104,8 +121,9 @@ def used_last_day(now: Optional[float] = None) -> Optional[float]:
     # baseline: the last reading from before the 24 h cutoff, else the earliest inside it. Only readings
     # of the same weekly window count (reset times jitter by seconds, so compare to the hour); a window
     # that reset inside the last day started from zero.
-    win = lambda h: round((h[2] or 0) / 3600)  # noqa: E731
-    mine = [h for h in hist if win(h) == win(hist[-1])]
+    # A reading without a reset time counts unless it is higher than now, which only a reset explains.
+    end = hist[-1][2]
+    mine = [h for h in hist if (round(h[2] / 3600) == round(end / 3600) if h[2] and end else h[1] <= cur)]
     if len(mine) < len(hist) and mine[0][0] > now - 86400:
         return max(0.0, cur)
     old = [h for h in mine if h[0] < now - 86400]
@@ -149,7 +167,7 @@ def history() -> list[list[float]]:
 
 def label(kind: str) -> str:
     return {"five_hour": "5-hour", "seven_day": "weekly", "seven_day_opus": "weekly Opus",
-            "seven_day_sonnet": "weekly Sonnet", "overage": "extra usage"}.get(kind, kind)
+            "seven_day_sonnet": "weekly Sonnet", "overage": "extra usage"}.get(kind, kind.replace("_", " "))
 
 
 def summary(now: Optional[float] = None) -> dict:
@@ -161,30 +179,42 @@ def summary(now: Optional[float] = None) -> dict:
             "blocked": hold, "why": why, "until": until, "known": known()}
 
 
+def accounts_view(name: str, now: Optional[float] = None) -> dict:
+    """One account's windows and weekly history. A window whose reset has passed starts again from zero."""
+    now, st = now or time.time(), _of(name)
+    wins = {}
+    for k, w in st["windows"].items():
+        over = bool(w.get("resets_at")) and w["resets_at"] <= now
+        wins[k] = {**w, "label": label(k), **({"utilization": 0.0, "status": "allowed", "resets_at": None} if over else {})}
+    return {"windows": wins, "history": list(st["history"])}
+
+
 def reset_for_tests() -> None:
     global _state
-    _state = {"windows": {}, "history": []}
+    _state = {"windows": {}, "history": [], "accounts": {}}
+    _last_try.clear()
     _save()
 
 
 # ---- reading `claude /usage` when no run has reported lately -----------------------------------------------
-_USAGE_RE = re.compile(r"Current (session|week \(all models\)): (\d+)% used(?: · resets ([A-Za-z]{3} \d{1,2}), (\d{1,2}(?::\d{2})?[ap]m) \(([^)]+)\))?")
-_last_try = 0.0
+_USAGE_RE = re.compile(r"Current (session|week \(all models\)): (\d+)% used(?:[^\n]*? · resets ([A-Za-z]{3} \d{1,2})(?:, (\d{4}))?, (\d{1,2}(?::\d{2})?[ap]m) \(([^)]+)\))?")
+_last_try: dict[str, float] = {}
+_running: dict[str, asyncio.Task] = {}
 
 
 def parse_usage_text(text: str, now: Optional[float] = None) -> list[dict]:
-    """`claude -p /usage` prints "Current session: 45% used · resets Dec 10, 1:20am (UTC)"; turn it into rate-limit events."""
+    """`claude -p /usage` prints "Current session: 45% used · 23m of 5h · resets Dec 10, 1:20am (UTC)" (a year only when it isn't this one); turn it into rate-limit events."""
     now = now or time.time()
     out = []
-    for kind, pct, day, clock, tz in _USAGE_RE.findall(text):
+    for kind, pct, day, year, clock, tz in _USAGE_RE.findall(text):
         resets = None
         if day:
             try:
                 zone = ZoneInfo(tz) if tz != "UTC" else timezone.utc
                 fmt = "%b %d %Y %I:%M%p" if ":" in clock else "%b %d %Y %I%p"
-                local = datetime.strptime(f"{day} {datetime.now(zone).year} {clock.upper()}", fmt).replace(tzinfo=zone)
+                local = datetime.strptime(f"{day} {year or datetime.fromtimestamp(now, zone).year} {clock.upper()}", fmt).replace(tzinfo=zone)
                 resets = local.timestamp()
-                if resets < now - 30 * 86400:  # a reset just after New Year, read in December
+                if not year and resets < now - 30 * 86400:  # a reset just after New Year, read in December
                     resets = local.replace(year=local.year + 1).timestamp()
             except (ValueError, KeyError):
                 resets = None
@@ -194,25 +224,75 @@ def parse_usage_text(text: str, now: Optional[float] = None) -> list[dict]:
     return out
 
 
-async def refresh(binary: str, max_age: float = 300) -> bool:
-    """Ask Claude Code for /usage (a local lookup, no model call) when our readings are older than `max_age`. True if updated."""
-    global _last_try
-    now = time.time()
-    ws = _load()["windows"].values()
-    if now - _last_try < 60 or (ws and now - max(w.get("at", 0) for w in ws) < max_age):
-        return False
-    _last_try = now
-    proc = None
+def parse_codex_limits(result: dict) -> list[dict]:
+    """The answer to Codex's `account/rateLimits/read`, as rate-limit events."""
+    lim, out = result.get("rateLimits") or {}, []
+    for w in (lim.get("primary"), lim.get("secondary")):
+        if not isinstance(w, dict) or _num(w.get("usedPercent")) is None:
+            continue
+        mins = int(_num(w.get("windowDurationMins")) or 0)
+        kind = {300: "five_hour", 10080: WEEK}.get(mins) or (f"{round(mins / 1440)}-day" if mins >= 1440 else f"{round(mins / 60)}-hour")
+        util = _num(w["usedPercent"]) / 100
+        out.append({"rate_limit_info": {"rateLimitType": kind, "utilization": min(util, 1.0), "resetsAt": w.get("resetsAt"),
+                                        "status": "rejected" if util >= 1 else "allowed"}})
+    return out
+
+
+async def _ask_claude(binary: str, name: str, now: float) -> list[dict]:
+    from .providers.base import child_env
+
+    proc = await asyncio.create_subprocess_exec(binary, "-p", "/usage", cwd=os.path.expanduser("~"), env=child_env(accounts.env(name)),
+                                                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
-        proc = await asyncio.create_subprocess_exec(binary, "-p", "/usage", cwd=os.path.expanduser("~"),
-                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), 45)
-    except (OSError, asyncio.TimeoutError):
-        if proc and proc.returncode is None:
-            proc.kill()  # or a hung CLI stays behind, one per try
+    finally:
+        if proc.returncode is None:
+            proc.kill()
             await proc.wait()
+    return parse_usage_text(out.decode(errors="replace"), now)
+
+
+async def _ask_codex(binary: str, name: str) -> list[dict]:
+    from .providers.base import converse
+    from .providers.codex_cli import HELLO
+
+    got: dict = {}
+
+    def answer(ev: dict) -> bool:
+        if ev.get("id") != 1 or "method" in ev:
+            return False
+        got.update(ev.get("result") or {})
+        return True
+
+    await converse([binary, "app-server"], [*HELLO, {"id": 1, "method": "account/rateLimits/read"}], answer, accounts.env(name))
+    return parse_codex_limits(got)
+
+
+async def refresh(binary: str, max_age: float = 300, name: str = MAIN) -> bool:
+    """Ask an account's CLI for its limits (a lookup, no model call) when our readings are older than `max_age`. True if updated."""
+    now = time.time()
+    ws = _of(name)["windows"].values()
+    if now - _last_try.get(name, 0) < 60 or (ws and now - max(w.get("at", 0) for w in ws) < max_age):
         return False
-    events = parse_usage_text(out.decode(errors="replace"), now)
+    _last_try[name] = now
+    try:
+        events = await (_ask_codex(binary, name) if accounts.family(name) == "codex" else _ask_claude(binary, name, now))
+    except (OSError, RuntimeError, asyncio.TimeoutError):
+        return False
+    if name not in _last_try:  # the account was removed while we asked
+        return False
     for e in events:
-        record(e, now)
+        record(e, now, name)
     return bool(events)
+
+
+async def refresh_all(binaries: dict[str, str], wait: float = 8) -> None:
+    """Refresh every account at once. Accounts with a reading answer with it straight away (the fresh one takes seconds and
+    shows on the next poll); only those without one are waited for, and not for long."""
+    for name, binary in binaries.items():
+        if name not in _running:
+            t = _running[name] = asyncio.create_task(refresh(binary, name=name))
+            t.add_done_callback(lambda _, n=name: _running.pop(n, None))
+    new = {t for n, t in _running.items() if n in binaries and not _of(n)["windows"]}
+    if new:
+        await asyncio.wait(new, timeout=wait)

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from loguru import logger
 
-NAMES = ("guard", "backlog", "review", "takeover", "devices")
+NAMES = ("guard", "backlog", "review", "takeover", "devices", "accounts", "previews")
 _mods: list = []
 
 

@@ -1669,6 +1669,15 @@ def test_read_state_is_shared_between_devices(client):
     assert client.post("/api/seen", json={"id": "_base", "at": 1}).status_code == 400
 
 
+def test_update_check_says_what_is_installed():
+    from server import update
+
+    if update.install_kind() != "git":
+        pytest.skip("not a git checkout")
+    out = update._check_sync()
+    assert out["build"] and out["recent"][0]["text"] and out["recent"][0]["at"] > 0
+
+
 # ---- the ways autopilot used to hang ----------------------------------------
 
 def _done_task(client, text="what is 5+5"):

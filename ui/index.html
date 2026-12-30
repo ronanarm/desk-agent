@@ -31,10 +31,10 @@
     <div class="nfilter"><div class="seg" id="sfilt"><button data-sf="all">All</button><button data-sf="active">Active</button></div></div>
     <div id="sessNav"></div>
     <div class="spaces" id="spaces" role="group" aria-label="Spaces"></div>
-    <button class="status" id="statusBtn" aria-haspopup="true" aria-expanded="false" title="Usage, tools and settings"><span id="stLabel">desk</span><span class="meter" id="stMeter" hidden><i></i></span><b id="stVal"></b></button>
+    <button class="status" id="statusBtn" aria-haspopup="true" aria-expanded="false" title="Usage, tools and settings"><span id="stLabel">desk</span><span id="stBar" hidden></span><b id="stVal"></b></button>
     <div class="statusmenu" id="statusMenu" hidden>
-      <div class="execs" id="execs"></div>
-      <div id="spend">—</div><button class="btn sm primary" id="updPill" hidden>Update available</button>
+      <button class="ulist" id="useMenu" data-view="usage" title="Open usage" hidden></button>
+      <div class="execs" id="execs" hidden></div><div id="spend" hidden>—</div><button class="btn sm primary" id="updPill" hidden>Update available</button>
       <div class="smenu"><button class="nav-item" data-view="usage"><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg>Usage</button><button class="nav-item" data-view="tasks"><svg class="ico" aria-hidden="true"><use href="#i-runs"/></svg>Agent runs</button><button class="nav-item" data-view="agents"><svg class="ico" aria-hidden="true"><use href="#i-agent"/></svg>Agents</button><button class="nav-item" data-view="schedules"><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg>Schedules</button><button class="nav-item" data-view="vault"><svg class="ico" aria-hidden="true"><use href="#i-vault"/></svg>Logins</button><button class="nav-item" data-view="recordings"><svg class="ico" aria-hidden="true"><use href="#i-rec"/></svg>Recordings</button><button class="nav-item" data-view="settings"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg>Settings</button></div>
       <div class="row"><button class="btn sm ghost" id="theme" title="Switch between light and dark"><svg class="ico" aria-hidden="true"><use href="#i-theme"/></svg>Theme</button><button class="btn sm ghost" id="voiceBtn" title="Hands-free: say “Hey Jarvis”"><svg class="ico" aria-hidden="true"><use href="#i-mic"/></svg>Jarvis</button><button class="btn sm ghost" id="refreshBtn" title="Refresh (R)"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>Refresh</button></div>
       <div class="hint" id="conn">connecting…</div>
@@ -48,7 +48,7 @@
     <div class="ptr" id="ptr" aria-hidden="true"><svg class="lamp" viewBox="0 0 24 24" aria-hidden="true"><path class="gl" d="M5.5 11h13L22 20H2z"/><path class="st" d="M12 11v9M7 20h10"/><path class="sh" d="M3.5 11.5a8.5 8 0 0 1 17 0 1 1 0 0 1-1 .9h-15a1 1 0 0 1-1-.9z"/></svg></div>
     <main id="main" tabindex="-1"><div class="page" id="page"></div></main>
     <div class="footbar" id="footbar" hidden><button class="tolatest" id="toLatest" hidden aria-label="Jump to latest">↓</button><div class="dock-in" id="dock"></div></div>
-    <div class="tabbar" id="tabbar" role="navigation" aria-label="Spaces"><div class="spaces" id="tabSpaces"></div><button class="tab new" id="tabNew" aria-label="New session"><span class="pl"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></span></button></div>
+    <div class="tabbar" id="tabbar" role="navigation" aria-label="Spaces"><button class="tabuse" id="tabUse" data-view="usage" aria-label="Usage of every account" hidden></button><div class="spaces" id="tabSpaces"></div><button class="tab new" id="tabNew" aria-label="New session"><span class="pl"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></span></button></div>
   </div>
   <aside class="artpane" id="artpane" aria-label="Workbench"></aside>
 </div>
@@ -201,7 +201,7 @@ function connect(){
   ws.onopen=()=>{$("#conn").textContent="live";netState(true);if(S.pageBuild)refreshExecs();ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
   ws.onclose=e=>{clearInterval(ws._ping);if(ws!==S.ws)return;$("#conn").textContent="reconnecting…";netState(e.code===4401);if(e.code===4401){showLogin(S.loginMode||"token");return}S.wsT=setTimeout(connect,1500)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);ws._heard=Date.now();if(ws!==S.ws)return;
-    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);if(m.read){S.seen=m.read.seen;S.seenBase=m.read.base}S.loaded=true;S.trAt={};render()}  // steps sent while we were away are only in the transcript
+    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);if(m.read){S.seen=m.read.seen;S.seenBase=m.read.base}S.loaded=true;S.trAt={};render();hooks("snapshot")}  // steps sent while we were away are only in the transcript
     else if(m.type==="task"){put("tasks",m.task);if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
     else if(m.type==="goal"){put("goals",m.goal);schedule()}
     else if(m.type==="deleted"){forget(m.ids)}
@@ -237,7 +237,7 @@ function taskCard(t,{answer=false}={}){
   const prog=S.progress[t.id];
   return `<div class="card ${t.status==="waiting_for_human"?"attn":""}" data-open-task="${t.id}">
     <div class="ct"><span class="dot ${dotFor(t.status)}"></span><button class="ttl" data-open-task="${t.id}">${esc(t.title||t.goal)}</button><span class="pill ${t.status}">${t.status.replace(/_/g," ")}</span></div>
-    <div class="meta"><span>${esc(t.kind)}·${esc(t.tier)}</span>${t.provider?`<span>${esc(t.provider)}${t.model?" · "+esc(t.model):""}</span>`:""}${t.cost_usd?`<span>${money(t.cost_usd)}</span>`:""}<span>${ago(t.updated_at)}</span>${t.goal_id&&S.goals[t.goal_id]?`<span>◎ ${esc(S.goals[t.goal_id].title.slice(0,40))}</span>`:""}</div>
+    <div class="meta"><span>${esc(t.kind)}·${esc(t.tier)}</span>${t.provider?`<span>${esc(provName(t.provider))}${t.model?" · "+esc(modelName(t.provider,t.model)):""}</span>`:""}${t.cost_usd?`<span>${money(t.cost_usd)}</span>`:""}<span>${ago(t.updated_at)}</span>${t.goal_id&&S.goals[t.goal_id]?`<span>◎ ${esc(S.goals[t.goal_id].title.slice(0,40))}</span>`:""}</div>
     ${t.status==="waiting_for_human"?`<div class="sum" style="color:var(--warn)">${esc(t.question)}</div>`:t.summary&&t.status!=="running"?`<div class="sum">${esc(t.summary)}</div>`:""}
     ${t.status==="running"?`<div class="prog" data-prog="${t.id}">${esc(prettyProg(prog)||"working…")}</div>`:""}
     ${answer&&t.status==="waiting_for_human"?`<div class="answer" data-stop>${(t.meta||{}).question_kind==="approval"?`<button class="btn primary" data-approve="${t.id}">Approve</button><button class="btn" data-reject="${t.id}">Reject</button>`:`<input class="f" placeholder="Reply…" data-answer-task="${t.id}"><button class="btn primary" data-send-task="${t.id}">Send</button>`}</div>`:""}
@@ -285,13 +285,18 @@ const watching=()=>document.visibilityState==="visible"&&document.hasFocus();
 function markSeen(x){if(!watching())return;S.opened[x.id]=Date.now()/1000;
   if(x.at>seenAt(x.id)){S.seen[x.id]=x.at;post("/api/seen",{id:x.id,at:x.at}).catch(()=>{})}}
 ["focus","visibilitychange"].forEach(e=>addEventListener(e,()=>{if(S.view==="session"&&watching())schedule()}));
+/* S.previews: written titles and lines per chat; one only counts while the chat still has the title it was made from */
+S.previews={};S.subtext=false;
+const nice=r=>{const p=S.previews[r.id];return p?.title&&p.auto===r.title?p.title:""};
+/* the line under a title: what it asks you, else the written summary for this turn, else the raw status */
+const subLine=(x,raw)=>{const p=S.previews[x.id];return x.attn?raw:!S.subtext?"":!x.failed&&!x.g&&p?.now&&p.key?.startsWith(x.last.id+":")&&x.last.status!=="cancelled"?p.now:raw};
 function sInfo(r,L){
   const g=r.objective!==undefined,last=L?L[L.length-1]:r;
   const attn=g?["blocked","paused"].includes(r.status):last.status==="waiting_for_human";
   const busy=g?r.status==="active":L.some(t=>["queued","running"].includes(t.status));
   const failed=g?r.status==="failed":last.status==="failed";
   const at=Math.max(...(L||[r]).map(t=>t.updated_at||0));
-  return {id:r.id,r,g,turns:L||[],last,title:(r.title||r.objective||r.goal||"Untitled").replace(/^↳\s*/,""),proj:projOf(g?r.workspace:r.cwd),attn,busy,failed,at,arch:isArch(r),
+  return {id:r.id,r,g,turns:L||[],last,title:nice(r)||(r.title||r.objective||r.goal||"Untitled").replace(/^↳\s*/,""),full:r.objective||r.goal||"",proj:projOf(g?r.workspace:r.cwd),attn,busy,failed,at,arch:isArch(r),
     q:((r.meta||{}).queue||[]).length,unread:!busy&&!attn&&at>seenAt(r.id)&&!(S.view==="session"&&S.sess===r.id)};
 }
 function sessionList(){
@@ -388,7 +393,7 @@ function goalThreadHtml(g){
   const steps=ev.map(e=>[e.at,`<div class="stp"><b>${esc(e.payload.thought)}</b>${e.payload.tasks?.length?`<small>→ ${e.payload.tasks.map(esc).join(" · ")}</small>`:""}<small>${ago(e.at)}</small></div>`]);
   const qa=((g.meta||{}).qa||[]).filter(x=>x!==goalReply(g)).map(x=>[x.at,qaHtml({objective:1,meta:{qa:[x]}})]);
   const ag=gt.slice().sort((a,b)=>a.created_at-b.created_at),run=ag.filter(t=>ACTIVE.includes(t.status));
-  const agents=ag.length?`<div class="mh" style="margin-top:12px">Agents · ${run.length} running · ${ag.length} total</div><div class="agents">${ag.slice(-12).reverse().map(t=>`<button class="ag" data-open-task="${t.id}"><span class="dot ${dotFor(t.status)}"></span><span class="an2">${esc(t.title||t.goal)}</span><span class="am">${esc(t.kind)} · ${esc(t.provider||"queued")}${t.model?" · "+esc(t.model):""}${t.cost_usd?" · "+money(t.cost_usd):""}</span></button>`).join("")}</div>`:"";
+  const agents=ag.length?`<div class="mh" style="margin-top:12px">Agents · ${run.length} running · ${ag.length} total</div><div class="agents">${ag.slice(-12).reverse().map(t=>`<button class="ag" data-open-task="${t.id}"><span class="dot ${dotFor(t.status)}"></span><span class="an2">${esc(t.title||t.goal)}</span><span class="am">${esc(t.kind)} · ${esc(provName(t.provider)||"queued")}${t.model?" · "+esc(modelName(t.provider,t.model)):""}${t.cost_usd?" · "+money(t.cost_usd):""}</span></button>`).join("")}</div>`:"";
   const mixed=[...steps,...qa].sort((a,b)=>a[0]-b[0]).map(i=>i[1]).join("");
   return `<div class="u" data-open-goal="${g.id}">${sentHtml(g.objective||g.title)}</div>`+(mixed?`<div class="a"><div class="mh">Progress · ${steps.length} step${steps.length===1?"":"s"} · ${gt.length} task${gt.length===1?"":"s"}</div>${mixed}${agents}</div>`:agents?`<div class="a">${agents}</div>`:"")+goalAnswer(g);
 }
@@ -398,7 +403,7 @@ async function loadGoalEv(id){
 
 
 const trow=x=>{const L=x.last,sub=x.g?(x.attn&&x.r.question?x.r.question:(x.r.meta||{}).last_thought||x.r.objective):x.attn?L.question:["failed","cancelled"].includes(L.status)?L.summary||L.status:L.summary||(x.busy?S.progress[L.id]||"Working…":"");
-  return `<button class="trow ${x.attn?"attn":""}" data-sess="${x.id}"><span class="${sglyph(x)}" style="margin-top:3px"></span><span class="tb"><span class="tt">${esc(x.title)}</span><span class="ts">${esc((sub||"").replace(/\s+/g," ").slice(0,140))||"&nbsp;"}</span></span>
+  return `<button class="trow ${x.attn?"attn":""}" data-sess="${x.id}"><span class="${sglyph(x)}" style="margin-top:3px"></span><span class="tb"><span class="tt">${esc(x.title)}</span>${(s=>s?`<span class="ts">${esc(s)}</span>`:"")(subLine(x,sub||"").replace(/\s+/g," ").slice(0,140))}</span>
   <span class="tm"><span class="pill ${x.attn?"waiting_for_human":x.busy?"running":x.failed?"failed":"completed"}">${sstate(x)}</span><span>${x.g?"Autopilot":`${x.turns.length} turn${x.turns.length===1?"":"s"}`} · ${ago(x.at)}</span></span></button>`};
 
 
@@ -471,56 +476,63 @@ function missBanner(p){const box=$("#pmiss");if(!box||S.proj!==p)return;const c=
     el.innerHTML=hits.slice(0,4).map(i=>`<button class="chip" data-rescue="${esc(i.id)}">Recover ${esc(scratchLabel(i))}</button>`).join("");
     el.querySelectorAll("[data-rescue]").forEach(b=>b.onclick=()=>adopt(`/api/scratch/${b.dataset.rescue}/keep`,{name:pname(p),replace:p},"Recovered into "))}).catch(()=>{});
 }
-// Claude's plan limits as Claude Code reported them: weekly and 5-hour use, today's share, and any hold.
+// Plan limits of every Claude and ChatGPT account, as their CLIs reported them. Each account keeps one colour everywhere.
 const pctOf=x=>x==null?"–":`${Math.round(x*100)}%`;
+const resetIn=t=>{const s=t-Date.now()/1000;if(s<=0)return"now";const h=s/3600;return h>=48?`${Math.round(h/24)} d`:h>=1?`${Math.floor(h)} h ${Math.floor(s%3600/60)} m`:`${Math.max(1,Math.round(s/60))} m`};
+const usagePct=w=>w&&w.utilization!=null?Math.min(100,w.utilization*100):null;
+const acctColor=c=>/^#[0-9a-f]{6}$/i.test(c)?c:/^[1-8]$/.test(c)?`var(--u${c})`:"var(--faint)";
+function accts(list){
+  const A=(list||[]).filter(s=>s.reports);
+  return A.map((s,i)=>{const W=s.windows||{},type=s.family==="codex"?"ChatGPT":"Claude",twins=A.filter(x=>x.family===s.family).length>1,
+      long=W.seven_day||Object.entries(W).filter(([k])=>k!=="five_hour").map(([,w])=>w)[0]||null,
+      full=Object.values(W).filter(w=>w.status==="rejected"||w.utilization>=1).sort((a,b)=>(b.resets_at||0)-(a.resets_at||0))[0]||null;
+    return {...s,color:acctColor(s.color||(i<8?String(i+1):"")),type,short:s.nick||(twins&&s.email?s.email.split("@")[0]:type),
+      who:s.nick||s.email||"",long,five:W.five_hour||null,pct:usagePct(long),full}})}
+const acctTip=a=>[a.type+(a.who?" · "+a.who:""),...Object.values(a.windows||{}).map(w=>`${w.label}: ${pctOf(w.utilization)} used${w.resets_at?`, resets in ${resetIn(w.resets_at)}`:""}`)].join("\n");
+const winName=(a,w)=>w===a.five?"5 hours":w===a.long&&w.label==="weekly"?"Week":w.label;
+const wins=a=>Object.values(a.windows||{}).filter(w=>w.utilization!=null).sort((x,y)=>(y===a.long)-(x===a.long));
+// the bar: an equal slice per account, filled by whichever of its limits is closest to full
+const useBar=A=>`<span class="ubar">${A.map(a=>{const p=wins(a).length?Math.round(Math.max(...wins(a).map(usagePct))):null;
+  return `<span class="uslice" style="--c:${a.color}" title="${esc(acctTip(a))}"><span class="utrack"><i style="width:${p||0}%"></i></span><span class="utxt"><i class="udot"></i>${p==null?"–":p+"%"}</span></span>`}).join("")}</span>`;
+// the menu: one line per account
+const useList=A=>`<span class="uline uth"><span></span><span>Week</span><span>5 hours</span></span>`+A.map(a=>`<span class="uline" style="--c:${a.color}" title="${esc(acctTip(a))}"><span class="uname"><i class="udot"></i><span>${esc(a.short)}</span></span>${[a.long,a.five].map(w=>`<b class="${w&&usagePct(w)>=100?"full":""}">${w?pctOf(w.utilization):"–"}</b>`).join("")}</span>`).join("");
+const useRows=A=>A.map(a=>`<div class="urow" style="--c:${a.color}"><div class="uhead"><i class="udot"></i><b>${a.type}</b><span class="uwho">${esc(a.who)}</span></div>
+  ${wins(a).map(w=>`<div class="uwin"><span>${esc(winName(a,w))}</span><span class="utrack"><i style="width:${usagePct(w)}%"></i></span><b>${pctOf(w.utilization)}</b><span class="hint">${w.resets_at?`resets in ${resetIn(w.resets_at)}`:""}</span></div>`).join("")||`<p class="hint" style="margin:2px 0">No reading yet. Desk asks every few minutes.</p>`}</div>`).join("");
 function planHtml(u){
-  const W=u.windows||{},ws=Object.entries(W);
-  if(!ws.length)return `<p class="hint" style="margin:0">Claude Code hasn't reported plan limits yet. They arrive with Claude runs; until then the daily share can't be checked, and only the plan cap above applies.</p>`;
-  const row=([k,w])=>`<div class="planrow"><span>${esc(w.label)}</span><div class="bar"><i style="width:${Math.min(100,(w.utilization||0)*100)}%"></i></div>
-    <b>${pctOf(w.utilization)}</b><span class="hint">${w.status==="rejected"?"used up · ":w.status==="allowed_warning"?"near the limit · ":""}${w.resets_at?"resets "+new Date(w.resets_at*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"}):""}${w.utilization_at?` · read ${ago(w.utilization_at)}`:""}</span></div>`;
-  const day=u.used_last_day==null?`Today's share of the week: not known yet (needs two weekly readings).`
-    :`Last 24 h used <b>${pctOf(u.used_last_day)}</b> of the weekly limit${u.day_limit?` · your cap ${pctOf(u.day_limit)}`:""}.`;
-  return ws.map(row).join("")+`<p class="hint" style="margin:6px 0 0">${day}${u.blocked?` <b class="warn">Claude is held back: ${esc(u.why)}, until ${new Date(u.until*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})}.</b>`:""}</p>`}
+  const A=accts(u.accounts);
+  const day=u.used_last_day==null?`Main Claude account, share of the week used in the last 24 h: not known yet (needs two weekly readings).`
+    :`The main Claude account used <b>${pctOf(u.used_last_day)}</b> of its week in the last 24 h${u.day_limit?` · your cap ${pctOf(u.day_limit)}`:""}. The caps above apply to that account.`;
+  return (useRows(A)||`<p class="hint" style="margin:0">No Claude or ChatGPT plan is signed in.</p>`)+(A.some(a=>a.name==="claude")?`<p class="hint" style="margin:6px 0 0">${day}${u.blocked?` <b class="warn">It is held back: ${esc(u.why)}, until ${new Date(u.until*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})}.</b>`:""}</p>`:"")}
 async function loadPlan(){const box=$("#planBox");if(!box)return;try{box.innerHTML=planHtml(await api("/api/plan-usage"))}catch{}}
 // ---- usage: slim top bar (desktop) and dashboard charts, plain SVG ----
-const resetIn=t=>{const s=t-Date.now()/1000;if(s<=0)return"now";const h=s/3600;return h>=48?`${Math.round(h/24)} d`:h>=1?`${Math.floor(h)} h ${Math.round(s%3600/60)} m`:`${Math.max(1,Math.round(s/60))} m`};
 const dayName=d=>new Date(d+"T12:00").toLocaleDateString([],{weekday:"short"});
-const usagePct=w=>w&&w.utilization!=null?Math.min(100,w.utilization*100):null;
 function spark(vals,w=64,h=16){const m=Math.max(...vals,.01),n=vals.length,pts=vals.map((v,i)=>`${(1+i*(w-2)/(n-1||1)).toFixed(1)},${(h-2-v/m*(h-4)).toFixed(1)}`).join(" ");
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/></svg>`}
 function gbarHtml(u){
-  const W=u.plan?.windows||{},B=u.budget||{},sp=u.spent||{},sw=u.spent_week||{},
+  const B=u.budget||{},sp=u.spent||{},sw=u.spent_week||{},
     run=tasks().filter(t=>["running","queued"].includes(t.status)).length,
     needs=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length,
     bar=(label,pct,txt,tip)=>`<span class="g" title="${esc(tip)}">${label}<span class="mini"><i style="width:${Math.min(100,pct)}%;${pct>=80?"background:var(--warn)":""}"></i></span><b>${txt}</b></span>`,
     cap=(label,used,limit,what)=>limit>0?bar(label,used/limit*100,`${money(used)} / ${money(limit)}`,`${what}: ≈${money(used)} used of your ${money(limit)} cap, ${money(Math.max(0,limit-used))} left`)
       :`<span class="g" title="${esc(what)}: no cap set (Settings → Budget)">${label} <b>≈${money(used)}</b></span>`,
-    subs=(u.subscriptions||[]).map(s=>{
-      const w=s.name==="claude"?W.seven_day:null,f=s.name==="claude"?W.five_hour:null,wp=usagePct(w),fp=usagePct(f),
-        tip=[s.label,`Last 24 h: ≈${money(s.day.usd)} (${s.day.tasks} tasks)`,
-          wp!=null?`Weekly remaining: ${Math.round(100-wp)}%${w.resets_at?` · resets in ${resetIn(w.resets_at)}`:""}`:`Weekly remaining: not reported by ${s.label} (≈${money(s.week.usd)} used in 7 days)`,
-          fp!=null?`5-hour window: ${Math.round(fp)}% used${f.resets_at?` · resets in ${resetIn(f.resets_at)}`:""}`:""].filter(Boolean).join("\n");
-      return wp!=null?bar(esc(s.label),wp,`${Math.round(wp)}%`,tip):`<span class="g" title="${esc(tip)}">${esc(s.label)} <b>≈${money(s.day.usd)}</b><small style="color:var(--faint)">24h</small></span>`}).join("");
+    main=accts(u.subscriptions).find(a=>a.name==="claude")?.short||"Claude";
   return [
-    cap("Desk week",sw.subscription||0,+B.sub_weekly_usd||0,"Desk weekly cap on flat-rate plans (list-price value)"),
-    cap("Desk day",sp.subscription||0,+B.sub_daily_usd||0,"Desk daily cap on flat-rate plans (list-price value)"),
-    subs,
+    +B.sub_weekly_usd?cap("Desk week",sw.subscription||0,+B.sub_weekly_usd,"Desk weekly cap on flat-rate plans (list-price value)"):"",
+    +B.sub_daily_usd?cap("Desk day",sp.subscription||0,+B.sub_daily_usd,"Desk daily cap on flat-rate plans (list-price value)"):"",
     sp.api>0||sw.api>0?`<span class="g" title="Metered API spend: ${money(sp.api)} in 24 h, ${money(sw.api)} in 7 days">API <b>${money(sp.api)}</b></span>`:"",
     u.capped?.length?`<span class="g warn hold" title="Raise it in Settings → Budget">Cap reached: ${esc(u.capped.join(", "))}</span>`:"",
-    u.plan?.blocked?`<span class="g warn hold" title="${esc(u.plan.why)}">Claude held back · ${resetIn(u.plan.until)}</span>`:"",
+    u.plan?.blocked?`<span class="g warn hold" title="${esc(u.plan.why)}">${esc(main)} is paused · back in ${resetIn(u.plan.until)}</span>`:"",
     `<span class="sp"></span>`,
     run?`<span class="g"><span class="dot run"></span><b>${run}</b> running</span>`:"",
     needs?`<span class="g warn"><b>${needs}</b> need you</span>`:""].join("")}
 function usageHtml(u){
-  const W=u.plan?.windows||{},wk=W.seven_day,fh=W.five_hour,cap=+(u.budget?.sub_daily_usd)||0,wp=usagePct(wk),fp=usagePct(fh),D=u.daily,n=D.length;
-  const R=44,C=2*Math.PI*R,ring=`<svg viewBox="0 0 110 110" width="116" height="116"><circle cx="55" cy="55" r="${R}" fill="none" stroke="var(--panel2)" stroke-width="10"/>${wp==null?"":`<circle cx="55" cy="55" r="${R}" fill="none" stroke="${wp>=80?"var(--warn)":"var(--accent)"}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(C*wp/100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 55 55)"/>`}<text x="55" y="62" text-anchor="middle" font-size="22" font-weight="600" fill="var(--fg)">${wp==null?"–":Math.round(wp)+"%"}</text></svg>`;
-  const plan=`<div class="ucard"><h4>Claude plan · this week</h4><div class="ugauge">${ring}<div class="ulines">
-    ${wp!=null?`<div><b>${Math.round(100-wp)}%</b> left${wk.resets_at?` · resets in ${resetIn(wk.resets_at)}`:""}</div>`:`<div>Claude Code hasn't reported weekly use yet.</div><div class="hint">It arrives with Claude runs. Until then the charts show list-price value.</div>`}
-    ${fp!=null?`<div>5-hour window: <b>${Math.round(fp)}%</b>${fh.resets_at?` · resets in ${resetIn(fh.resets_at)}`:""}</div>`:""}
-    <div>Last 7 days: <b>≈${money(u.week.sub)}</b> plan value${u.week.api?` · ${money(u.week.api)} API`:""} · ${u.week.tasks} tasks</div>
-    <div>Desk caps: day <b>≈${money((u.spent||{}).subscription)}</b>${+u.budget?.sub_daily_usd?` / ${money(u.budget.sub_daily_usd)}`:" (no cap)"} · week <b>≈${money((u.spent_week||{}).subscription)}</b>${+u.budget?.sub_weekly_usd?` / ${money(u.budget.sub_weekly_usd)}`:" (no cap)"}</div>
-    ${u.plan?.used_last_day!=null?`<div>Last 24 h used <b>${pctOf(u.plan.used_last_day)}</b> of the week${u.plan.day_limit?` (cap ${pctOf(u.plan.day_limit)})`:""}</div>`:""}
-    ${u.plan?.blocked?`<div class="warn"><b>Held back:</b> ${esc(u.plan.why)}</div>`:""}</div></div></div>`;
+  const A=accts(u.subscriptions),others=(u.subscriptions||[]).filter(s=>!s.reports),cap=+(u.budget?.sub_daily_usd)||0,D=u.daily,n=D.length;
+  const ran=s=>s.week.tasks?`${s.week.tasks} task${s.week.tasks===1?"":"s"} from desk this week`:"Not used by desk this week",dayCap=+u.budget?.sub_daily_usd||0,weekCap=+u.budget?.sub_weekly_usd||0;
+  const notes=[dayCap?`Desk's day cap: ≈${money((u.spent||{}).subscription)} of ${money(dayCap)}`:"",weekCap?`Desk's week cap: ≈${money((u.spent_week||{}).subscription)} of ${money(weekCap)}`:""].filter(Boolean).join(" · ");
+  const main=A.find(a=>a.name==="claude"),plan=`<div class="ucard uwide"><h4>Accounts</h4><div class="ugrid">${A.map(a=>`<div>${useRows([a])}<div class="hint">${a.plan?esc(a.plan[0].toUpperCase()+a.plan.slice(1))+" · ":""}${ran(a)}</div></div>`).join("")}${others.map(s=>`<div class="urow"><div class="uhead"><b>${esc(s.label)}</b></div><div class="hint">Doesn't report its limits · ${ran(s)}</div></div>`).join("")}</div>
+    ${A.length||others.length?"":`<p class="hint">No plan is signed in. Add one in Settings → AI accounts.</p>`}
+    ${notes?`<p class="hint unote">${notes}</p>`:""}
+    ${u.plan?.blocked?`<p class="unote warn">${esc(main?.short||"Claude")} is paused: ${esc(u.plan.why)}. Back in ${resetIn(u.plan.until)}.</p>`:""}</div>`;
   const Wd=560,H=150,pad=22,mx=Math.max(...D.map(d=>d.sub+d.api),cap||0,.01)*1.12,bw=Wd/n,hh=v=>v/mx*(H-pad-6),yy=v=>H-pad-hh(v);
   const bars=D.map((d,i)=>{const x=i*bw+bw*.18,w=bw*.64,hs=hh(d.sub),ha=hh(d.api),tip=`${dayName(d.day)} ${d.day.slice(5)}: ≈${money(d.sub)} plan${d.api?` · ${money(d.api)} API`:""} · ${d.tasks} tasks`;
     return `<g><title>${esc(tip)}</title><rect x="${x}" y="${H-pad-hs}" width="${w}" height="${hs}" rx="2" fill="var(--accent)"/><rect x="${x}" y="${H-pad-hs-ha}" width="${w}" height="${ha}" rx="2" fill="var(--s2)"/>
@@ -529,12 +541,12 @@ function usageHtml(u){
   const daily=`<div class="ucard"><h4>Daily spend · ${n} days <span class="legend"><i style="background:var(--accent)"></i>plan value <i style="background:var(--s2)"></i>API</span></h4><svg viewBox="0 0 ${Wd} ${H}" width="100%" class="uchart">${bars}${capLine}</svg></div>`;
   const bm=u.by_model.slice(0,8),top=Math.max(...bm.map(m=>m.usd),.01);
   const models=`<div class="ucard"><h4>By model · 7 days</h4>${bm.length?bm.map(m=>`<div class="umrow"><span class="mono" title="${esc(m.provider)}">${esc(m.model||m.provider)}</span><div class="bar"><i style="width:${m.usd/top*100}%"></i></div><b>${money(m.usd)}</b><span class="hint">${m.tasks}</span></div>`).join(""):`<p class="hint">No runs yet.</p>`}</div>`;
-  const hist=u.history||[];let trend="";
-  if(hist.length>=2){const t0=hist[0][0],t1=hist[hist.length-1][0],px=t=>6+(t-t0)/((t1-t0)||1)*548,py=v=>96-v*88,pts=hist.map(h=>`${px(h[0]).toFixed(1)},${py(h[1]).toFixed(1)}`).join(" ");
-    trend=`<div class="ucard"><h4>Weekly limit used</h4><svg viewBox="0 0 560 100" width="100%" class="uchart"><line x1="0" x2="560" y1="${py(.8)}" y2="${py(.8)}" stroke="var(--line)" stroke-dasharray="3 3"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/></svg></div>`}
+  const H7=A.filter(a=>(a.history||[]).length>=2);let trend="";
+  if(H7.length){const all=H7.flatMap(a=>a.history.map(h=>h[0])),t0=Math.min(...all),t1=Math.max(...all),px=t=>6+(t-t0)/((t1-t0)||1)*548,py=v=>96-v*88;
+    trend=`<div class="ucard"><h4>Weekly limit used <span class="legend">${H7.map(a=>`<i style="background:${a.color}"></i>${esc(a.short)} `).join("")}</span></h4><svg viewBox="0 0 560 100" width="100%" class="uchart"><line x1="0" x2="560" y1="${py(.8)}" y2="${py(.8)}" stroke="var(--line)" stroke-dasharray="3 3"/>${H7.map(a=>`<polyline points="${a.history.map(h=>`${px(h[0]).toFixed(1)},${py(h[1]).toFixed(1)}`).join(" ")}" fill="none" style="stroke:${a.color}" stroke-width="2" stroke-linejoin="round"><title>${esc(acctTip(a))}</title></polyline>`).join("")}</svg></div>`}
   return plan+daily+models+trend}
 function paintUsage(){const u=S.usage,g=$("#gbar");if(!u||!g)return;
-  const h=gbarHtml(u);if(g._h!==h){g._h=h;g.innerHTML=h}g.hidden=false;
+  const h=gbarHtml(u);if(g._h!==h){g._h=h;g.innerHTML=h}g.hidden=false;paintStatus();
   if($("#usage")){const x=usageHtml(u);if($("#usage")._h!==x){$("#usage")._h=x;$("#usage").innerHTML=x}}}
 async function loadUsage(){try{S.usage=await api("/api/usage?days=14&tz="+(-new Date().getTimezoneOffset()));paintUsage()}catch{}}
 const scratchLabel=i=>{const r=i.repos[0];return (r?r.path.split("/").pop():i.task?.title||i.id).slice(0,48)+(r?.branch?` · ${r.branch}`:"")+` · ${ago(i.mtime)}`};
@@ -591,19 +603,43 @@ const hooks=(n,...a)=>(HOOKS[n]||[]).map(f=>{try{return f(...a)}catch(e){console
 const hookHtml=(n,...a)=>hooks(n,...a).filter(Boolean).join("");
 const newOpt=()=>{try{return{agent:"",access:"full",proj:"auto",auto:false,...JSON.parse(localStorage.getItem("desk_opt")||"{}")}}catch{return{agent:"",access:"full",proj:"auto",auto:false}}};
 const saveNewOpt=o=>{try{localStorage.setItem("desk_opt",JSON.stringify({agent:o.agent,access:o.access}))}catch{}};
-function sessOpt(x){const L=x.last,m=L.meta||{},req=m.requested_provider;return{agent:req?`${req}|${L.tier}`:"",access:m.access||"full"}}
+function sessOpt(x){const L=x.last,m=L.meta||{},req=m.requested_provider;return{agent:req?normAgent(m.model?`${req}|m:${m.model}`:`${req}|${L.tier}`):"",access:m.access||"full"}}
 const optKey=()=>S.view==="session"&&S.sess!=="new"?S.sess:"new";
 const curOpt=()=>S.opt[optKey()]||(S.opt[optKey()]=optKey()==="new"?newOpt():sessOpt(sess(S.sess)));
-function agentOpts(sel){const E=S.execs.filter(e=>e.available&&e.enabled!==false);
-  const o=[["","Auto model"],...E.flatMap(e=>["fast","standard","deep"].filter(t=>(e.models||{})[t]||e.name==="mock").map(t=>[`${e.name}|${t}`,`${e.label} · ${(e.models||{})[t]||t}`]))];
-  if(sel&&!o.some(x=>x[0]===sel))o.push([sel,sel.replace("|"," · ")]);
-  return o.map(([v,l])=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(l)}</option>`).join("")}
+/* A choice is "executor|tier", or "executor|m:model" for an exact model. Each executor reports its own models (e.catalog);
+   one that can't falls back to its three tiers. */
+const execOf=n=>S.execs.find(e=>e.name===n);
+const provName=n=>{const e=execOf(n);return e?.extra?e.title:n||""};
+const modelName=(p,m)=>execOf(p)?.catalog?.models.find(x=>x.id===m)?.label||m||"";
+const TIERS3=["fast","standard","deep"];
+/* an older saved "claude|deep" is the model behind that tier */
+function normAgent(a){const [p,t]=(a||"").split("|"),e=execOf(p),m=e&&TIERS3.includes(t)&&(e.models||{})[t];return m&&e.catalog?.models.some(x=>x.id===m)?`${p}|m:${m}`:a||""}
+const agentBody=a=>{const i=(a||"").indexOf("|"),p=i<0?a||"":a.slice(0,i),t=i<0?"":a.slice(i+1);return t.startsWith("m:")?{provider:p,tier:"auto",model:t.slice(2)}:{provider:p,tier:t||"auto",model:""}};
+const option=(v,sel,l,t="")=>`<option value="${esc(v)}" ${v===sel?"selected":""} title="${esc(t)}">${esc(l)}</option>`;
+/* the first menu: which account (or other executor) does the work */
+function acctOpts(sel){const cur=agentBody(sel).provider,on=S.execs.filter(e=>e.available&&e.enabled!==false),kin=e=>on.filter(x=>x.family===e.family);
+  const E=[...new Set(on.map(e=>e.family))].flatMap(f=>on.filter(e=>e.family===f));
+  const label=e=>{const kind={claude:"Claude",codex:"ChatGPT"}[e.family];if(!kind)return e.label;if(kin(e).length<2)return kind;
+    const mail=e.catalog?.email||"",short=mail.split("@")[0],same=kin(e).filter(x=>(x.catalog?.email||"").split("@")[0]===short).length>1;
+    return `${kind} · ${e.nick||(same?mail:short)||"main"}`};
+  return option("",cur,"Auto","Desk picks the account and model")+E.map(e=>option(e.name,cur,label(e),e.catalog?.email||e.detail)).join("")
+    +(cur&&!E.some(e=>e.name===cur)?option(cur,cur,provName(cur)):"")}
+/* the second: that account's models */
+function modelsOf(p){const e=execOf(p),L=e?.catalog?.models||[];
+  return L.length?L.map(m=>[`${p}|m:${m.id}`,m.label,m.desc]):TIERS3.filter(t=>(e?.models||{})[t]||p==="mock").map(t=>[`${p}|${t}`,(e?.models||{})[t]||t,""])}
+function agentOpts(sel){sel=normAgent(sel);const b=agentBody(sel);if(!b.provider)return"";const L=modelsOf(b.provider);
+  return (L.some(x=>x[0]===sel)?"":option(sel,sel,b.model||(b.tier==="auto"?"Default model":b.tier)))+L.map(([v,l,d])=>option(v,sel,l,d)).join("")}
+/* changing account keeps the model if the new one has it, else takes that account's standard model */
+function agentFor(p,was){if(!p)return"";const L=modelsOf(p).map(x=>x[0]),m=agentBody(normAgent(was)).model;
+  return [`${p}|m:${m}`,normAgent(`${p}|standard`)].find(v=>L.includes(v))||L[0]||`${p}|standard`}
 function ctlRow(o,isNew){return `${isNew?`<select class="ctl" id="cProj" title="Project (folder) this session works in">${spaceOpts(o.proj)}</select>`:""}
-  <select class="ctl" id="cAgent" title="Executor and model (/model)">${agentOpts(o.agent)}</select>
+  <select class="ctl" id="cAcct" title="Account that does the work" aria-label="Account">${acctOpts(o.agent)}</select>
+  <select class="ctl" id="cAgent" title="Model (/model)" aria-label="Model" ${o.agent?"":"hidden"}>${agentOpts(o.agent)}</select>
   <select class="ctl ${o.access}" id="cAcc" title="What the agent may do (/plan /edit /full)">${ACC.map(([v,l,d])=>`<option value="${v}" ${v===o.access?"selected":""} title="${esc(d)}">${l}</option>`).join("")}</select>
   ${hookHtml("ctl",o,isNew)}${isNew?`<button type="button" class="tog ${o.auto?"on":""}" id="cAuto" title="Autopilot: a director plans, runs agents in parallel and keeps going until it's done, within a budget">◎ Autopilot</button>`:""}`}
 function wireCtl(){const o=curOpt(),k=optKey(),save=()=>{if(k==="new")saveNewOpt(o)};
   if($("#cProj"))$("#cProj").onchange=e=>o.proj=e.target.value;
+  if($("#cAcct"))$("#cAcct").onchange=e=>{o.agent=agentFor(e.target.value,o.agent);save();const c=$("#cAgent");c.innerHTML=agentOpts(o.agent);c.hidden=!o.agent};
   if($("#cAgent"))$("#cAgent").onchange=e=>{o.agent=e.target.value;save()};
   if($("#cAcc"))$("#cAcc").onchange=e=>{o.access=e.target.value;e.target.className="ctl "+o.access;save()};
   if($("#cAuto"))$("#cAuto").onclick=e=>{o.auto=!o.auto;e.currentTarget.classList.toggle("on",o.auto)}}
@@ -622,8 +658,8 @@ function wireBig(tid,onSend){const c=wireComposer(tid,"ssend","",()=>onSend(fals
 const wireNew=tid=>wireBig(tid,()=>sendNew(tid));
 async function sendNew(tid){
   const c=$("#"+tid),text=c.value.trim(),F=pending(),k=draftKey();if(!text&&!F.length)return;if(text.startsWith("/")&&await runSlash(text,c))return;if(uploading())return;
-  const o=curOpt(),[prov,tier]=(o.agent||"").split("|"),sp=o.proj??"auto";$("#ssend").disabled=true;
-  try{const body={text:withFiles(text,F),mode:o.auto?"goal":"task",route:sp==="auto",cwd:sp==="auto"?"":sp,provider:prov||"",tier:tier||"auto",access:o.access==="full"?"":o.access};hooks("newBody",body,o);
+  const o=curOpt(),sp=o.proj??"auto";$("#ssend").disabled=true;
+  try{const body={text:withFiles(text,F),mode:o.auto?"goal":"task",route:sp==="auto",cwd:sp==="auto"?"":sp,...agentBody(o.agent),access:o.access==="full"?"":o.access};hooks("newBody",body,o);
     const r=await post("/api/command",body);
     c.value="";c.style.height="auto";setDraft(k,"");dropFiles(k,F);o.auto=false;
     const it=r.goal||r.task;if(r.goal)put("goals",it);else{put("tasks",it);folderNotice(it)}
@@ -632,7 +668,7 @@ async function sendNew(tid){
 
 /* ---------- slash commands ---------- */
 const SLASH=[["plan","Plan access: read-only, proposes a plan to approve"],["edit","Edit access: edits files, core tools"],["full","Full access: every tool"],
-  ["model","Pick the executor and model"],["autopilot","Hand a goal to a director that keeps going until it's done"],["fork","Fork this session into a new one"],
+  ["model","Pick the model (or the account, on Auto)"],["autopilot","Hand a goal to a director that keeps going until it's done"],["fork","Fork this session into a new one"],
   ["stop","Stop the running turn"],["retry","Retry the last turn"],["rename","Rename this session"],["archive","Archive this session"],["new","Start a new session"],["help","Keyboard shortcuts"]];
 function wireSlash(c,onSend){const box=$("#slash");let sel=0,L=[];
   const paint=()=>{const v=c.value;if(!/^\/\S*$/.test(v)){box.classList.remove("on");L=[];return}
@@ -650,7 +686,7 @@ async function runSlash(text,c){
   const clear=()=>{c.value=arg;c.style.height="auto";c.dispatchEvent(new Event("input"))};
   switch(cmd){
     case"plan":case"edit":case"full":setAccess(cmd);if(!arg){c.value="";return true}c.value=arg;return false;
-    case"model":c.value="";$("#cAgent")?.focus();try{$("#cAgent")?.showPicker()}catch{}return true;
+    case"model":c.value="";const m=$("#cAgent")?.hidden?$("#cAcct"):$("#cAgent");m?.focus();try{m?.showPicker()}catch{}return true;
     case"autopilot":if(!arg){c.value="";const t=$("#cAuto");if(t){t.click();toast(curOpt().auto?"Autopilot on":"Autopilot off")}else toast("Type /autopilot <goal>");return true}
       if(uploading())return true;const F=pending(),k=draftKey();
       try{const r=await post("/api/command",{text:withFiles(arg,F),mode:"goal",cwd:x?(x.g?x.r.workspace:x.last.cwd):(curOpt().proj==="auto"?"":curOpt().proj),route:!x&&curOpt().proj==="auto"});c.value="";dropFiles(k,F);put("goals",r.goal);setView("session",r.goal.id)}catch(e){toast(e.message)}return true;
@@ -703,7 +739,7 @@ const todoHtml=t=>{const P=(t.meta||{}).plan||[];if(!P.length)return"";const don
 const shownFiles=t=>((t.meta||{}).shown||[]).map(a=>({...a,tid:t.id}));
 function turnHtml(t,isLast){
   const m=t.meta||{},acc=m.access||"",kind=m.question_kind,prog=S.progress[t.id];
-  const who=`<span class="tmeta">${esc(t.provider||t.kind)}${t.model?" · "+esc(t.model):""}${acc&&acc!=="full"?` · <span class="tag ${acc}">${ACC_L[acc]}</span>`:""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</span>`;
+  const who=`<span class="tmeta">${esc(provName(t.provider)||t.kind)}${t.model?" · "+esc(modelName(t.provider,t.model)):""}${acc&&acc!=="full"?` · <span class="tag ${acc}">${ACC_L[acc]}</span>`:""}${t.cost_usd?" · "+money(t.cost_usd):""} · ${ago(t.updated_at)}</span>`;
   let body;
   const opts=m.question_options||[];
   const watch=t.kind==="web"&&ACTIVE.includes(t.status)?`<div class="acards"><button class="acard" data-watch="${t.id}"><span class="ai web">${icon("globe")}</span><div><span class="an">Watch browser</span><span class="ak">Live</span></div></button></div>`:"";
@@ -769,7 +805,7 @@ async function sendSession(now){
     if(x.g){answered("goal",x.id,await post(`/api/goals/${x.id}/answer`,{reply:t2}))}
     else{const o=curOpt(),base=sessOpt(x),body={text:t2,now:!!now};
       if(o.access!==base.access)body.access=o.access;
-      if(o.agent!==base.agent&&o.agent){const[p,t]=o.agent.split("|");body.provider=p;body.tier=t}
+      if(o.agent&&normAgent(o.agent)!==base.agent)Object.assign(body,agentBody(o.agent));
       const r=await post(`/api/sessions/${x.id}/send`,body);
       if(r.task)put("tasks",r.task);else if(r.answered)answered("task",r.answered.id,r.answered);else if(r.queued)toast(now?"Interrupting…":"Queued: sends when this turn ends");}
     const cc=$("#scmd")||c;cc.value="";cc.style.height="auto";setDraft(k,"");dropFiles(k,F);render();scrollEnd();
@@ -922,7 +958,7 @@ function homeNeeds(){
   return attnT.length||attnG.length?`<h2>Needs you <span class="n">${attnT.length+attnG.length}</span></h2><div class="needs">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`:"";
 }
 const bcard=x=>`<button class="bcard ${x.attn?"attn":""}" data-sess="${x.id}"><div class="bs"><span class="${sglyph(x)}"></span>${esc(pname(x.proj))}${(x.last.meta||{}).worktree?` · ⎇ ${esc((x.last.meta||{}).worktree.branch.replace(/^desk\//,""))}`:""}</div>
-  <div class="bn">${esc(x.title)}</div><div class="bl">${esc((x.g?(x.attn?x.r.question:(x.r.meta||{}).last_thought):x.attn?x.last.question:x.busy?S.progress[x.last.id]||"Working…":x.last.summary)||"")}</div>
+  <div class="bn">${esc(x.title)}</div><div class="bl">${esc(subLine(x,(x.g?(x.attn?x.r.question:(x.r.meta||{}).last_thought):x.attn?x.last.question:x.busy?S.progress[x.last.id]||"Working…":x.last.summary)||""))}</div>
   <div class="bm"><span>${x.g?"◎ Autopilot":`${x.turns.length} turn${x.turns.length===1?"":"s"}`}</span><span>${ago(x.at)}</span></div></button>`;
 function boardHtml(){
   const all=sessionList().filter(x=>!x.arch).sort(sOrder),week=Date.now()/1000-7*86400,MAX=12;
@@ -1024,24 +1060,27 @@ async function settingsView(page){
   S.settings=st;S.execs=ex.executors;const vc=st.voice||{};
   const r=ex.routing,b=st.budget||{},s=st.search||{};
   const pref=[...r.preference];
+  const tierPick=(e,t)=>{const cur=(e.models||{})[t]||"",L=e.catalog?.models||[],at=`class="f" data-model="${esc(e.name)}|${t}"`;
+    if(!L.length)return `<input ${at} value="${esc(cur)}" placeholder="default">`;
+    return `<select ${at}><option value="">default</option>${cur&&!L.some(m=>m.id===cur)?`<option selected>${esc(cur)}</option>`:""}${L.map(m=>`<option value="${esc(m.id)}" ${m.id===cur?"selected":""}>${esc(m.label)}</option>`).join("")}</select>`};
   const exCard=e=>`<div class="set"><div class="row"><span class="dot ${e.available?"ok":"bad"}"></span><h4>${esc(e.label)}</h4><span class="hint mono">${esc(e.name)}</span><span class="spacer"></span>
-      <label class="hint"><input type="checkbox" data-en="${esc(e.name)}" ${e.enabled?"checked":""}> enabled</label>
+      ${["claude","codex"].includes(e.name)?"":`<label class="hint"><input type="checkbox" data-en="${esc(e.name)}" ${e.enabled?"checked":""}> enabled</label>`}
       <button class="btn sm" data-test="${esc(e.name)}" ${e.available?"":"disabled"}>Test</button>${e.name.startsWith("api:")?`<button class="btn sm danger" data-delapi="${esc(e.name.slice(4))}">Remove</button>`:""}</div>
     <div class="hint" style="margin-top:4px">${esc(e.detail)} · modes: ${e.modes.join(", ")}</div>
     ${e.name==="claude"?`<label class="lbl" for="clAccess">Access for your tasks</label><select class="f" id="clAccess" style="width:100%">
       <option value="full" ${(st.claude?.access||"full")==="full"?"selected":""}>Full: everything Claude Code has (your MCP servers, skills, plugins, CLAUDE.md, all tools)</option>
       <option value="lean" ${st.claude?.access==="lean"?"selected":""}>Lean: no tools for quick answers, web-only research (fewer tokens)</option></select>
       <p class="hint" style="margin:6px 0 0">Full runs unattended without permission prompts; sudo, force-push, rm -rf / and similar stay blocked, and risky goal steps still wait for your approval. Planning and voice always use the lean mode.</p>`:""}
-    ${e.name!=="mock"?`<div class="models">${["fast","standard","deep"].map(t=>`<label class="hint">${t}<input class="f" data-model="${esc(e.name)}|${t}" value="${esc((e.models||{})[t]||"")}" placeholder="default"></label>`).join("")}</div>`:""}</div>`;
+    ${e.name!=="mock"?`<div class="models">${TIERS3.map(t=>`<label class="hint">${t}${tierPick(e,t)}</label>`).join("")}</div>`:""}</div>`;
   $("#setBody").innerHTML=`
   <h2>Executors</h2><p class="hint" style="margin-top:-6px">Detected on this machine. Each task is routed to the first enabled executor (in preference order) that supports its kind; the tier picks the model.</p>
-  ${ex.executors.map(exCard).join("")}
+  ${ex.executors.filter(e=>!e.extra).map(exCard).join("")}
   <div class="set"><h4>Add an API endpoint</h4><p class="hint">Any OpenAI-compatible API: used for questions, research (with our web search) and planning.</p>
     <div class="row"><select class="f" id="apiPreset">${Object.entries(ex.presets).map(([k,v])=>`<option value="${k}">${esc(v.label)}</option>`).join("")}<option value="">Custom…</option></select>
     <input class="f" id="apiKey" type="password" placeholder="API key (not needed for Ollama)" style="flex:1"><input class="f" id="apiUrl" placeholder="base URL (custom only)" style="flex:1"><button class="btn primary" id="apiAdd">Add</button></div></div>
   <h2>Routing preference</h2><div class="set"><p class="hint" style="margin-top:0">Top wins. “api” means every API endpoint above.</p><div id="prefList"></div>
     <div class="grid2" style="margin-top:10px">${["code","research","ask","web","plan"].map(k=>`<label class="hint">Always use for <b>${k}</b>:
-      <select class="f" data-kind="${k}" style="width:100%"><option value="">auto</option>${ex.executors.map(e=>`<option value="${esc(e.name)}" ${(r.kinds||{})[k]===e.name?"selected":""}>${esc(e.label)}</option>`).join("")}</select></label>`).join("")}</div></div>
+      <select class="f" data-kind="${k}" style="width:100%"><option value="">auto</option>${ex.executors.map(e=>`<option value="${esc(e.name)}" ${(r.kinds||{})[k]===e.name?"selected":""}>${esc(e.title||e.label)}</option>`).join("")}</select></label>`).join("")}</div></div>
   <h2>Web search</h2><div class="set"><div class="row"><select class="f" id="sProv">${["auto","duckduckgo","searxng","brave","tavily"].map(p=>`<option ${s.provider===p?"selected":""}>${p}</option>`).join("")}</select>
     <input class="f" id="sUrl" placeholder="SearXNG URL" value="${esc(s.url||"")}" style="flex:1"><input class="f" id="sKey" type="password" placeholder="${s.has_api_key?"API key saved":"Brave/Tavily API key"}" style="flex:1"><button class="btn" id="sSave">Save & test</button></div>
     <p class="hint">Auto uses SearXNG if a URL is set, then a Brave key, else DuckDuckGo (no key). Claude and Codex research tasks also use their own built-in web search.</p></div>
@@ -1073,7 +1112,8 @@ async function settingsView(page){
     <div class="row" style="margin-top:8px">${[["wake","Wake word (off = push-to-talk only; the mic then streams only while you hold the key)"],["followup","Listen for a reply without the wake word"],["announce","Announce finished tasks and questions"],["autostart","Start with the app"]].map(([k,l])=>`<label class="hint"><input type="checkbox" data-vflag="${k}" ${vc[k]?"checked":""}> ${l}</label>`).join("")}</div></div>
   <h2>Updates</h2><div class="set"><div class="row"><span id="updInfo" class="hint" style="flex:1">checking…</span>
     <select class="f" id="updMode">${[["notify","Tell me"],["auto","Install automatically when idle"],["off","Never check"]].map(([k,l])=>`<option value="${k}" ${(st.update?.mode||"notify")===k?"selected":""}>${l}</option>`).join("")}</select>
-    <button class="btn" id="updCheck">Check</button><button class="btn primary" id="updGo" hidden>Update &amp; restart</button></div></div>
+    <button class="btn" id="updCheck">Check</button><button class="btn primary" id="updGo" hidden>Update &amp; restart</button></div>
+    <p class="hint">“Tell me” shows an update here and leaves installing to you. “Install automatically” checks every 6 hours and restarts desk when nothing is running.</p><div id="updLog"></div></div>
   <h2>Morning briefing</h2><div class="set"><div class="row">
     <label class="hint"><input type="checkbox" id="brOn" ${(st.briefing?.enabled)!==false?"checked":""}> Deliver daily at</label><input class="f" id="brTime" type="time" value="${esc(st.briefing?.time||"07:30")}" style="width:110px">
     <label class="hint"><input type="checkbox" id="brPush" ${(st.briefing?.push)!==false?"checked":""}> notification</label><label class="hint"><input type="checkbox" id="brSpeak" ${(st.briefing?.speak)!==false?"checked":""}> speak it if Jarvis is on</label>
@@ -1149,16 +1189,18 @@ async function settingsView(page){
   $$("[data-delapi]").forEach(b=>b.onclick=async()=>{await api("/api/apis/"+b.dataset.delapi,{method:"DELETE"});settingsView(page)});
   $("#apiAdd").onclick=async()=>{const preset=$("#apiPreset").value;try{await post("/api/apis",{preset,api_key:$("#apiKey").value.trim(),base_url:preset?"":$("#apiUrl").value.trim()});toast("Endpoint added");settingsView(page)}catch(e){toast(e.message)}};
   $("#sSave").onclick=async()=>{try{const r=await post("/api/setup/search",{provider:$("#sProv").value,url:$("#sUrl").value.trim(),api_key:$("#sKey").value.trim(),enabled:true});toast(r.ok?`✓ search works (${r.test.backend}, ${r.test.results} results)`:"✗ search returned nothing")}catch(e){toast(e.message)}};
-  const showUpd=u=>{$("#updInfo").textContent=u.error&&!u.available?`${u.current} (${u.kind} install) · couldn't check: ${u.error}`:`${u.current} (${u.kind} install) · `+(u.available?`update available${u.behind?`: ${u.behind} new commit${u.behind>1?"s":""}`:": "+u.latest}${u.dirty?" — local changes block it":""}${u.notes?"\n"+u.notes:""}`:"up to date");
+  const showUpd=u=>{if(!$("#updInfo"))return;if(u.build)u={...u,current:`Version ${u.current}, build ${u.build}`};
+    $("#updLog").innerHTML=(u.recent||[]).length?`<h4 style="margin-top:12px">Newest changes on this desk</h4><ul class="hint">${u.recent.map(r=>`<li>${esc(r.text)} · ${ago(r.at)}</li>`).join("")}</ul>`:"";
+    $("#updInfo").textContent=u.error&&!u.available?`${u.current} (${u.kind} install) · couldn't check: ${u.error}`:`${u.current} (${u.kind} install) · `+(u.available?`update available${u.behind?`: ${u.behind} new commit${u.behind>1?"s":""}`:": "+u.latest}${u.dirty?" — local changes block it":""}${u.notes?"\n"+u.notes:""}`:"up to date");
     $("#updGo").hidden=!u.available||u.kind==="docker";if(u.kind==="docker"&&u.available)$("#updInfo").textContent+=" — run: docker compose pull && docker compose up -d"};
-  api("/api/update").then(showUpd);$("#updCheck").onclick=async()=>showUpd(await api("/api/update?force=true"));
+  api("/api/update").then(showUpd).then(()=>api("/api/update?force=true")).then(showUpd).catch(()=>{});$("#updCheck").onclick=async()=>showUpd(await api("/api/update?force=true"));
   $("#updGo").onclick=async()=>{if(!confirm("Update now? The app restarts and running tasks are interrupted."))return;$("#updGo").disabled=true;
     try{const r=await post("/api/update/apply",{});toast(r.ok?"Updated. Restarting…":r.output);if(r.ok)setTimeout(function w(){fetch("/api/health").then(x=>x.ok?location.reload():setTimeout(w,1500)).catch(()=>setTimeout(w,1500))},2500)}catch(e){toast(e.message)}$("#updGo").disabled=false};
   $("#brNow").onclick=async()=>{await save(false);await post("/api/briefing/send");toast("Briefing sent")};
   $("#nPerm").onclick=()=>"Notification"in window&&Notification.requestPermission().then(p=>toast("Notifications: "+p));
   $("#nTest").onclick=async()=>{await save(false);await api("/api/notify/test");toast("Sent")};
   const save=async(show=true)=>{
-    const models={};$$("[data-model]").forEach(i=>{const[n,t]=i.dataset.model.split("|");if(n.startsWith("api:"))return;(models[n]=models[n]||{})[t]=i.value.trim()});
+    const models={},apiModels={};$$("[data-model]").forEach(i=>{const[n,t]=i.dataset.model.split("|");if(n.startsWith("api:")){(apiModels[n.slice(4)]=apiModels[n.slice(4)]||{})[t]=i.value.trim();return}(models[n]=models[n]||{})[t]=i.value.trim()});
     const kinds={};$$("[data-kind]").forEach(s=>kinds[s.dataset.kind]=s.value);
     const disabled=$$("[data-en]").filter(c=>!c.checked).map(c=>c.dataset.en);
     S.settings=await api("/api/settings",{method:"PUT",body:{routing:{preference:pref,disabled,kinds,models},
@@ -1170,6 +1212,7 @@ async function settingsView(page){
       notify:{ntfy_url:$("#nUrl").value.trim(),ntfy_topic:$("#nTopic").value.trim()},
       voice:{ptt_key:$("#vPtt").value,voice:$("#vVoice").value,speed:+$("#vSpeed").value||1,address:$("#vAddr").value.trim()||"sir",threshold:+(1-$("#vThr").value).toFixed(2),
         ...Object.fromEntries($$("[data-vflag]").map(c=>[c.dataset.vflag,c.checked]))}}});
+    for(const[id,m]of Object.entries(apiModels))await api(`/api/apis/${encodeURIComponent(id)}/models`,{method:"PUT",body:{models:m}});
     if(show)toast("Saved");refreshExecs();
   };
   $("#saveAll").onclick=()=>save().catch(e=>toast(e.message));
@@ -1201,7 +1244,7 @@ async function drawTask(id){
     t.goal_id?`<button class="btn" data-open-goal="${t.goal_id}">Open goal ◎</button>`:"",
     t.kind==="web"&&t.status!=="completed"?`<button class="btn" id="watch">Watch browser</button>`:""].join("");
   if(!patchHTML($("#db"),`
-    ${fold("tkv","Details",`<div class="kv"><div><small>Kind · tier</small><span>${esc(t.kind)} · ${esc(t.tier)}</span></div><div><small>Executor</small><span>${esc(t.provider||m.ran_on||"—")}</span></div>
+    ${fold("tkv","Details",`<div class="kv"><div><small>Kind · tier</small><span>${esc(t.kind)} · ${esc(t.tier)}</span></div><div><small>Executor</small><span>${esc(provName(t.provider||m.ran_on)||"—")}</span></div>
       <div><small>Model</small><span>${esc(t.model||"default")}</span></div><div><small>Cost</small><span>${money(t.cost_usd)}</span></div>
       <div><small>Tokens in/out</small><span>${(t.tokens_in||0).toLocaleString()} / ${(t.tokens_out||0).toLocaleString()}</span></div><div><small>Duration</small><span>${dur(m.duration_s)||"—"}</span></div>
       ${t.cwd?`<div style="grid-column:span 2"><small>Working folder</small><span class="mono">${esc(t.cwd)}</span></div>`:""}</div>`)}
@@ -1376,7 +1419,7 @@ function askSure(title,body,ok){return new Promise(res=>{
   showModal(`<h3>${esc(title)}</h3><p class="hint" style="margin:0">${esc(body)}</p><div class="mfoot"><button class="btn" id="asNo">Cancel</button><button class="btn danger" id="asOk">${esc(ok)}</button></div>`);
   S.onDismiss=()=>res(false);$("#asNo").onclick=closeModal;$("#asOk").onclick=()=>{res(true);closeModal()};$("#asOk").focus()})}
 const copyText=s=>navigator.clipboard.writeText(s).then(()=>toast("Copied"),()=>toast("Couldn't copy"));
-const thTitle=r=>r.title||r.objective||r.goal;
+const thTitle=r=>nice(r)||r.title||r.objective||r.goal;
 function forget(ids){
   if(S.view==="session"&&ids.includes(S.sess))setView("home");
   ids.forEach(id=>{delete S.tasks[id];delete S.goals[id]});if(S.drawer&&ids.includes(S.drawer.id))closeDrawer();schedule();
@@ -1544,8 +1587,8 @@ async function refreshExecs(){
     S.execs=ex.executors;
     $("#execs").innerHTML=S.execs.map(e=>`<span class="ex" title="${esc(e.detail)}"><span class="dot ${e.available&&e.enabled?"ok":""}"></span>${esc(e.name)}</span>`).join("");
     api("/api/update").then(u=>{S.update=u;$("#updPill").hidden=!u.available;$("#updPill").title=`${u.current} → ${u.latest}`}).catch(()=>{});
-    const sp=h.spent||{},wk=h.plan?.windows?.seven_day;
-    $("#spend").textContent=`${money(sp.api)} API · ≈${money(sp.subscription)} plan · ${h.stats.today_tasks} tasks`+(wk?.utilization!=null?` · Claude week ${pctOf(wk.utilization)}${h.plan.used_last_day!=null?` (24 h +${pctOf(h.plan.used_last_day)})`:""}`:"")+(h.plan?.blocked?" · Claude held":"");paintStatus();
+    const sp=h.spent||{};
+    $("#spend").textContent=`${money(sp.api)} API · ≈${money(sp.subscription)} plan · ${h.stats.today_tasks} tasks`+(h.plan?.blocked?" · Claude held":"");paintStatus();
     if(h.build){S.pageBuild=S.pageBuild||h.build;if(h.build!==S.pageBuild)reloadWhenIdle()}
     $("#conn").title=`desk ${h.version}${h.build?" · "+h.build:""}`;if(!$("#build"))$("#conn").insertAdjacentHTML("afterend",`<div class="hint" id="build"></div>`);$("#build").textContent=$("#conn").title;
     $("#spend").title=(h.capped?.length?`Daily cap reached: ${h.capped.join(", ")}. `:"")+(h.cooling?.length?`Rate-limited, skipped for now: ${h.cooling.join(", ")}`:"");

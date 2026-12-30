@@ -45,12 +45,14 @@ def _check_sync() -> dict:
     kind = install_kind()
     out: dict[str, Any] = {"current": __version__, "kind": kind, "latest": __version__, "available": False, "notes": ""}
     try:
-        if kind == "git":
+        if kind == "git":  # what is installed comes first: it is known even when offline
+            rows = [r.split("\t", 2) for r in _git("log", "--no-merges", "--format=%h%x09%ct%x09%s", "-n", "6").splitlines()]
+            out.update(build=_git("rev-parse", "--short", "HEAD"), recent=[{"at": int(at), "text": s} for _, at, s in rows])
             _git("fetch", "--quiet", timeout=30)
             behind = int(_git("rev-list", "--count", "HEAD..@{u}"))
             out.update(available=behind > 0, behind=behind, dirty=bool(_git("status", "--porcelain", "--untracked-files=no")))
             if behind:
-                out["notes"] = _git("log", "--format=%s", "-n", "5", "HEAD..@{u}")
+                out["notes"] = _git("log", "--no-merges", "--format=%s", "-n", "5", "HEAD..@{u}")
                 try:
                     out["latest"] = _git("show", "@{u}:server/__init__.py").split('"')[1]
                 except Exception:  # noqa: BLE001

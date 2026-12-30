@@ -60,6 +60,12 @@ class Provider:
     modes: tuple[str, ...] = ("none",)
     # Whether `resume` continues a prior session (human-in-the-loop answers, follow-ups).
     resumable = False
+    # Whether list_models() can ask the executor what it offers (server/catalog.py keeps the answer).
+    lists_models = False
+
+    async def list_models(self) -> dict:
+        """{"models": [{"id", "label", "desc"}], "email", "plan", "org"}"""
+        raise NotImplementedError
 
     def available(self) -> tuple[bool, str]:
         return False, "not implemented"
@@ -87,6 +93,46 @@ def find_binary(explicit: str, names: list[str], extra: list[str] = ()) -> str:
     return ""
 
 
+def child_env(extra: Optional[dict] = None) -> dict[str, str]:
+    """Desk's environment plus `extra`; a None value removes the variable."""
+    return {k: v for k, v in {**os.environ, **(extra or {})}.items() if v is not None}
+
+
+async def converse(cmd: list[str], send: list[dict], answer: Callable[[dict], Any], env: Optional[dict] = None, timeout: float = 45) -> None:
+    """Exchange JSON lines with a CLI: send messages, pass every reply to `answer`, which returns True when
+    done or a message to send next. The process is stopped afterwards."""
+    proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.DEVNULL, cwd=str(Path.home()), env=child_env(env),
+                                                limit=16 * 1024 * 1024, start_new_session=True)
+
+    async def talk() -> None:
+        assert proc.stdin and proc.stdout
+        for m in send:
+            proc.stdin.write((json.dumps(m) + "\n").encode())
+        await proc.stdin.drain()
+        while line := await proc.stdout.readline():
+            if (obj := parse_json_line(line.decode(errors="replace"))) is None:
+                continue
+            nxt = answer(obj)
+            if nxt is True:
+                return
+            if nxt:
+                proc.stdin.write((json.dumps(nxt) + "\n").encode())
+                await proc.stdin.drain()
+        raise RuntimeError("it exited without answering")
+
+    try:
+        await asyncio.wait_for(talk(), timeout)
+    except asyncio.TimeoutError:
+        raise RuntimeError("no answer in time") from None
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        await proc.wait()
+
+
 class Stalled(asyncio.TimeoutError):
     """The CLI stopped printing anything: wedged, not slow."""
 
@@ -106,7 +152,7 @@ async def stream_lines(cmd: list[str], cwd: str, timeout: float, env: Optional[d
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=cwd or None, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, **(env or {})}, limit=16 * 1024 * 1024,
+        env=child_env(env), limit=16 * 1024 * 1024,
         start_new_session=True,  # own process group, so kill reaches the CLI's shells and tests too
     )
     err_chunks: list[bytes] = []
